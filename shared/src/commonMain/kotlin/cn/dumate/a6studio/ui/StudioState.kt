@@ -21,6 +21,7 @@ import cn.dumate.a6studio.bridge.McpClient
 import cn.dumate.a6studio.bridge.McpServerId
 import cn.dumate.a6studio.bridge.McpTransport
 import cn.dumate.a6studio.bridge.ProxyPinBridge
+import cn.dumate.a6studio.bridge.ProxyPinFlow
 import cn.dumate.a6studio.security.Redaction
 import cn.dumate.a6studio.security.RedactionReport
 import cn.dumate.a6studio.security.UrlSecurity
@@ -140,9 +141,11 @@ class StudioState(
     var llmModelsError by mutableStateOf<Map<LlmProviderId, String>>(emptyMap())
         private set
     var mcpTransport by mutableStateOf(McpTransport.HTTP_JSONRPC)
-    var proxyPinUrl by mutableStateOf("http://127.0.0.1:9000/mcp")
+    var proxyPinUrl by mutableStateOf("http://127.0.0.1:9127/mcp")
     var proxyPinToken by mutableStateOf("")
     var proxyPinDomainFilter by mutableStateOf("")
+    var proxyPinTestStatus by mutableStateOf("")
+    var proxyPinTestLevel by mutableStateOf("idle")
     var lastAutoJsStateReport by mutableStateOf<RedactionReport?>(null)
         private set
     var lastAutoJsIsSynthetic by mutableStateOf(false)
@@ -377,6 +380,9 @@ class StudioState(
     /** 是否正在等用户输入「等待」秒数（弹窗可见性）。 */
     var stepWaitDialogOpen by mutableStateOf(false)
         private set
+    /** 抓取到的界面树（layouts）文本，供排查/给 AI 用。 */
+    var stepLayoutsText by mutableStateOf("")
+        private set
     /** ProxyPin 自动解析结果：不用用户手输域名/接口。 */
     var trafficDomains by mutableStateOf<List<String>>(emptyList())
         private set
@@ -510,7 +516,7 @@ class StudioState(
                 bridge.setUrl(first.url)
             }
         }
-        val proxyDefault = "http://127.0.0.1:9000/mcp"
+        val proxyDefault = "http://127.0.0.1:9127/mcp"
         val proxyIsDefault = proxyPinUrl.isBlank() || normUrl(proxyPinUrl) == normUrl(proxyDefault)
         val hasRealProxy = repo.current.bridge.proxyPinDevices.any {
             !it.url.contains("127.0.0.1") && !it.url.contains("192.168.1.100")
@@ -1321,32 +1327,35 @@ class StudioState(
         if (stepBusy) return
         scope.launch {
             stepBusy = true
-            stepStatus = "正在读取目标 App 当前页…"
-            try {
-                applyBridgeConfig()
-                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
-                val pkg = win.packageName
-                if (pkg.isBlank() || pkg == "cn.dumate.a6studio") {
-                    stepStatus = "没读到目标窗口：请把手机切到要自动化的 App，保持亮屏，再点识别。"
-                    return@launch
-                }
-                stepTargetPkg = pkg
-                stepTargetApp = try { bridge.listApps() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
-                    .firstOrNull { it.first == pkg }?.second?.ifBlank { pkg }.orEmpty()
-                val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 350, maxDepth = 30) }
-                val cands = extractAutoCandidates(dump)
-                stepCandidates = cands.map { it.by to it.value }
-                stepStatus = if (stepCandidates.isEmpty())
-                    "当前页面没有可点按钮：先把目标页打开再识别。"
-                else
-                    "识别到 ${stepCandidates.size} 个可点按钮：点下一个就是「点击它 + 自动识别下一屏」。"
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                stepStatus = "识别失败：${e.message}"
-            } finally {
-                stepBusy = false
+            try { stepperRecognizeInternal() } finally { stepBusy = false }
+        }
+    }
+
+    /** 识别核心（suspend）：调用方自己管理 stepBusy。供「启动 App / 深链直达」后内部复用。 */
+    private suspend fun stepperRecognizeInternal() {
+        stepStatus = "正在读取目标 App 当前页…"
+        try {
+            applyBridgeConfig()
+            val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
+            val pkg = win.packageName
+            if (pkg.isBlank() || pkg == "cn.dumate.a6studio") {
+                stepStatus = "没读到目标窗口：请把手机切到要自动化的 App，保持亮屏，再点识别。"
+                return
             }
+            stepTargetPkg = pkg
+            stepTargetApp = try { bridge.listApps() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
+                .firstOrNull { it.first == pkg }?.second?.ifBlank { pkg }.orEmpty()
+            val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 350, maxDepth = 30) }
+            val cands = extractAutoCandidates(dump)
+            stepCandidates = cands.map { it.by to it.value }
+            stepStatus = if (stepCandidates.isEmpty())
+                "当前页面没有可点按钮：先把目标页打开再识别。"
+            else
+                "识别到 ${stepCandidates.size} 个可点按钮：点下一个就是「点击它 + 自动识别下一屏」。"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            stepStatus = "识别失败：${e.message}"
         }
     }
 
@@ -1521,6 +1530,152 @@ class StudioState(
     fun stepperClear() {
         stepEntries = emptyList()
         stepStatus = "已清空已录步骤。"
+    }
+
+    // ---- 工作台增强：选 App 启动 / AI 深链 / OCR / layouts ----
+
+    /** 从已安装应用里挑一个启动：设目标 App → 真机 app_launch → 自动识别当前页。 */
+    fun stepperLaunchApp(pkg: String, label: String) {
+        if (pkg.isBlank() || stepBusy) return
+        scope.launch {
+            stepBusy = true
+            stepStatus = "正在启动 $label…"
+            try {
+                applyBridgeConfig()
+                val r = withContext(Dispatchers.Default) { bridge.launchApp(pkg) }
+                stepTargetPkg = pkg
+                stepTargetApp = label.ifBlank { pkg }
+                stepEntries = emptyList()
+                stepCandidates = emptyList()
+                stepStatus = "已启动 $label（$pkg），正在识别页面…"
+                kotlinx.coroutines.delay(1500)
+                stepperRecognizeNow()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stepStatus = "启动失败：${e.message}"
+            } finally {
+                stepBusy = false
+            }
+        }
+    }
+
+    /** AI 深链直达：用 am start 拉起深链/URL 到目标 App，一步到位。 */
+    fun stepperDeepLink(url: String) {
+        val link = url.trim()
+        if (link.isEmpty()) { stepStatus = "先填要直达的深链或网址（如 s.click.taobao.com/xxx）"; return }
+        if (stepBusy) return
+        scope.launch {
+            stepBusy = true
+            stepStatus = "正在通过深链直达页面…"
+            try {
+                applyBridgeConfig()
+                // 用 shell 拉起：am start 带 ACTION_VIEW + data URI，兼容任何 App 注册的深链。
+                val cmd = "am start -a android.intent.action.VIEW -d \"$link\""
+                val out = withContext(Dispatchers.Default) { bridge.shellExec(cmd) }
+                kotlinx.coroutines.delay(1800)
+                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
+                val pkg = win.packageName
+                if (pkg.isNotBlank() && pkg != "cn.dumate.a6studio") {
+                    stepTargetPkg = pkg
+                    stepTargetApp = try { bridge.listApps() } catch (e2: kotlinx.coroutines.CancellationException) { throw e2 } catch (e2: Exception) { emptyList() }
+                        .firstOrNull { it.first == pkg }?.second?.ifBlank { pkg }.orEmpty()
+                }
+                stepStatus = "深链已拉起（当前 ${stepTargetApp.ifBlank { pkg.ifBlank { "未知" } }}），识别页面中…"
+                stepperRecognizeNow()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stepStatus = "深链直达失败：${e.message}"
+            } finally {
+                stepBusy = false
+            }
+        }
+    }
+
+    /** 无障碍不可用时用 OCR 兜底识别：截屏 → AutoJs6 OCR 工具 → 文字按钮候选。 */
+    fun stepperOcrRecognize() {
+        if (stepBusy) return
+        scope.launch {
+            stepBusy = true
+            stepStatus = "正在用 OCR 识别屏幕文字…"
+            try {
+                applyBridgeConfig()
+                // 1. 先拿当前窗口确定目标 App
+                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
+                val pkg = win.packageName
+                if (pkg.isNotBlank() && pkg != "cn.dumate.a6studio") {
+                    stepTargetPkg = pkg
+                    stepTargetApp = try { bridge.listApps() } catch (e2: kotlinx.coroutines.CancellationException) { throw e2 } catch (e2: Exception) { emptyList() }
+                        .firstOrNull { it.first == pkg }?.second?.ifBlank { pkg }.orEmpty()
+                }
+                // 2. 截屏（AutoJs6 OCR 引擎需要图像输入）
+                val shot = withContext(Dispatchers.Default) { bridge.screenCapture(maxWidth = 720, quality = 80) }
+                // 3. 调插件 OCR 工具组（ocr_recognize 等），把截图文字读出来
+                val ocrOut = runCatching {
+                    withContext(Dispatchers.Default) {
+                        bridge.callTool("ocr_recognize", buildJsonObject {
+                            put("image", shot.base64)
+                            put("lang", "zh")
+                        }, timeoutMs = 30_000).text
+                    }
+                }.getOrElse { e ->
+                    stepStatus = "OCR 失败（设备需开启 OCR 工具组）：${e.message}"
+                    return@launch
+                }
+                val lines = parseOcrLines(ocrOut)
+                if (lines.isEmpty()) {
+                    stepStatus = "没识别到文字：确认屏幕有文字内容、OCR 工具组已开，再试一次。"
+                    return@launch
+                }
+                // 4. 识别出的文字 → 候选按钮（可点击项）
+                stepCandidates = lines.map { "ocr" to it }
+                stepStatus = "OCR 识别到 ${stepCandidates.size} 个文字：点一个即真实点击（无障碍坐标点击）。"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stepStatus = "OCR 识别失败：${e.message}"
+            } finally {
+                stepBusy = false
+            }
+        }
+    }
+
+    /** 抓取目标页面 layouts（界面树文本），供排查/给 AI 用。 */
+    fun stepperFetchLayouts() {
+        if (stepBusy) return
+        scope.launch {
+            stepBusy = true
+            stepStatus = "正在抓取页面 layouts（界面树）…"
+            try {
+                applyBridgeConfig()
+                val text = withContext(Dispatchers.Default) { bridge.uiDumpText(maxNodes = 160, maxDepth = 26) }
+                stepLayoutsText = text
+                stepStatus = "已抓取 layouts（${text.lines().size} 行）：见下方「界面树」折叠区。"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stepStatus = "抓取 layouts 失败：${e.message}"
+            } finally {
+                stepBusy = false
+            }
+        }
+    }
+
+    /** OCR 识别出的行 → 候选（过滤空行/短行，去掉明显的连续时间/导航垃圾）。 */
+    private fun parseOcrLines(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        val out = LinkedHashSet<String>()
+        val skip = Regex("^[\\d:：．.·\\s-]{0,6}\\d{1,4}$|^\\d{1,2}:\\d{2}$")
+        raw.lines().forEach { ln ->
+            val t = ln.trim().trim('"', '\'', '，', '。', ',', '.')
+            if (t.length in 2..30 && !skip.matches(t)) out += t
+        }
+        return out.toList().take(24)
+    }
+
+    private suspend fun stepperRecognizeNow() {
+        stepperRecognizeInternal()
     }
 
     fun listDeviceTools() {
@@ -1922,6 +2077,8 @@ class StudioState(
                     trafficStatus = "读取抓包失败：${resp.errorMessage}"
                     return@launch
                 }
+                lastTrafficReport = resp.redactionReport
+                lastTrafficIsSynthetic = resp.isSynthetic
                 val flows = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
                 val doms = LinkedHashSet<String>()
                 val eps = LinkedHashSet<String>()
@@ -1930,14 +2087,15 @@ class StudioState(
                 flows.forEach { el ->
                     val o = el as? JsonObject ?: return@forEach
                     val url = s(o, "url").ifBlank { s(o, "requestUrl") }
-                    val dom = s(o, "domain").ifBlank {
+                    val dom = s(o, "host").ifBlank { s(o, "domain") }.ifBlank {
                         Regex("^https?://([^/:]+)").find(url)?.groupValues?.get(1).orEmpty()
                     }
                     val path = s(o, "path").ifBlank { Regex("^https?://[^/]+(/.*)$").find(url)?.groupValues?.get(1).orEmpty() }
                     val method = s(o, "method").ifBlank { "GET" }
                     if (dom.isNotBlank()) doms += dom
                     if (path.isNotBlank()) eps += "$method $path"
-                    tf += TrafficFlow(s(o, "flowId").ifBlank { s(o, "id") }, method, url, dom, path)
+                    // ProxyPin 1.4 的摘要字段是 id；旧版才是 flowId
+                    tf += TrafficFlow(s(o, "id").ifBlank { s(o, "flowId") }, method, url, dom, path)
                 }
                 trafficDomains = doms.toList().take(12)
                 trafficEndpoints = eps.toList().take(30)
@@ -1945,22 +2103,24 @@ class StudioState(
                 // 自动把第一条 POST 的请求体拆成参数，后面生成请求积木直接用它，无需用户写 JSON
                 trafficParamValues = emptyMap()
                 trafficPayloadRaw = "{}"
+                var droppedRedactedFields = false
                 tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.let { first ->
-                    if (first.method.uppercase() in setOf("POST", "PUT", "PATCH") && first.flowId.isNotBlank()) {
+                    if (first.flowId.isNotBlank()) {
                         val detail = runCatching {
                             withContext(Dispatchers.Default) {
                                 proxyPin.getFlowDetail(first.flowId, transport = effectiveTransport, devMode = devMode)
                             }
                         }.getOrNull()
-                        val payload = if (detail?.ok == true) extractRequestPayload(detail.data) else null
-                        if (!payload.isNullOrBlank()) {
-                            trafficPayloadRaw = payload
-                            val obj = runCatching { Json.parseToJsonElement(payload) as? JsonObject }.getOrNull()
-                            val map = LinkedHashMap<String, String>()
-                            obj?.forEach { (k, v) ->
-                                if (v is JsonPrimitive) map[k] = v.content
+                        val rawPayload = if (detail?.ok == true) ProxyPinFlow.requestBody(detail.data) else null
+                        if (!rawPayload.isNullOrBlank()) {
+                            val safePayload = ProxyPinFlow.sanitizeBody(rawPayload)
+                            if (safePayload != null) {
+                                trafficPayloadRaw = safePayload
+                                trafficParamValues = ProxyPinFlow.requestParams(detail?.data)
+                            } else {
+                                // 正文含脱敏/截断字段且不是合法 JSON：留空让用户手填，避免生成必然失败的积木
+                                droppedRedactedFields = true
                             }
-                            trafficParamValues = map
                         }
                     }
                 }
@@ -1969,6 +2129,7 @@ class StudioState(
                 }
                 trafficStatus = when {
                     flows.isEmpty() -> "没读到抓包：先在 ProxyPin 里抓一次目标 App 的请求，再点一次"
+                    droppedRedactedFields -> "解析到 ${flows.size} 条包、${trafficDomains.size} 个域名、${trafficEndpoints.size} 个接口；请求正文含脱敏/截断字段，生成请求时需手动补"
                     else -> "解析到 ${flows.size} 条包、${trafficDomains.size} 个域名、${trafficEndpoints.size} 个接口"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1985,32 +2146,6 @@ class StudioState(
         trafficParamValues = trafficParamValues + (name to value)
     }
 
-    private fun extractRequestPayload(el: JsonElement?): String? {
-        when (el) {
-            is JsonObject -> {
-                for ((k, v) in el) {
-                    val key = k.lowercase()
-                    // ProxyPin 1.4: detail.request.body = { available, binary, text: "..." }
-                    if (key == "body" && v is JsonObject) {
-                        val binary = (v["binary"] as? JsonPrimitive)?.contentOrNull == "true"
-                        val t = (v["text"] as? JsonPrimitive)?.contentOrNull
-                        if (!binary && !t.isNullOrBlank()) return t
-                    }
-                    if (key in setOf("requestbody", "postdata", "body", "reqbody", "request_body") &&
-                        v is JsonPrimitive && v.isString && v.content.isNotBlank()
-                    ) return v.content
-                    // body 块里的 text 字段（父对象带 returned/available）
-                    if (key == "text" && el.containsKey("returned") && v is JsonPrimitive && v.isString && v.content.isNotBlank()) {
-                        return v.content
-                    }
-                    extractRequestPayload(v)?.let { return it }
-                }
-            }
-            is JsonArray -> el.forEach { extractRequestPayload(it)?.let { r -> return r } }
-            else -> Unit
-        }
-        return null
-    }
 
     /** 用抓到的第一条接口，自动生成一个 GET/POST 请求积木（URL、方法、请求体都来自抓包）。 */
     fun autoGenerateRequestFromTraffic() {
@@ -2029,6 +2164,7 @@ class StudioState(
                     proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
                 }
                 var payload = "{}"
+                var bodyDropped = false
                 val m = f.method.uppercase()
                 if (trafficParamValues.isNotEmpty()) {
                     payload = buildJsonObject {
@@ -2040,7 +2176,9 @@ class StudioState(
                         val detail = withContext(Dispatchers.Default) {
                             proxyPin.getFlowDetail(f.flowId, transport = effectiveTransport, devMode = devMode)
                         }
-                        if (detail.ok) extractRequestPayload(detail.data)?.let { payload = it }
+                        val raw = if (detail.ok) ProxyPinFlow.requestBody(detail.data) else null
+                        val safe = raw?.let { ProxyPinFlow.sanitizeBody(it) }
+                        if (safe != null) payload = safe else if (raw != null) bodyDropped = true
                     }
                 }
                 val url = f.url.ifBlank { "https://${f.domain}${f.path}" }
@@ -2059,7 +2197,11 @@ class StudioState(
                 }
                 repo.addBlocksAtScopeEnd(blocks)
                 commit()
-                trafficStatus = "已生成请求积木：$m $url（请求体来自抓包，已脱敏）"
+                trafficStatus = if (bodyDropped) {
+                    "已生成请求积木：$m $url（正文含脱敏/截断字段，请手动补请求体）"
+                } else {
+                    "已生成请求积木：$m $url（请求体来自抓包，已脱敏）"
+                }
                 toast("已按抓包生成 ${blocks.size} 个请求积木")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -2414,7 +2556,7 @@ class StudioState(
         persistBridgeConfig()
         if (url == proxyPinUrl) {
             val remaining = repo.current.bridge.proxyPinDevices
-            proxyPinUrl = remaining.firstOrNull()?.url ?: "http://127.0.0.1:9000/mcp"
+            proxyPinUrl = remaining.firstOrNull()?.url ?: "http://127.0.0.1:9127/mcp"
             if (remaining.isEmpty()) proxyPinToken = ""
         }
         toast("已删除 ProxyPin 设备")
@@ -2429,6 +2571,33 @@ class StudioState(
         persistBridgeConfig()
         applyBridgeConfig()
         toast("已切换到 ${url.removePrefix("http://").removePrefix("https://")}")
+    }
+
+    /** 测试 ProxyPin MCP 连通性：tools/list 探活（任何 MCP 服务都响应，不依赖具体工具名）。 */
+    fun testProxyPinConnection() {
+        if (proxyPinUrl.isBlank()) { toast("先填 ProxyPin MCP 地址"); return }
+        scope.launch {
+            proxyPinTestStatus = "测试中…"
+            proxyPinTestLevel = "run"
+            try {
+                proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
+                val tools = proxyPin.listTools(timeoutMs = 15_000)
+                val names = ((tools as? JsonObject)?.get("tools") as? JsonArray)
+                    ?.mapNotNull { (it as? JsonObject)?.get("name")?.let { n -> (n as? JsonPrimitive)?.contentOrNull } }
+                    .orEmpty()
+                proxyPinTestStatus = when {
+                    names.isEmpty() -> "已连接，但工具列表为空；确认地址指向 ProxyPin MCP"
+                    "list_flows" !in names -> "已连接，但未找到 list_flows：可能是 AutoJs6 设备 MCP，或 ProxyPin 版本过旧"
+                    else -> "连接正常（${names.size} 个工具，list_flows 可用）"
+                }
+                proxyPinTestLevel = if ("list_flows" in names) "ok" else "err"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                proxyPinTestStatus = "连接失败：${e.message}"
+                proxyPinTestLevel = "err"
+            }
+        }
     }
 
     // ---- MCP config import ---------------------------------------------------------------
@@ -2621,6 +2790,27 @@ class StudioState(
         toast("已复制 ${repo.current.bridge.devices.size} 台设备的 MCP 配置（含令牌，注意别发给别人）")
     }
 
+    /** 复制 ProxyPin 已保存设备的 mcpServers 配置（令牌来自内存/记忆）。 */
+    fun exportProxyPinConfig() {
+        val servers = buildJsonObject {
+            repo.current.bridge.proxyPinDevices.forEach { d ->
+                put(d.name.ifBlank { d.url }, buildJsonObject {
+                    put("url", d.url)
+                    val auth = if (d.url == proxyPinUrl) {
+                        proxyPinToken
+                    } else {
+                        proxyPin.mcp.authMap()[normUrl(d.url)]?.removePrefix("Bearer ").orEmpty()
+                    }
+                    if (auth.isNotBlank()) {
+                        put("headers", buildJsonObject { put("Authorization", "Bearer $auth") })
+                    }
+                })
+            }
+        }
+        platform.copyToClipboard(buildJsonObject { put("mcpServers", servers) }.toString())
+        toast("已复制 ${repo.current.bridge.proxyPinDevices.size} 台 ProxyPin 设备的配置（含令牌，注意别发给别人）")
+    }
+
     // ---- project io ----------------------------------------------------------
     fun exportJs() {
         scope.launch {
@@ -2736,21 +2926,9 @@ class StudioState(
                     )
                 }
                 if (!resp.ok) {
-                    // G-5：仅当远端明确返回「工具不存在」时才回退到 get_flows
-                    if (effectiveTransport == McpTransport.HTTP_JSONRPC &&
-                        DualMcpGateway.isToolNotFoundMessage(resp.errorKind, resp.errorMessage)
-                    ) {
-                        val fallbackReport = withContext(Dispatchers.Default) {
-                            proxyPin.fetchRedactedTraffic(toolName = "get_flows", transport = effectiveTransport, devMode = devMode)
-                        }
-                        lastTrafficReport = fallbackReport
-                        lastTrafficIsSynthetic = false
-                        aiStatusMsg = "已获取并脱敏：屏蔽键 ${fallbackReport.stats.redactedKeyCount}，掩码 ${fallbackReport.stats.maskedPatternCount}"
-                        toast("ProxyPin 流量已脱敏载入")
-                    } else {
-                        aiStatusMsg = "ProxyPin 拉取失败：${resp.errorMessage}"
-                        toast(aiStatusMsg)
-                    }
+                    // listHttpFlows 内部已处理 list_flows → list_http_flows 的老版本回退，这里不再重复请求。
+                    aiStatusMsg = "ProxyPin 拉取失败：${resp.errorMessage}"
+                    toast(aiStatusMsg)
                 } else {
                     val report = resp.redactionReport ?: Redaction.redactTrafficPayload(resp.data)
                     lastTrafficReport = report
@@ -2767,7 +2945,8 @@ val msg = e.message ?: e::class.simpleName ?: "未知错误"
                     (e is cn.dumate.a6studio.bridge.BridgeException && e.code == "UNAUTHORIZED")
                 if (authRejected) {
                     lastTrafficReport = null
-                    lastTrafficIsSynthetic = true
+                    // 401 是鉴权失败，不是合成数据；标成合成会让 UI 误显示【合成数据】
+                    lastTrafficIsSynthetic = false
                     aiStatusMsg = "ProxyPin 令牌被拒绝（401）。请在 ProxyPin 右上角 MCP 面板重新复制配置，粘贴后点「导入配置」；移动端重启后端口会变化，也需重新导入。"
                 } else {
                     aiStatusMsg = "ProxyPin 拉取失败：$msg"
@@ -2792,9 +2971,10 @@ val msg = e.message ?: e::class.simpleName ?: "未知错误"
         if (mayUseCloudProvider()) {
             val devState = lastAutoJsStateReport?.redactedPayload ?: kotlinx.serialization.json.JsonNull
             val traffic = lastTrafficReport?.redactedPayload ?: kotlinx.serialization.json.JsonNull
+            // 两份 payload 已由网关脱敏；再脱一次只会把正文截回 512 字符、把统计翻倍。
             val combined = buildJsonObject {
-                put("autojsDeviceState", Redaction.redactTrafficPayload(devState).redactedPayload)
-                put("proxypinTraffic", Redaction.redactTrafficPayload(traffic).redactedPayload)
+                put("autojsDeviceState", devState)
+                put("proxypinTraffic", traffic)
             }
             pendingCloudGoal = goal
             pendingCloudPreview = combined.toString().take(1200)

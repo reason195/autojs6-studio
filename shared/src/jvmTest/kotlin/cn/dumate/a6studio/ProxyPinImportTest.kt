@@ -13,13 +13,13 @@ import kotlin.test.assertTrue
 
 /**
  * 「ProxyPin MCP 配置导入」回归：
- * 默认端口 9000 / 多台时挑 proxypin / 安全校验先行 / CR-LF 令牌在 configure 内被拒且不崩。
+ * 默认端口 9127 / 多台时挑 proxypin / 安全校验先行 / CR-LF 令牌在 configure 内被拒且不崩。
  */
 class ProxyPinImportTest {
 
     @Test
     fun `bare ip gets proxypin default port and path`() {
-        assertEquals("http://192.168.1.8:9000/mcp", ProxyPinImport.pick("192.168.1.8")?.url)
+        assertEquals("http://192.168.1.8:9127/mcp", ProxyPinImport.pick("192.168.1.8")?.url)
         // 显式写了端口就不补默认值
         assertEquals("http://192.168.1.8:8765/mcp", ProxyPinImport.pick("192.168.1.8:8765")?.url)
     }
@@ -35,24 +35,24 @@ class ProxyPinImportTest {
         val text = """
             {"mcpServers":{
               "autojs6":{"url":"http://192.168.1.6:9637/mcp","token":"{{SECRET_szetjgrk}}"},
-              "proxypin":{"url":"http://192.168.1.8:9000/mcp","token":"{{SECRET_khsuqywx}}"}
+              "proxypin":{"url":"http://192.168.1.8:9127/mcp","token":"{{SECRET_khsuqywx}}"}
             }}
         """.trimIndent()
         val picked = ProxyPinImport.pick(text)
-        assertEquals(McpServerConfig("proxypin", "http://192.168.1.8:9000/mcp", "{{SECRET_khsuqywx}}"), picked)
+        assertEquals(McpServerConfig("proxypin", "http://192.168.1.8:9127/mcp", "{{SECRET_khsuqywx}}"), picked)
     }
 
     @Test
     fun `proxypin matched case insensitively and first entry kept when no match`() {
         // 大小写不敏感
         assertEquals(
-            "http://192.168.1.9:9000/mcp",
-            ProxyPinImport.pick("""{"mcpServers":{"ProxyPin-Desktop":{"url":"http://192.168.1.9:9000/mcp"}}}""")?.url
+            "http://192.168.1.9:9127/mcp",
+            ProxyPinImport.pick("""{"mcpServers":{"ProxyPin-Desktop":{"url":"http://192.168.1.9:9127/mcp"}}}""")?.url
         )
         // 都不含 proxypin 时取第一台
         assertEquals(
-            "http://192.168.1.10:9000/mcp",
-            ProxyPinImport.pick("""{"mcpServers":{"a":{"url":"http://192.168.1.10:9000/mcp"},"b":{"url":"http://192.168.1.11:9000/mcp"}}}""")?.url
+            "http://192.168.1.10:9127/mcp",
+            ProxyPinImport.pick("""{"mcpServers":{"a":{"url":"http://192.168.1.10:9127/mcp"},"b":{"url":"http://192.168.1.11:9127/mcp"}}}""")?.url
         )
     }
 
@@ -72,7 +72,7 @@ class ProxyPinImportTest {
         val http = HttpClient(CIO)
         try {
             val bridge = ProxyPinBridge(http)
-            val url = "http://127.0.0.1:9000/mcp"
+            val url = "http://127.0.0.1:9127/mcp"
             // 令牌带 CR/LF → buildAuthorizationHeader 抛 BridgeException(INVALID_TOKEN)，
             // StudioState.importProxyPinConfig 捕获后 toast，绝不外抛崩溃。
             val bad = "abc\r\ndef"
@@ -98,7 +98,7 @@ class ProxyPinImportTest {
 
     @Test
     fun `checkBeforeWrite rejects bad token or url before any state is written`() {
-        val goodUrl = "http://127.0.0.1:9000/mcp"
+        val goodUrl = "http://127.0.0.1:9127/mcp"
         // 校验门槛：合法地址 + 合法令牌 → 放行（null）
         assertEquals(null, ProxyPinImport.checkBeforeWrite(goodUrl, "token-ok"))
         // 合法地址 + 空令牌 → 放行（无令牌也允许）

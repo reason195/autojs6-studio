@@ -65,7 +65,9 @@ data class CallMcpGatewayOptions(
     val optional: Boolean = false,
     val allowLocal: Boolean = true,
     val authToken: String = "",
-    val devMode: Boolean = false
+    val devMode: Boolean = false,
+    /** 覆盖本次调用的脱敏选项；ProxyPin 正文预览需要比默认 4KB 更长的字符串上限。 */
+    val redactionOptions: RedactionOptions? = null
 )
 
 /**
@@ -101,24 +103,51 @@ class DualMcpGateway(
             })
         }
 
+        /** ProxyPin 1.4 抓包读取工具（与官方 MCP 文档一致，离线/合成模式用）。 */
         val PROXYPIN_TOOLS: JsonArray = buildJsonArray {
             add(buildJsonObject {
-                put("name", "list_http_flows")
-                put("description", "按域名、HTTP 方法、状态码或条数检索 ProxyPin 抓包会话列表")
+                put("name", "get_proxy_status")
+                put("description", "读取抓包状态：是否录制、代理端口、SSL 解密、缓冲条数")
+            })
+            add(buildJsonObject {
+                put("name", "list_histories")
+                put("description", "列出已保存的抓包历史会话，其 id 可作为 history_id 传给其他工具")
+            })
+            add(buildJsonObject {
+                put("name", "list_flows")
+                put("description", "按 host、方法、状态码、关键字、时间或 history_id 检索抓包会话列表")
+            })
+            add(buildJsonObject {
+                put("name", "search_flows")
+                put("description", "在请求/响应正文中全文搜索关键字")
             })
             add(buildJsonObject {
                 put("name", "get_flow_detail")
-                put("description", "读取指定抓包 ID 的完整请求头、响应头与 JSON 正文")
+                put("description", "读取指定抓包 ID 的完整请求头、响应头与正文预览")
             })
             add(buildJsonObject {
-                put("name", "analyze_endpoints")
-                put("description", "聚合统计高频任务接口路径、状态码分布与提取字段建议")
+                put("name", "get_flow_body")
+                put("description", "分页读取指定抓包 ID 的请求体/响应体正文")
+            })
+            add(buildJsonObject {
+                put("name", "get_flow_messages")
+                put("description", "分页读取 WebSocket 帧")
+            })
+            add(buildJsonObject {
+                put("name", "get_ssl_proxying_list")
+                put("description", "读取 HTTPS 解密开关与黑白名单域名")
+            })
+            add(buildJsonObject {
+                put("name", "export_flow_curl")
+                put("description", "把抓包导出为可执行的 cURL 命令")
             })
         }
 
         val SYNTHETIC_PROXYPIN_FLOWS: JsonArray = buildJsonArray {
             add(buildJsonObject {
+                put("id", "flow_jr_001")
                 put("flowId", "flow_jr_001")
+                put("host", "ms.jr.jd.com")
                 put("method", "POST")
                 put("url", "https://ms.jr.jd.com/gw/generic/hy/h5/m/queryTaskList?token=demo_q_tok_9812")
                 put("domain", "ms.jr.jd.com")
@@ -175,7 +204,9 @@ class DualMcpGateway(
                 })
             })
             add(buildJsonObject {
+                put("id", "flow_jr_002")
                 put("flowId", "flow_jr_002")
+                put("host", "ms.jr.jd.com")
                 put("method", "POST")
                 put("url", "https://ms.jr.jd.com/gw/generic/hy/h5/m/doTaskReport")
                 put("domain", "ms.jr.jd.com")
@@ -261,15 +292,16 @@ class DualMcpGateway(
             latencyMs: Long,
             optional: Boolean,
             rawPayload: JsonElement,
-            isSynthetic: Boolean = false
+            isSynthetic: Boolean = false,
+            redactionOptions: RedactionOptions? = null
         ): McpGatewayResponse {
             // 之前用默认脱敏选项（maxArrayLength=20）会把 tools/list 的 45 个工具截成 20 个，
             // files_list / ui_dump 这类数组结果也会被腰斩。这里放宽数组/深度，只保留键名与正则脱敏。
             val report = Redaction.redactTrafficPayload(
                 rawPayload,
-                RedactionOptions(
-                    // ProxyPin 流量里可能带 Cookie/Token 长串，保持默认字符串上限；其余服务放宽
-                    maxStringLength = if (serverId == McpServerId.PROXYPIN) RedactionOptions().maxStringLength else 4000,
+                redactionOptions ?: RedactionOptions(
+                    // 默认只放宽数组/深度；正文长度由调用方按需覆盖（ProxyPin 详情要 20KB 预览）。
+                    maxStringLength = 4000,
                     maxArrayLength = 500,
                     maxDepth = 16
                 )
@@ -355,7 +387,8 @@ class DualMcpGateway(
                 latencyMs = nowMillis() - startedAt,
                 optional = opts.optional,
                 rawPayload = payload,
-                isSynthetic = false
+                isSynthetic = false,
+                redactionOptions = opts.redactionOptions
             )
         } catch (e: CancellationException) {
             throw e
@@ -493,7 +526,8 @@ class DualMcpGateway(
                 latencyMs = elapsed(),
                 optional = opts.optional,
                 rawPayload = buildJsonObject { put("tools", tools) },
-                isSynthetic = true
+                isSynthetic = true,
+                redactionOptions = opts.redactionOptions
             )
         }
 
@@ -589,21 +623,29 @@ class DualMcpGateway(
             }
 
             McpServerId.PROXYPIN -> when (opts.toolName) {
-                "list_http_flows", "get_flows" -> {
-                    val domainFilter = (args["domain"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+                "list_flows", "list_http_flows", "get_flows" -> {
+                    val hostFilter = ((args["host"] ?: args["domain"]) as? JsonPrimitive)
+                        ?.contentOrNull?.trim()?.lowercase().orEmpty()
                     val methodFilter = (args["method"] as? JsonPrimitive)?.contentOrNull?.trim()?.uppercase().orEmpty()
-                    val statusFilter = (args["statusCode"] as? JsonPrimitive)?.intOrNull
+                    val legacyStatus = (args["statusCode"] as? JsonPrimitive)?.intOrNull
+                    val statusFrom = (args["status_from"] as? JsonPrimitive)?.intOrNull ?: legacyStatus
+                    val statusTo = (args["status_to"] as? JsonPrimitive)?.intOrNull ?: legacyStatus
+                    val keyword = (args["keyword"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+                    val offset = ((args["offset"] as? JsonPrimitive)?.intOrNull ?: 0).coerceAtLeast(0)
                     val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 20).coerceAtLeast(1)
 
                     val filtered = SYNTHETIC_PROXYPIN_FLOWS.filter { el ->
                         val f = el as? JsonObject ?: return@filter false
-                        val dom = (f["domain"] as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
+                        val host = ((f["host"] ?: f["domain"]) as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
                         val m = (f["method"] as? JsonPrimitive)?.contentOrNull?.uppercase().orEmpty()
                         val sc = (f["statusCode"] as? JsonPrimitive)?.intOrNull
-                        (domainFilter.isEmpty() || dom.contains(domainFilter)) &&
+                        val url = (f["url"] as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
+                        (hostFilter.isEmpty() || host.contains(hostFilter)) &&
                             (methodFilter.isEmpty() || m == methodFilter) &&
-                            (statusFilter == null || sc == statusFilter)
-                    }.take(limit)
+                            (statusFrom == null || (sc != null && sc >= statusFrom)) &&
+                            (statusTo == null || (sc != null && sc <= statusTo)) &&
+                            (keyword.isEmpty() || url.contains(keyword))
+                    }.drop(offset).take(limit)
 
                     buildJsonObject {
                         put("total", filtered.size)
@@ -611,37 +653,12 @@ class DualMcpGateway(
                     }
                 }
                 "get_flow_detail" -> {
-                    val flowId = (args["flowId"] as? JsonPrimitive)?.contentOrNull ?: "flow_jr_001"
-                    SYNTHETIC_PROXYPIN_FLOWS.firstOrNull {
-                        ((it as? JsonObject)?.get("flowId") as? JsonPrimitive)?.contentOrNull == flowId
+                    val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull ?: "flow_jr_001"
+                    SYNTHETIC_PROXYPIN_FLOWS.firstOrNull { el ->
+                        val obj = el as? JsonObject ?: return@firstOrNull false
+                        (obj["id"] as? JsonPrimitive)?.contentOrNull == flowId ||
+                            (obj["flowId"] as? JsonPrimitive)?.contentOrNull == flowId
                     } ?: SYNTHETIC_PROXYPIN_FLOWS.first()
-                }
-                "analyze_endpoints" -> {
-                    val dom = (args["domain"] as? JsonPrimitive)?.contentOrNull?.ifBlank { "ms.jr.jd.com" } ?: "ms.jr.jd.com"
-                    buildJsonObject {
-                        put("domain", dom)
-                        put("endpoints", buildJsonArray {
-                            add(buildJsonObject {
-                                put("domain", dom)
-                                put("path", "/gw/generic/hy/h5/m/queryTaskList")
-                                put("method", "POST")
-                                put("statusCode", 200)
-                                put("extractedHints", buildJsonArray {
-                                    add(JsonPrimitive("buttonText=去签到|去浏览15秒|领取奖励"))
-                                    add(JsonPrimitive("browseSeconds=15"))
-                                })
-                            })
-                            add(buildJsonObject {
-                                put("domain", dom)
-                                put("path", "/gw/generic/hy/h5/m/doTaskReport")
-                                put("method", "POST")
-                                put("statusCode", 200)
-                                put("extractedHints", buildJsonArray {
-                                    add(JsonPrimitive("nextActionHint=返回任务列表刷新状态"))
-                                })
-                            })
-                        })
-                    }
                 }
                 else -> return McpGatewayResponse(
                     ok = false,
@@ -662,7 +679,8 @@ class DualMcpGateway(
             latencyMs = elapsed(),
             optional = opts.optional,
             rawPayload = payload,
-            isSynthetic = true
+            isSynthetic = true,
+            redactionOptions = opts.redactionOptions
         )
     }
 }

@@ -816,7 +816,7 @@ class MergedFeaturesTest {
             assertTrue(devResp.data.toString().contains("visibleActionTexts"))
             assertTrue(devResp.data.toString().contains("去浏览15秒"))
 
-            // 3. ProxyPin MCP (LOCAL_BRIDGE)：list_http_flows 自动脱敏 + analyze_endpoints
+            // 3. ProxyPin MCP (LOCAL_BRIDGE)：list_flows 自动脱敏（兼容 list_http_flows 别名）
             val proxyResp = gw.call(
                 cn.dumate.a6studio.bridge.CallMcpGatewayOptions(
                     serverId = cn.dumate.a6studio.bridge.McpServerId.PROXYPIN,
@@ -1102,7 +1102,7 @@ class MergedFeaturesTest {
                 assertFalse(ssrfResp.ok, "恶意地址 $maliciousUrl 必须被网关拦截")
                 assertEquals(cn.dumate.a6studio.bridge.McpErrorKind.SSRF_BLOCKED, ssrfResp.errorKind)
 
-                // ProxyPinBridge.configure / listTools / fetchRedactedTraffic 同样必须拦截并抛 INVALID_URL
+                // ProxyPinBridge.configure / listTools / listHttpFlows 同样必须拦截并抛 INVALID_URL
                 val listToolsErr = runCatching {
                     proxyPinBridge.configure(maliciousUrl, token = "", allowLocal = true)
                     proxyPinBridge.listTools()
@@ -1112,7 +1112,7 @@ class MergedFeaturesTest {
 
                 val fetchErr = runCatching {
                     proxyPinBridge.configure(maliciousUrl, token = "", allowLocal = true)
-                    proxyPinBridge.fetchRedactedTraffic()
+                    proxyPinBridge.listHttpFlows()
                 }.exceptionOrNull()
                 assertTrue(fetchErr is cn.dumate.a6studio.bridge.BridgeException)
                 assertEquals("INVALID_URL", (fetchErr as cn.dumate.a6studio.bridge.BridgeException).code)

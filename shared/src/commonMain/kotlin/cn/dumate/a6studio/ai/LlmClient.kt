@@ -2,6 +2,7 @@ package cn.dumate.a6studio.ai
 
 import cn.dumate.a6studio.catalog.Js
 import cn.dumate.a6studio.security.Redaction
+import cn.dumate.a6studio.security.RedactionOptions
 import cn.dumate.a6studio.security.RedactionStats
 import cn.dumate.a6studio.security.UrlSecurity
 import io.ktor.client.HttpClient
@@ -118,9 +119,10 @@ class LlmClient(private val http: HttpClient) {
     }
 
     suspend fun refine(input: LlmRefineInput, config: LlmConfig = LlmConfig()): LlmRefineOutput {
-        // 1. 强制在离开本机前执行流量与状态脱敏
-        val trafficReport = Redaction.redactTrafficPayload(input.proxypinTraffic)
-        val stateReport = Redaction.redactTrafficPayload(input.autojsState)
+        // 1. 强制在离开本机前执行流量与状态脱敏；正文上限与网关一致，避免把 20KB 预览重新截回 512 字符
+        val safeOptions = RedactionOptions(maxStringLength = 32_000, maxArrayLength = 500, maxDepth = 16)
+        val trafficReport = Redaction.redactTrafficPayload(input.proxypinTraffic, safeOptions)
+        val stateReport = Redaction.redactTrafficPayload(input.autojsState, safeOptions)
         val totalStats = RedactionStats(
             redactedKeyCount = trafficReport.stats.redactedKeyCount + stateReport.stats.redactedKeyCount,
             maskedPatternCount = trafficReport.stats.maskedPatternCount + stateReport.stats.maskedPatternCount,

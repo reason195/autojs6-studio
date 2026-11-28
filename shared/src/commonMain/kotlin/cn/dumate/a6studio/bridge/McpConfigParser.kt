@@ -37,7 +37,7 @@ object McpConfigParser {
 
     /**
      * [parse] 的参数化版本：只写 IP/主机名时补的端口由 [defaultPort] 决定
-     * （真机 AutoJs6 是 9637，ProxyPin 是 9000）。其余行为与 [parse] 完全一致。
+     * （真机 AutoJs6 是 9637，ProxyPin 默认 9127）。其余行为与 [parse] 完全一致。
      */
     fun parseWithDefaultPort(text: String, defaultPort: Int): List<McpServerConfig> {
         val out = mutableListOf<McpServerConfig>()

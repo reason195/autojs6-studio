@@ -183,8 +183,10 @@ object Redaction {
         maskJsonSecretFields(text).let { (masked, n) -> text = masked; maskedCount += n }
         for (rule in SECRET_STRING_PATTERNS) {
             text = rule.regex.replace(text) { m ->
-                maskedCount++
-                rule.transform(m)
+                val replaced = rule.transform(m)
+                // 已经脱敏过的串（如 pt_key=[REDACTED]）再匹配时不会改变文本，不重复计数。
+                if (replaced != m.value) maskedCount++
+                replaced
             }
         }
 
@@ -270,7 +272,8 @@ object Redaction {
                         for ((k, v) in value) {
                             val isHarKeyName = isHarEntry && k == "key"
                             if ((isHarSensitive && k == "value") || (!isHarKeyName && isSensitiveKey(k))) {
-                                redactedKeyCount += 1
+                                // 二次脱敏时值已是 [REDACTED]，不重复计数，避免屏蔽键统计翻倍
+                                if ((v as? JsonPrimitive)?.contentOrNull != "[REDACTED]") redactedKeyCount += 1
                                 put(k, JsonPrimitive("[REDACTED]"))
                             } else {
                                 put(k, walk(v, depth + 1))

@@ -1,20 +1,19 @@
 package cn.dumate.a6studio.bridge
 
-import cn.dumate.a6studio.security.Redaction
-import cn.dumate.a6studio.security.RedactionReport
+import cn.dumate.a6studio.security.RedactionOptions
 import cn.dumate.a6studio.security.UrlSecurity
 import io.ktor.client.HttpClient
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
  * ProxyPin 抓包 MCP 桥接客户端（G-1 / G-2 / G-5 修复版）。
- * 所有抓取到的流量在返回给 UI 或大模型之前，均强制经过 [Redaction.redactTrafficPayload] 脱敏，
+ * 所有抓取到的流量在返回给 UI 或大模型之前，均强制经过网关脱敏，
  * 且连接地址在真正发出请求前经 [UrlSecurity.validateEndpointUrlResolved] 进行 DNS 解析后 SSRF 校验。
+ *
+ * 工具名与参数对齐 ProxyPin 1.4 官方 MCP 文档：list_flows / get_flow_detail 等；
+ * `list_http_flows` 仅作为老版本兼容回退保留。
  */
 class ProxyPinBridge(
     http: HttpClient,
@@ -27,7 +26,21 @@ class ProxyPinBridge(
         autojsClient = autojsClient ?: McpClient(http),
         proxypinClient = mcp
     )
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    companion object {
+        /** `get_flow_detail` 的正文预览字节数；与服务端上限（64KB）留出余量。 */
+        const val DETAIL_PREVIEW_BYTES = 20_000
+
+        /**
+         * ProxyPin 专用脱敏选项：正文要够长才能提取请求参数，
+         * 数组/深度沿用网关放宽后的值，避免抓包列表被腰斩。
+         */
+        val PAYLOAD_REDACTION = RedactionOptions(
+            maxStringLength = 32_000,
+            maxArrayLength = 500,
+            maxDepth = 16
+        )
+    }
 
     private var configuredUrl: String = ""
     private var configuredToken: String = ""
@@ -65,20 +78,33 @@ class ProxyPinBridge(
         return mcp.listTools(timeoutMs)
     }
 
+    /**
+     * 读取抓包列表。参数与官方 `list_flows` 对齐：
+     * [host]、[method]、[statusCode]、[keyword]（URL 关键字）、[sinceMs]、[offset] 分页、
+     * [historyId]（读取已保存的历史会话）。
+     */
     suspend fun listHttpFlows(
         domain: String = "",
         method: String = "",
         statusCode: Int? = null,
+        keyword: String = "",
         limit: Int = 20,
+        offset: Int = 0,
+        sinceMs: Long? = null,
+        historyId: Long? = null,
         transport: McpTransport = McpTransport.HTTP_JSONRPC,
         devMode: Boolean = false
     ): McpGatewayResponse {
-        // ProxyPin 1.4 的工具名是 list_flows（host/method/status_from/limit）；老版本才是 list_http_flows。
+        val safeLimit = limit.coerceIn(1, 100)
         val modernArgs = buildJsonObject {
-            put("limit", limit)
+            put("limit", safeLimit)
+            if (offset > 0) put("offset", offset)
             if (domain.isNotBlank()) put("host", domain.trim())
             if (method.isNotBlank()) put("method", method.trim())
             if (statusCode != null) { put("status_from", statusCode); put("status_to", statusCode) }
+            if (keyword.isNotBlank()) put("keyword", keyword.trim())
+            if (sinceMs != null && sinceMs > 0) put("since_ms", sinceMs)
+            if (historyId != null) put("history_id", historyId)
         }
         val modern = gateway.call(
             CallMcpGatewayOptions(
@@ -90,15 +116,17 @@ class ProxyPinBridge(
                 args = modernArgs,
                 allowLocal = configuredAllowLocal,
                 authToken = configuredToken,
-                devMode = devMode
+                devMode = devMode,
+                redactionOptions = PAYLOAD_REDACTION
             )
         )
         if (modern.ok || !DualMcpGateway.isToolNotFoundMessage(modern.errorKind, modern.errorMessage)) return modern
+        // 老版本 ProxyPin 只有 list_http_flows；参数名也不同（domain/statusCode）。
         val legacyArgs = buildJsonObject {
             if (domain.isNotBlank()) put("domain", domain.trim())
             if (method.isNotBlank()) put("method", method.trim())
             if (statusCode != null) put("statusCode", statusCode)
-            put("limit", limit)
+            put("limit", safeLimit)
         }
         return gateway.call(
             CallMcpGatewayOptions(
@@ -110,13 +138,16 @@ class ProxyPinBridge(
                 args = legacyArgs,
                 allowLocal = configuredAllowLocal,
                 authToken = configuredToken,
-                devMode = devMode
+                devMode = devMode,
+                redactionOptions = PAYLOAD_REDACTION
             )
         )
     }
 
+    /** 读取单条抓包详情；[historyId] 非空时从历史会话读取。 */
     suspend fun getFlowDetail(
         flowId: String,
+        historyId: Long? = null,
         transport: McpTransport = McpTransport.HTTP_JSONRPC,
         devMode: Boolean = false
     ): McpGatewayResponse {
@@ -127,73 +158,38 @@ class ProxyPinBridge(
             method = "tools/call",
             toolName = "get_flow_detail",
             // ProxyPin 1.4 用 id；preview_bytes 要够大才能拿到请求体做参数提取
-            args = buildJsonObject { put(idKey, flowId); put("preview_bytes", 20_000) },
+            args = buildJsonObject {
+                put(idKey, flowId)
+                put("preview_bytes", DETAIL_PREVIEW_BYTES)
+                if (historyId != null) put("history_id", historyId)
+            },
             allowLocal = configuredAllowLocal,
             authToken = configuredToken,
-            devMode = devMode
+            devMode = devMode,
+            redactionOptions = PAYLOAD_REDACTION
         )
         val first = gateway.call(opts("id"))
-        // 旧版 ProxyPin 只认 flowId：新参数失败时回退一次，与列表接口的兼容策略保持一致
-        return if (first.ok) first else gateway.call(opts("flowId")).let { if (it.ok) it else first }
+        // 只有旧版服务端「不认 id、要 flowId」时才回退一次；401/超时/SSRF 重试只会让失败更慢。
+        if (!shouldRetryWithFlowId(first)) return first
+        val second = gateway.call(opts("flowId"))
+        return if (second.ok) second else first
     }
 
-    suspend fun analyzeEndpoints(
-        domain: String = "",
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
-    ): McpGatewayResponse = gateway.call(
-        CallMcpGatewayOptions(
-            serverId = McpServerId.PROXYPIN,
-            transport = transport,
-            endpointUrl = configuredUrl,
-            method = "tools/call",
-            toolName = "analyze_endpoints",
-            args = buildJsonObject { if (domain.isNotBlank()) put("domain", domain.trim()) },
-            allowLocal = configuredAllowLocal,
-            authToken = configuredToken,
-            devMode = devMode
-        )
-    )
-
-    /**
-     * 调用 ProxyPin MCP 工具拉取抓包流量并自动脱敏。
-     * G-1：HTTP 路径先走 [ensureResolvedSafe]；
-     * G-5：仅当 `list_http_flows` 返回「工具不存在」时才回退到 `get_flows`。
-     */
-    suspend fun fetchRedactedTraffic(
-        toolName: String = "list_http_flows",
-        args: JsonObject = buildJsonObject { put("limit", 20) },
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
-    ): RedactionReport {
-        if (transport == McpTransport.LOCAL_BRIDGE) {
-            val resp = gateway.call(
-                CallMcpGatewayOptions(
-                    serverId = McpServerId.PROXYPIN,
-                    transport = McpTransport.LOCAL_BRIDGE,
-                    method = "tools/call",
-                    toolName = toolName,
-                    args = args,
-                    devMode = devMode
-                )
-            )
-            return resp.redactionReport ?: Redaction.redactTrafficPayload(resp.data)
-        }
-        ensureResolvedSafe()
-        val result = try {
-            mcp.callTool(toolName, args)
-        } catch (e: BridgeException) {
-            if (toolName == "list_http_flows" && DualMcpGateway.isToolNotFoundError(e)) {
-                mcp.callTool("get_flows", args)
-            } else {
-                throw e
-            }
-        }
-        val parsed = runCatching {
-            json.parseToJsonElement(result.text)
-        }.getOrElse {
-            buildJsonObject { put("rawText", JsonPrimitive(result.text)) }
-        }
-        return Redaction.redactTrafficPayload(parsed)
+    internal fun shouldRetryWithFlowId(resp: McpGatewayResponse): Boolean {
+        if (resp.ok) return false
+        if (resp.errorKind == McpErrorKind.TIMEOUT_ERROR ||
+            resp.errorKind == McpErrorKind.SSRF_BLOCKED ||
+            resp.errorKind == McpErrorKind.TRANSPORT_ERROR
+        ) return false
+        val message = resp.errorMessage.orEmpty().lowercase()
+        if (message.contains("缺少参数")) return true
+        // 只认「参数名不被接受」这类错误；业务 404（Flow not found）不应再发第二次请求。
+        val argumentError = message.contains("missing required") ||
+            message.contains("unknown argument") ||
+            message.contains("unexpected argument") ||
+            message.contains("invalid argument")
+        return argumentError ||
+            (message.contains("flowid") &&
+                (message.contains("missing") || message.contains("required") || message.contains("unknown") || message.contains("invalid")))
     }
 }

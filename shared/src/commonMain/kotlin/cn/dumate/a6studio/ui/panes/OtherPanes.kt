@@ -308,10 +308,10 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
 
         when (tab) {
             "guide" -> {
-        // ── 一键上手：连接状态一眼可见 → 主操作聚焦 → 次级操作收进「高级选项」 ──
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // ── 脚本工作台：选 App → 启动 → 识别节点 → 点击循环 / 插模块动作 → 生成 ──
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
-            // 1. 连接状态卡：已连接 → 绿勾 + 设备名；未连接 → 人话提示 + 直达连接页
+            // 1. 连接状态条：已连接 → 绿勾 + 设备名；未连接 → 引导去连接
             if (connected) {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -350,142 +350,29 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                 }
             }
 
-            // 2. 主操作卡：渐变图标块 + 「一键生成并试跑」，视觉焦点
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = P.panel),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp, pressedElevation = 1.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, P.accent.copy(alpha = 0.45f))
-            ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Box(
-                            Modifier.size(46.dp).clip(RoundedCornerShape(12.dp))
-                                .background(Brush.linearGradient(listOf(P.accent, P.accent.copy(alpha = 0.55f)))),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("①", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text("一键生成并试跑", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                            Text("自动自检 → 5 秒倒计时 → 识别按钮 → 生成脚本并试跑，一步到底。", fontSize = 10.5.sp, color = P.textDim, lineHeight = 15.sp)
-                        }
-                    }
-                    Button(
-                        onClick = { state.autoOneClickStart() },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = P.accent, contentColor = P.onAccent),
-                        shape = RoundedCornerShape(10.dp),
-                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp)
-                    ) {
-                        Text("🚀 一键生成并试跑", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 4.dp))
-                    }
-                    Text(
-                        if (connected) "点一下，5 秒内把手机切到要自动化的 App，剩下全自动。"
-                        else "先连上 AutoJs6，再点这里；没连时它会先带你去连接页。",
-                        fontSize = 9.5.sp, color = P.textDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            // 3. 步骤指示器：只在有状态时出现（进行中 / 失败 / 完成）
-            if (state.autoBusy || state.autoStep.isNotBlank() || state.autoStatus.isNotBlank()) {
-                AutoStepIndicator(
-                    step = state.autoStep,
-                    status = state.autoStatus,
-                    busy = state.autoBusy
-                )
-            }
-
-            // 3.5 交互式单步识别：一条条真机点 → 记一步 → 自动识别下一屏，适合流程复杂、想可控逐步录制的场景
+            // 2. 目标 App 卡：从已装应用选启动 / AI 深链直达
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = P.panel),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, P.info.copy(alpha = 0.4f))
+                border = androidx.compose.foundation.BorderStroke(1.dp, P.accent.copy(alpha = 0.35f))
             ) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { state.openStepper() }.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
-                            .background(Brush.linearGradient(listOf(P.info, P.info.copy(alpha = 0.55f)))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✋", fontSize = 15.sp, color = Color.White)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("交互式单步识别", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                        Text("真机一步步点：点一下识别出的按钮 → 记一步 → 自动识别下一屏，可随时插模板动作。", fontSize = 10.sp, color = P.textDim, lineHeight = 14.sp)
-                    }
-                    Text("›", fontSize = 14.sp, color = P.info)
-                }
-            }
-
-            // 4. 目标 App 提示
-            if (state.autoPkg.isNotBlank()) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.panelAlt).padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("目标 App：", fontSize = 10.sp, color = P.textDim)
-                    Text(state.autoPkgLabel.ifBlank { state.autoPkg }, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(state.autoPkg, fontSize = 9.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                }
-            }
-
-            // 5. 识别到的可点按钮（有候选时核心展示，先点选再生成/追加）
-            if (state.autoCandidates.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("识别到的可点按钮：", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        state.autoCandidates.forEach { v ->
-                            SmallButton(if (state.autoSelected == v) "✓ $v" else v) { state.selectAutoCandidate(v) }
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("① 目标 App：从已装应用启动，或 AI 深链直达", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                    // 当前目标
+                    if (state.stepTargetApp.isNotBlank() || state.stepTargetPkg.isNotBlank()) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("当前：", fontSize = 10.sp, color = P.textDim)
+                            Text(state.stepTargetApp.ifBlank { state.stepTargetPkg }, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(state.stepTargetPkg, fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton("用选中生成", primary = true) { state.autoGenerateFlow() }
-                        SmallButton("生成并试跑") { state.autoGenerateFlow(runAfter = true) }
-                        SmallButton("撤销上一步") { state.undo() }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton("追加为下一步", primary = true) { state.autoAppendStep() }
-                        SmallButton("去运行") { state.showPane(cn.dumate.a6studio.ui.Pane.RUN) }
-                    }
-                }
-            }
-
-            // 6. 高级选项（默认收起）：只识别 / 仅生成 / 从已装应用选 / 自检 / 找服务 / 录制
-            var advancedOpen by remember { mutableStateOf(false) }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.panelAlt)
-                    .clickable { advancedOpen = !advancedOpen }.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("高级选项", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.textDim, modifier = Modifier.weight(1f))
-                Text(if (advancedOpen) "▴ 收起" else "▾ 展开", fontSize = 10.sp, color = P.accent)
-            }
-            if (advancedOpen) {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(P.panelAlt)
-                        .border(1.dp, P.borderSoft, RoundedCornerShape(10.dp)).padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("单步操作：", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton("① 只识别（5秒倒计时）") { state.autoDetectForeground() }
-                        SmallButton("② 仅生成") { state.autoGenerateFlow() }
-                    }
-                    Text("选目标 App：", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
+                    // 从已装应用选
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         SmallButton("从已装应用选", primary = true) { state.loadInstalledApps() }
                         if (state.appsLoading) Text("读取中…", fontSize = 9.5.sp, color = P.textDim)
@@ -506,35 +393,198 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                                 .filter { q.isBlank() || it.second.lowercase().contains(q) || it.first.lowercase().contains(q) }
                                 .take(12)
                                 .forEach { (pkg, label) ->
-                                    SmallButton(label.ifBlank { pkg }) { state.launchAppAndCapture(pkg, label) }
+                                    SmallButton(label.ifBlank { pkg }) { state.stepperLaunchApp(pkg, label) }
                                 }
                         }
+                        if (state.installedApps.size > 12) {
+                            Text("（还有 ${state.installedApps.size - 12} 个，搜关键词过滤）", fontSize = 8.5.sp, color = P.textDim)
+                        }
                     }
-                    Text("连接诊断：", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton("一键自检（连没连上）") { state.autoSelfCheck() }
-                        SmallButton("自动找本机服务") { state.autoDiscoverLocalServices() }
+                    // AI 深链直达
+                    var deepLink by remember { mutableStateOf("") }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        InlineField(
+                            deepLink,
+                            { deepLink = it },
+                            placeholder = "深链 / 网址：如 s.click.tb.cn/xxx 或 jdmobile://…",
+                            mono = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SmallButton("AI 深链直达", primary = true) { state.stepperDeepLink(deepLink) }
                     }
-                    Text("录制：", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton("① 录制我的操作") { state.recorderStart() }
-                        SmallButton("② 读取并生成") { state.recorderFetchAndGenerate() }
+                    Text("深链直达 = 用系统 am start 拉起目标 App 的指定页面，跳过首页手动翻找。", fontSize = 8.5.sp, color = P.textDim)
+                }
+            }
+
+            // 3. 识别方式卡：界面树 / OCR 兜底 / 抓 layouts
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = P.panel),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, P.info.copy(alpha = 0.35f))
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("② 识别当前页节点（三种方式）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SmallButton(if (state.stepBusy) "识别中…" else "界面树识别", primary = true) { state.stepperRecognize() }
+                        SmallButton("OCR 识别（无障碍不可用时）") { state.stepperOcrRecognize() }
+                        SmallButton("抓取 layouts") { state.stepperFetchLayouts() }
                     }
-                    Text(
-                        "点「录制」去操作手机（按音量下键停止），回来点「读取并生成」，操作自动变积木。",
-                        fontSize = 9.5.sp, color = P.textDim
-                    )
-                    SmallButton("录制失败？从文件导入录制") { state.recorderImport() }
-                    if (state.recorderState.note.isNotBlank()) {
-                        Text(state.recorderState.note, fontSize = 10.sp, color = P.info)
-                    }
-                    if (state.recorderState.usableCount > 0) {
+                    if (state.stepStatus.isNotBlank()) {
                         Text(
-                            "已录到 ${state.recorderState.usableCount} 个操作（待生成 ${state.recorderState.freshCount} 个）",
-                            fontSize = 9.5.sp, color = P.ok
+                            state.stepStatus, fontSize = 10.5.sp,
+                            color = if (state.stepStatus.startsWith("✓") || state.stepStatus.startsWith("已")) P.ok
+                            else if (state.stepStatus.contains("失败") || state.stepStatus.contains("没")) P.warn
+                            else P.info,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
+                    // 抓取的 layouts 折叠展示
+                    if (state.stepLayoutsText.isNotBlank()) {
+                        var layoutsOpen by remember { mutableStateOf(false) }
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg)
+                                .clickable { layoutsOpen = !layoutsOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("界面树（${state.stepLayoutsText.lines().size} 行）", fontSize = 10.sp, color = P.textDim, modifier = Modifier.weight(1f))
+                            Text(if (layoutsOpen) "▴ 收起" else "▾ 展开", fontSize = 9.sp, color = P.accent)
+                        }
+                        if (layoutsOpen) {
+                            Text(
+                                state.stepLayoutsText.take(1800),
+                                fontSize = 8.sp, color = P.textDim, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                maxLines = 60, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(8.dp)
+                            )
+                        }
+                    }
                 }
+            }
+
+            // 4. 识别到的可点节点：点一下 = 真机点击 + 记一步 + 自动识别下一屏
+            if (state.stepCandidates.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "③ 可点节点（点 = 真机点击 → 记一步 → 自动识别下一屏）",
+                        fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim
+                    )
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        state.stepCandidates.take(20).forEach { (by, value) ->
+                            SmallButton(
+                                "${if (by == "ocr") "✏️" else "▸"} $value",
+                                primary = false
+                            ) { state.stepperClickNode(by, value) }
+                        }
+                    }
+                    if (state.stepCandidates.size > 20) {
+                        Text("（还有 ${state.stepCandidates.size - 20} 个，再识别可刷新）", fontSize = 8.5.sp, color = P.textDim)
+                    }
+                }
+            }
+
+            // 5. 插入模块动作：可扩展模板表 + 等待秒数弹窗
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("④ 插入模块动作（带参数）", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    cn.dumate.a6studio.step.StepTemplates.menu.forEach { action ->
+                        SmallButton(if (action.id == "wait") "${action.title}（选秒数）" else action.title) {
+                            state.stepperInsertTemplate(action)
+                        }
+                    }
+                }
+                // 等待秒数弹窗
+                if (state.stepWaitDialogOpen) {
+                    var secText by remember(state.stepWaitDialogOpen) { mutableStateOf(state.stepWaitSeconds.toString()) }
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { state.stepperCloseWaitDialog() },
+                        title = { Text("等待几秒？", fontSize = 15.sp) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("插一段「原地等待」，之后脚本会先等这些秒数再继续。", fontSize = 11.sp, color = P.textDim)
+                                InlineField(
+                                    secText,
+                                    { v -> secText = v.filter { it.isDigit() }.take(3) },
+                                    placeholder = "秒数（1-600）",
+                                    mono = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            (SmallButton("插入") { state.confirmInsertWait(secText.toIntOrNull() ?: 3) })
+                        },
+                        dismissButton = {
+                            (Text(
+                                "取消", fontSize = 12.sp, color = P.textDim,
+                                modifier = Modifier.clickable { state.stepperCloseWaitDialog() }.padding(8.dp)
+                            ))
+                        }
+                    )
+                }
+            }
+
+            // 6. 已录步骤 + 生成
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("⑤ 已录步骤（自上而下执行）", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim, modifier = Modifier.weight(1f))
+                    if (state.stepEntries.isNotEmpty()) {
+                        Text("${state.stepEntries.size} 步", fontSize = 9.5.sp, color = P.ok)
+                        Spacer(Modifier.width(8.dp))
+                        SmallButton("清空") { state.stepperClear() }
+                    }
+                }
+                if (state.stepEntries.isEmpty()) {
+                    Text("还没录步骤：点上面的可点节点（真机翻页+记录），或插模块动作。", fontSize = 9.5.sp, color = P.textDim)
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        state.stepEntries.forEachIndexed { i, e ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.panelAlt).padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("#${i + 1}", fontSize = 9.5.sp, color = P.textDim)
+                                Text(
+                                    if (e is cn.dumate.a6studio.step.NodeTapStep) "点击" else "模板",
+                                    fontSize = 8.5.sp, fontWeight = FontWeight.Medium,
+                                    color = if (e is cn.dumate.a6studio.step.NodeTapStep) P.ok else P.info
+                                )
+                                Text(e.label, fontSize = 10.5.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton("▶ 生成脚本", primary = true) { state.stepperGenerateAndClose() }
+                    SmallButton("去运行") { state.showPane(cn.dumate.a6studio.ui.Pane.RUN) }
+                }
+                Text(
+                    "生成 = 自动拼成「启动 → 等节点 → 点击 → … → 结束」脚本并载入工程；没有目标 App 时会先引导识别一次。",
+                    fontSize = 8.5.sp, color = P.textDim
+                )
+            }
+
+            // 7. 快捷入口：自动生成（快速出一版）+ 录制（保留原能力）
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SmallButton("⚡ 一键自动生成（自动挑按钮）") { state.autoOneClickStart() }
+                SmallButton("🎬 录制我的操作") { state.recorderStart() }
+            }
+            if (state.autoStatus.isNotBlank()) {
+                Text(state.autoStatus, fontSize = 9.5.sp, color = P.info)
+            }
+            if (state.recorderState.note.isNotBlank()) {
+                Text(state.recorderState.note, fontSize = 9.5.sp, color = P.info)
             }
         }
             }
@@ -719,7 +769,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     }
                     InlineField(
                         state.proxyPinUrl, { state.updateProxyPinUrl(it) },
-                        placeholder = "ProxyPin MCP 地址，例如 http://127.0.0.1:9000/mcp",
+                        placeholder = "ProxyPin MCP 地址，例如 http://127.0.0.1:9127/mcp（手机端以面板显示为准）",
                         mono = true, modifier = Modifier.fillMaxWidth()
                     )
                     var showProxyToken by remember { mutableStateOf(false) }
@@ -741,10 +791,11 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     ) {
                         SmallButton("从剪贴板导入", primary = true) { state.importProxyPinFromClipboard() }
                         if (state.platformRef.supportsFileDialogs) SmallButton("从文件导入") { state.importProxyPinFromFile() }
+                        SmallButton("复制全部配置") { state.exportProxyPinConfig() }
                     }
                     InlineField(
                         state.proxyPinImportText, { state.proxyPinImportText = it },
-                        placeholder = "或粘贴到这里：mcpServers JSON / http://IP:9000/mcp 令牌 / 只写 IP",
+                        placeholder = "或粘贴到这里：mcpServers JSON / http://IP:9127/mcp 令牌 / 只写 IP",
                         mono = true, singleLine = false, minLines = 2, maxLines = 6,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -760,6 +811,23 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                         placeholder = "留空抓全部域名",
                         mono = true, modifier = Modifier.fillMaxWidth()
                     )
+                    // 与 AutoJs6 卡对齐：连接测试按钮 + 状态
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SmallButton("测试连接", primary = true) { state.testProxyPinConnection() }
+                        if (state.proxyPinTestStatus.isNotBlank()) {
+                            Text(
+                                state.proxyPinTestStatus,
+                                fontSize = 9.5.sp,
+                                color = when (state.proxyPinTestLevel) {
+                                    "ok" -> P.ok
+                                    "err" -> P.err
+                                    "run" -> P.info
+                                    else -> P.textDim
+                                },
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                     if (state.trafficDomains.isNotEmpty()) {
                         Text("抓到的域名（点一个自动填入过滤）：", fontSize = 9.5.sp, color = P.textDim)
                         androidx.compose.foundation.layout.FlowRow(
