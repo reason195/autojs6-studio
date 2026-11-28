@@ -38,8 +38,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.net.InetSocketAddress
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -95,6 +99,190 @@ class P2FixesTest {
             client.setUrl("http://127.0.0.1:${server.address.port}/mcp")
             val big = runBlocking { runCatching { client.ping() } }.exceptionOrNull()
             assertContains(big?.message.orEmpty(), "上限")
+        } finally {
+            http.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun mcpNegotiatesProtocolVersionAndSendsItOnLaterRequests() {
+        val requests = Collections.synchronizedList(mutableListOf<Triple<String, String?, String?>>())
+        val json = Json { ignoreUnknownKeys = true }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/mcp") { ex ->
+            try {
+                val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                val req = json.parseToJsonElement(body).jsonObject
+                val method = (req["method"] as? JsonPrimitive)?.content.orEmpty()
+                requests.add(
+                    Triple(
+                        method,
+                        ex.requestHeaders.getFirst("MCP-Protocol-Version"),
+                        ex.requestHeaders.getFirst("mcp-session-id")
+                    )
+                )
+
+                fun send(obj: JsonObject, status: Int = 200, session: String? = null) {
+                    val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.set("Content-Type", "application/json")
+                    session?.let { ex.responseHeaders.set("mcp-session-id", it) }
+                    ex.sendResponseHeaders(status, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+
+                val id = req["id"] ?: JsonPrimitive(1)
+                when (method) {
+                    "initialize" -> send(
+                        buildJsonObject {
+                            put("jsonrpc", "2.0")
+                            put("id", id)
+                            put("result", buildJsonObject {
+                                put("protocolVersion", "2025-03-26")
+                                put("capabilities", buildJsonObject { })
+                            })
+                        },
+                        session = "sess-1"
+                    )
+                    "notifications/initialized" -> ex.sendResponseHeaders(202, -1)
+                    "tools/list" -> send(buildJsonObject {
+                        put("jsonrpc", "2.0")
+                        put("id", id)
+                        put("result", buildJsonObject { })
+                    })
+                    else -> send(buildJsonObject {
+                        put("jsonrpc", "2.0")
+                        put("id", id)
+                        put("error", buildJsonObject {
+                            put("code", -32601)
+                            put("message", "unknown method")
+                        })
+                    })
+                }
+            } finally {
+                ex.close()
+            }
+        }
+        server.start()
+        val http = HttpClient(CIO) { install(HttpTimeout) }
+        try {
+            val client = McpClient(http)
+            val endpoint = "http://127.0.0.1:${server.address.port}/mcp"
+            client.setUrl(endpoint)
+            runBlocking { client.initialize() }
+            assertEquals("2025-03-26", client.protocolVersion)
+            assertTrue(client.isReady)
+            runBlocking { client.listTools() }
+
+            val byMethod = requests.toList()
+            assertNull(
+                byMethod.first { it.first == "initialize" }.second,
+                "initialize 用 body 协商版本，不应提前带 MCP-Protocol-Version 头"
+            )
+            assertEquals("2025-03-26", byMethod.first { it.first == "notifications/initialized" }.second)
+            assertEquals("2025-03-26", byMethod.first { it.first == "tools/list" }.second)
+            assertEquals("sess-1", byMethod.first { it.first == "tools/list" }.third)
+        } finally {
+            http.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun mcp401DiscardsFailedSessionAndTokenChangeReinitializes() {
+        val initCount = AtomicInteger()
+        val unauthorized = AtomicBoolean(false)
+        val requestLog = Collections.synchronizedList(mutableListOf<Pair<String, String?>>())
+        val json = Json { ignoreUnknownKeys = true }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/mcp") { ex ->
+            try {
+                val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                val req = json.parseToJsonElement(body).jsonObject
+                val method = (req["method"] as? JsonPrimitive)?.content.orEmpty()
+                requestLog.add(method to ex.requestHeaders.getFirst("mcp-session-id"))
+
+                fun send(obj: JsonObject, status: Int = 200, session: String? = null) {
+                    val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+                    ex.responseHeaders.set("Content-Type", "application/json")
+                    session?.let { ex.responseHeaders.set("mcp-session-id", it) }
+                    ex.sendResponseHeaders(status, bytes.size.toLong())
+                    ex.responseBody.use { it.write(bytes) }
+                }
+
+                val id = req["id"] ?: JsonPrimitive(1)
+                when (method) {
+                    "initialize" -> {
+                        val n = initCount.incrementAndGet()
+                        send(
+                            buildJsonObject {
+                                put("jsonrpc", "2.0")
+                                put("id", id)
+                                put("result", buildJsonObject {
+                                    put("protocolVersion", McpClient.DEFAULT_PROTOCOL_VERSION)
+                                    put("capabilities", buildJsonObject { })
+                                })
+                            },
+                            session = "sess-$n"
+                        )
+                    }
+                    "notifications/initialized" -> ex.sendResponseHeaders(202, -1)
+                    "tools/list" -> if (unauthorized.get()) {
+                        send(
+                            buildJsonObject {
+                                put("jsonrpc", "2.0")
+                                put("id", id)
+                                put("error", buildJsonObject {
+                                    put("code", -32001)
+                                    put("message", "unauthorized")
+                                })
+                            },
+                            status = 401,
+                            session = "evil-session"
+                        )
+                    } else {
+                        send(buildJsonObject {
+                            put("jsonrpc", "2.0")
+                            put("id", id)
+                            put("result", buildJsonObject { })
+                        })
+                    }
+                    else -> send(buildJsonObject {
+                        put("jsonrpc", "2.0")
+                        put("id", id)
+                        put("result", buildJsonObject { })
+                    })
+                }
+            } finally {
+                ex.close()
+            }
+        }
+        server.start()
+        val http = HttpClient(CIO) { install(HttpTimeout) }
+        try {
+            val client = McpClient(http)
+            val endpoint = "http://127.0.0.1:${server.address.port}/mcp"
+            client.setUrl(endpoint)
+            client.setAuth("tok-1")
+            runBlocking { client.initialize() }
+            assertEquals(1, initCount.get())
+
+            unauthorized.set(true)
+            val err = runCatching { runBlocking { client.listTools() } }.exceptionOrNull()
+            assertTrue(err is BridgeException)
+            assertEquals("UNAUTHORIZED", (err as BridgeException).code)
+            assertFalse(client.isReady, "401 后必须丢弃就绪状态")
+
+            unauthorized.set(false)
+            client.setAuthFor(endpoint, "tok-2")
+            runBlocking { client.listTools() }
+            assertEquals(2, initCount.get(), "401 后应重新 initialize")
+            val secondInit = requestLog.filter { it.first == "initialize" }.last()
+            assertNull(secondInit.second, "重新 initialize 不得携带 401 响应里的 session")
+
+            client.setAuthFor(endpoint, "tok-3")
+            runBlocking { client.listTools() }
+            assertEquals(3, initCount.get(), "令牌变化必须使旧会话失效并重新握手")
         } finally {
             http.close()
             server.stop(0)

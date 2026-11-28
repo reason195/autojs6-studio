@@ -59,7 +59,7 @@ class McpClient(
 
     private val authByUrl = mutableMapOf<String, String>()
 
-    var protocolVersion: String = "2024-11-05"
+    var protocolVersion: String = DEFAULT_PROTOCOL_VERSION
 
     val currentUrl: String get() = url
     val isReady: Boolean get() = ready
@@ -86,10 +86,14 @@ class McpClient(
         url = u
         ready = false
         sessionId = ""
+        // 换服务端要重新协商：上一台协商出的版本不能直接当成这一台的能力
+        protocolVersion = DEFAULT_PROTOCOL_VERSION
         authHeader = authByUrl[url]
     }
 
     companion object {
+        const val DEFAULT_PROTOCOL_VERSION = "2024-11-05"
+        private val PROTOCOL_VERSION_RE = Regex("""^\d{4}-\d{2}-\d{2}$""")
         private val CONTROL_CHAR_RE = Regex("[\\u0000-\\u001f\\u007f]")
 
         /**
@@ -122,12 +126,15 @@ class McpClient(
         val key = normalizeUrl(addr)
         if (key.isEmpty()) return
         val headerVal = buildAuthorizationHeader(token)
-        if (headerVal == null) {
-            authByUrl.remove(key)
-            if (url == key) authHeader = null
-        } else {
-            authByUrl[key] = headerVal
-            if (url == key) authHeader = headerVal
+        if (headerVal == null) authByUrl.remove(key) else authByUrl[key] = headerVal
+        if (url == key) {
+            // 令牌换了，旧会话可能绑定旧令牌：必须重新 initialize，不能继续用旧 mcp-session-id
+            val changed = authHeader != headerVal
+            authHeader = headerVal
+            if (changed) {
+                ready = false
+                sessionId = ""
+            }
         }
     }
 
@@ -138,15 +145,26 @@ class McpClient(
         // Keys may come from storage written by an older build (with a trailing slash); fold
         // them onto the canonical form so lookups keep working.
         map.forEach { (k, v) -> authByUrl[normalizeUrl(k)] = v }
-        authHeader = authByUrl[url]
+        val next = authByUrl[url]
+        if (next != authHeader) {
+            ready = false
+            sessionId = ""
+        }
+        authHeader = next
     }
 
     fun resetPendingState() {
         ready = false
         sessionId = ""
+        protocolVersion = DEFAULT_PROTOCOL_VERSION
     }
 
-    private suspend fun post(payload: JsonObject, extraHeaders: Map<String, String> = emptyMap(), timeoutMs: Long = 15_000): JsonElement? {
+    private suspend fun post(
+        payload: JsonObject,
+        extraHeaders: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 15_000,
+        includeProtocolHeader: Boolean = true
+    ): JsonElement? {
         val target = url.ifBlank { throw BridgeException("未填写桥接地址", "NO_URL") }
         // Devices live on the LAN, so local addresses stay allowed; cloud metadata endpoints and
         // hostnames that resolve to them do not. IP literals skip DNS, so this is cheap per call.
@@ -155,6 +173,7 @@ class McpClient(
         val headers = buildMap {
             put("Accept", "application/json, text/event-stream")
             put("Content-Type", "application/json")
+            if (includeProtocolHeader) put("MCP-Protocol-Version", protocolVersion)
             authHeader?.let { put("Authorization", it) }
             if (sessionId.isNotEmpty()) put("mcp-session-id", sessionId)
             // x-a6-* keys are local hints for this method, not headers for the device.
@@ -226,6 +245,7 @@ class McpClient(
         val headers = buildMap {
             put("Accept", "application/json, text/event-stream")
             put("Content-Type", "application/json")
+            put("MCP-Protocol-Version", protocolVersion)
             authHeader?.let { put("Authorization", it) }
             if (sessionId.isNotEmpty()) put("mcp-session-id", sessionId)
         }
@@ -240,7 +260,10 @@ class McpClient(
                     socketTimeoutMillis = timeoutMs
                 }
             }.execute { response ->
-                response.headers["mcp-session-id"]?.let { sessionId = it }
+                // 通知失败（如 401）不能覆盖当前会话；只有成功响应才采纳新的 session
+                if (response.status.value in 200..299) {
+                    response.headers["mcp-session-id"]?.let { sessionId = it }
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -262,10 +285,11 @@ class McpClient(
             throw BridgeException("HTTP ${response.status.value}：地址不是 MCP 端点，或桥接未启动", "BAD_ENDPOINT")
         }
 
-        response.headers["mcp-session-id"]?.let { sessionId = it }
-
         // 401 is a token problem, not a network one: say so instead of "no response".
         if (response.status.value == 401) {
+            // 失败响应里的 mcp-session-id 不可信；同时丢弃可能已经绑定旧令牌的会话
+            ready = false
+            sessionId = ""
             val msg = if (label == "手机 AutoJs6") {
                 "手机拒绝了令牌（401）。请在手机的 AutoJs6 → 插件 → MCP Server → 设置里复制当前的" +
                     "「令牌 / Token」，粘贴到这里的令牌框；令牌在重新配对后会变，旧的一定会被拒。"
@@ -281,6 +305,9 @@ class McpClient(
         if (code !in 200..299) {
             throw BridgeException("$label 返回 HTTP $code（${redactUrl(target)}）。若持续出现，请重启 $label 的 MCP Server。", "HTTP_ERROR")
         }
+
+        // 只有成功响应才允许建立/替换会话，避免失败响应把有效 session 覆盖成脏值
+        response.headers["mcp-session-id"]?.let { sessionId = it }
 
         val contentType = response.headers["content-type"] ?: ""
         val isSse = contentType.contains("text/event-stream", ignoreCase = true)
@@ -455,7 +482,8 @@ class McpClient(
                 })
             })
         }
-        val res = post(payload) ?: throw BridgeException(
+        // initialize 本身用 body 里的 protocolVersion 协商，不带 MCP-Protocol-Version 头
+        val res = post(payload, includeProtocolHeader = false) ?: throw BridgeException(
             "initialize 无响应：$label 没有返回可解析的内容（url=${redactUrl(url)}，session=${if (sessionId.isEmpty()) "-" else "***"}）。" +
                 "常见原因：MCP 服务的局域网访问未开启，或服务刚重启还没就绪。",
             "EMPTY_RESPONSE"
@@ -464,6 +492,12 @@ class McpClient(
         (obj["error"] as? JsonObject)?.let {
             throw BridgeException(it["message"]?.jsonPrimitive?.content ?: "initialize 失败", "RPC_ERROR")
         }
+        val result = obj["result"]
+        // 服务端可能降级/升级到它支持的版本；只有形如 YYYY-MM-DD 的值才可信
+        val negotiated = ((result as? JsonObject)?.get("protocolVersion") as? JsonPrimitive)?.contentOrNull
+        if (!negotiated.isNullOrBlank() && PROTOCOL_VERSION_RE.matches(negotiated)) {
+            protocolVersion = negotiated
+        }
         postNotification(buildJsonObject {
             put("jsonrpc", "2.0")
             put("method", "notifications/initialized")
@@ -471,7 +505,7 @@ class McpClient(
         })
         ready = true
         // `post` returns the whole JSON-RPC envelope ({"id":…,"result":…}), so unwrap `result`.
-        return obj["result"] ?: JsonPrimitive("")
+        return result ?: JsonPrimitive("")
     }
 
     /**
