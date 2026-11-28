@@ -1,5 +1,7 @@
 package cn.dumate.a6studio.android
 
+import cn.dumate.a6studio.ui.*
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build

@@ -1,5 +1,7 @@
 package cn.dumate.a6studio.ui.panes
 
+import cn.dumate.a6studio.ui.*
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border

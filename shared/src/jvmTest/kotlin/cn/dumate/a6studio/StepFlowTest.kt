@@ -1,5 +1,7 @@
 package cn.dumate.a6studio
 
+import cn.dumate.a6studio.ui.*
+
 import cn.dumate.a6studio.catalog.Catalog
 import cn.dumate.a6studio.model.ParamValue
 import cn.dumate.a6studio.step.NodeTapStep
@@ -43,8 +45,11 @@ class StepFlowTest {
     }
 
     private fun callSetter(s: StudioState, methodName: String, value: Any) {
+        // Kotlin 会给 internal setter 加 `$模块名` 后缀做名称修饰；这里同时接受未修饰与修饰后的名字，
+        // 才能在 StudioState 拆分为多个文件（setter 变为 internal）后仍通过反射写入。
         val m = StudioState::class.java.declaredMethods.firstOrNull { m ->
-            m.name == methodName && m.parameterCount == 1 && m.parameterTypes[0].isAssignableFrom(value.javaClass)
+            (m.name == methodName || m.name.startsWith("$methodName$")) &&
+                m.parameterCount == 1 && m.parameterTypes[0].isAssignableFrom(value.javaClass)
         } ?: throw NoSuchMethodException("$methodName(${value.javaClass}) 不存在")
         m.isAccessible = true
         m.invoke(s, value)

@@ -1,5 +1,7 @@
 package cn.dumate.a6studio
 
+import cn.dumate.a6studio.ui.*
+
 import cn.dumate.a6studio.model.Samples
 import cn.dumate.a6studio.model.TestCase
 import cn.dumate.a6studio.runtime.RunControl

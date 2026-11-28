@@ -1,5 +1,7 @@
 package cn.dumate.a6studio.desktop
 
+import cn.dumate.a6studio.ui.*
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect

@@ -1,5 +1,7 @@
 package cn.dumate.a6studio
 
+import cn.dumate.a6studio.ui.*
+
 import cn.dumate.a6studio.bridge.McpConfigParser
 import cn.dumate.a6studio.bridge.McpServerConfig
 import cn.dumate.a6studio.bridge.ProxyPinImport

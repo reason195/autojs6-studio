@@ -1,5 +1,7 @@
 package cn.dumate.a6studio
 
+import cn.dumate.a6studio.ui.*
+
 import cn.dumate.a6studio.catalog.Catalog
 import cn.dumate.a6studio.catalog.CodeGen
 import cn.dumate.a6studio.model.Samples

@@ -1,5 +1,7 @@
 package cn.dumate.a6studio
 
+import cn.dumate.a6studio.ui.*
+
 import cn.dumate.a6studio.ai.BlockPatch
 import cn.dumate.a6studio.ai.BlockPatchOp
 import cn.dumate.a6studio.ai.LlmProviderId

@@ -1,5 +1,7 @@
 package cn.dumate.a6studio
 
+import cn.dumate.a6studio.ui.*
+
 import cn.dumate.a6studio.model.MemoryProjectStorage
 import cn.dumate.a6studio.model.Project
 import cn.dumate.a6studio.model.Samples
