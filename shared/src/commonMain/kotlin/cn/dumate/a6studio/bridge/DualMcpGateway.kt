@@ -184,14 +184,14 @@ class DualMcpGateway(
                                 put("taskId", "t_signin_01")
                                 put("title", "每日签到领京豆")
                                 put("buttonText", "去签到")
-                                put("status", "TODO")
+                                put("status", "PENDING")
                                 put("browseSeconds", 0)
                             })
                             add(buildJsonObject {
                                 put("taskId", "t_browse_02")
                                 put("title", "浏览理财精选会场")
                                 put("buttonText", "去浏览15秒")
-                                put("status", "TODO")
+                                put("status", "PENDING")
                                 put("browseSeconds", 15)
                             })
                             add(buildJsonObject {

@@ -182,7 +182,7 @@ class MergedFeaturesTest {
                                 put("tasks", buildJsonArray {
                                     add(buildJsonObject {
                                         put("buttonText", "去逛逛")
-                                        put("status", "TODO")
+                                        put("status", "PENDING")
                                         put("browseSeconds", 18)
                                     })
                                     add(buildJsonObject {
