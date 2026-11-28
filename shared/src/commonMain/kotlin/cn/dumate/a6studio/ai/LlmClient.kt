@@ -11,8 +11,10 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
+import io.ktor.utils.io.readAvailable
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.encodeURLQueryComponent
@@ -255,7 +257,7 @@ class LlmClient(private val http: HttpClient) {
                 timeout { requestTimeoutMillis = timeoutMs }
                 header("x-goog-api-key", key)
             }
-            val rawText = resp.bodyAsText()
+            val rawText = readLlmBodyCapped(resp)
             if (resp.status.value !in 200..299) {
                 throw IllegalStateException(httpFailureText(resp.status.value, rawText))
             }
@@ -302,7 +304,7 @@ class LlmClient(private val http: HttpClient) {
             timeout { requestTimeoutMillis = timeoutMs }
             if (apiKey.isNotBlank()) header("Authorization", "Bearer ${apiKey.trim()}")
         }
-        var rawText = resp.bodyAsText()
+        var rawText = readLlmBodyCapped(resp)
         if (resp.status.value !in 200..299) {
             // Ollama 的 OpenAI 兼容层不一定实现 /v1/models：404/501 时改走原生 /api/tags。
             if (pid == LlmProviderId.OLLAMA && resp.status.value in setOf(404, 405, 501)) {
@@ -310,7 +312,7 @@ class LlmClient(private val http: HttpClient) {
                 val native = http.get("$nativeBase/api/tags") {
                     timeout { requestTimeoutMillis = timeoutMs }
                 }
-                rawText = native.bodyAsText()
+                rawText = readLlmBodyCapped(native)
                 if (native.status.value in 200..299) {
                     // 畸形响应体按空结果处理，绝不外抛 IllegalArgumentException 子类。
                     val root = runCatching { json.parseToJsonElement(rawText) as? JsonObject }.getOrNull()
@@ -348,6 +350,35 @@ class LlmClient(private val http: HttpClient) {
     private fun finishModelList(raw: List<LlmModelInfo>): List<LlmModelInfo> =
         raw.distinctBy { it.id }.sortedBy { it.id }.take(500)
 
+    /** 模型响应同样要有上限：`bodyAsText()` 会把恶意/异常端点发来的内容全部读进内存。 */
+    private suspend fun readLlmBodyCapped(resp: HttpResponse, limit: Int = 4 * 1024 * 1024): String {
+        resp.headers["content-length"]?.toLongOrNull()?.let {
+            if (it > limit) error("模型响应超过 ${limit / 1024 / 1024}MB 上限，已中止")
+        }
+        val channel = resp.bodyAsChannel()
+        var data = ByteArray(8 * 1024)
+        var size = 0
+        val buffer = ByteArray(4096)
+        try {
+            while (true) {
+                val n = channel.readAvailable(buffer, 0, buffer.size)
+                if (n <= 0) break
+                if (size + n > limit) error("模型响应超过 ${limit / 1024 / 1024}MB 上限，已中止")
+                if (size + n > data.size) data = data.copyOf(maxOf(data.size * 2, size + n))
+                buffer.copyInto(data, size, 0, n)
+                size += n
+            }
+        } finally {
+            runCatching { channel.cancel(null) }
+        }
+        return data.decodeToString(0, size)
+    }
+
+    private fun chatCompletionsUrl(normalizedBase: String): String {
+        val base = normalizedBase.trimEnd('/')
+        return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+    }
+
     private suspend fun callGemini(
         input: LlmRefineInput,
         config: LlmConfig,
@@ -382,7 +413,7 @@ class LlmClient(private val http: HttpClient) {
             contentType(ContentType.Application.Json)
             setBody(payload.toString())
         }
-        val rawText = resp.bodyAsText()
+        val rawText = readLlmBodyCapped(resp)
         if (resp.status.value !in 200..299) {
             error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText.take(180)).text}")
         }
@@ -420,7 +451,7 @@ class LlmClient(private val http: HttpClient) {
         if (!check.valid || check.normalizedUrl == null) {
             error(check.reason ?: "URL 校验失败")
         }
-        val endpoint = "${check.normalizedUrl}/chat/completions"
+        val endpoint = chatCompletionsUrl(check.normalizedUrl)
         val userPrompt = buildUserPrompt(input, sanitizedState, sanitizedTraffic)
 
         val payload = buildJsonObject {
@@ -438,7 +469,7 @@ class LlmClient(private val http: HttpClient) {
             contentType(ContentType.Application.Json)
             setBody(payload.toString())
         }
-        val rawText = resp.bodyAsText()
+        val rawText = readLlmBodyCapped(resp)
         if (resp.status.value !in 200..299) {
             error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText.take(180)).text}")
         }
@@ -499,7 +530,8 @@ class LlmClient(private val http: HttpClient) {
             )
         }.orEmpty()
         val snippet = obj["scriptSnippet"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        val leaked = Redaction.assertNoPlaintextSecrets(snippet)
+        // 扫描整份模型输出（keywords/branches/apiHints/snippet），避免只在 scriptSnippet 里查漏
+        val leaked = Redaction.assertNoPlaintextSecrets(cleaned)
         require(leaked.isEmpty()) { "模型输出包含疑似明文密钥：${leaked.joinToString(", ")}" }
 
         return LlmRefineOutput(

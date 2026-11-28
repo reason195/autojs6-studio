@@ -428,9 +428,10 @@ class P2FixesTest {
             assertTrue(s1.rememberToken, "首次运行应默认开启记住令牌")
             s1.updateBridgeUrl("http://192.168.1.55:9637/mcp")
             s1.updateBridgeToken("tok-autojs-001")
-            // 修改地址时保留当前已填令牌并绑定到新地址，不清空
+            // 换主机必须清掉旧主机令牌，避免把 .55 的 Bearer 发给 .66
             s1.updateBridgeUrl("http://192.168.1.66:9637/mcp")
-            assertEquals("tok-autojs-001", s1.bridgeToken)
+            assertEquals("", s1.bridgeToken)
+            s1.updateBridgeToken("tok-autojs-001")
 
             // 切空项目/模板不得冲掉已保存的真机地址
             s1.newProject()
@@ -520,6 +521,70 @@ class P2FixesTest {
             assertContains(platform.files["a6studio.tokens.ai.v1"].orEmpty(), "sk-legacy-key")
         } finally {
             state.dispose()
+        }
+    }
+
+    @Test
+    fun proxyPinTokensFollowDeviceSwitches() {
+        val platform = MemPlatform()
+        val storage = MemoryProjectStorage()
+        val state = StudioState(platform, storage, CIO, RhinoRunEngine)
+        try {
+            state.init()
+            val firstUrl = state.proxyPinUrl
+            val firstToken = state.proxyPinToken
+            assertTrue(firstToken.isNotBlank(), "预置设备应带令牌")
+
+            val meizuUrl = "http://192.168.1.17:9127/mcp"
+            state.switchProxyPinDevice(meizuUrl)
+            val meizuToken = state.proxyPinToken
+            assertTrue(meizuToken.isNotBlank(), "切到第二台应取回它自己的令牌")
+            assertNotEquals(firstToken, meizuToken, "不同设备不能复用同一令牌")
+
+            // 令牌按 URL 绑定：切回第一台必须拿回第一台的令牌，而不是上一台残留
+            state.switchProxyPinDevice(firstUrl)
+            assertEquals(firstUrl, state.proxyPinUrl)
+            assertEquals(firstToken, state.proxyPinToken)
+
+            // 删除当前设备时连带删除它的令牌，并回退到剩余设备
+            state.switchProxyPinDevice(meizuUrl)
+            state.deleteSavedProxyPinDevice(meizuUrl)
+            assertNotEquals(meizuUrl, state.proxyPinUrl)
+            assertEquals(firstToken, state.proxyPinToken)
+            assertFalse(
+                platform.files["a6studio.tokens.v1"].orEmpty().contains(meizuToken),
+                "删除设备后不应继续保留它的 Bearer"
+            )
+        } finally {
+            state.dispose()
+        }
+    }
+
+    @Test
+    fun presetProxyPinTokenSurvivesRestart() {
+        val platform = MemPlatform()
+        val storage = MemoryProjectStorage()
+        val first = StudioState(platform, storage, CIO, RhinoRunEngine)
+        val url: String
+        val token: String
+        try {
+            first.init()
+            url = first.proxyPinUrl
+            token = first.proxyPinToken
+            assertTrue(url.isNotBlank())
+            assertTrue(token.isNotBlank(), "首次启动应带入预置 ProxyPin 令牌")
+        } finally {
+            first.dispose()
+        }
+
+        // 第二次启动 AI 配置里没有 proxyPinToken 时，必须从按 URL 保存的令牌表兜底
+        val second = StudioState(platform, storage, CIO, RhinoRunEngine)
+        try {
+            second.init()
+            assertEquals(url, second.proxyPinUrl)
+            assertEquals(token, second.proxyPinToken)
+        } finally {
+            second.dispose()
         }
     }
 }

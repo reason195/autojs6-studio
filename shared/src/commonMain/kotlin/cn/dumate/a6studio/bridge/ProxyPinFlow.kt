@@ -95,4 +95,41 @@ object ProxyPinFlow {
             primitive.contentOrNull?.takeIf { it.isNotBlank() }?.let { key to it }
         }.toMap()
     }
+
+    /**
+     * 把界面上的参数编辑覆盖到完整请求体上：
+     * - 未编辑的字段保留原始 JSON 类型与嵌套结构（数字仍是数字、布尔仍是布尔）；
+     * - 编辑过的字段按原字段类型写回，避免把 `1` 写成 `"1"`；
+     * - 空值表示删除该字段。
+     *
+     * 返回 null 表示正文不是合法 JSON 对象，调用方应提示手填，而不是生成空 body。
+     */
+    fun mergeEdits(
+        rawBody: String,
+        edits: Map<String, String>,
+        original: Map<String, String> = emptyMap()
+    ): String? {
+        val safe = sanitizeBody(rawBody) ?: return null
+        if (edits.isEmpty()) return safe
+        val obj = runCatching { json.parseToJsonElement(safe) as? JsonObject }.getOrNull() ?: return null
+        val out = obj.toMutableMap()
+        edits.forEach { (key, text) ->
+            if (text.isBlank()) {
+                out.remove(key)
+                return@forEach
+            }
+            if (original[key] == text) return@forEach
+            val current = obj[key]
+            out[key] = when {
+                current is JsonPrimitive && !current.isString && text.toBooleanStrictOrNull() != null ->
+                    JsonPrimitive(text.toBoolean())
+                current is JsonPrimitive && !current.isString && text.toLongOrNull() != null ->
+                    JsonPrimitive(text.toLong())
+                current is JsonPrimitive && !current.isString && text.toDoubleOrNull() != null ->
+                    JsonPrimitive(text.toDouble())
+                else -> JsonPrimitive(text)
+            }
+        }
+        return JsonObject(out).toString()
+    }
 }

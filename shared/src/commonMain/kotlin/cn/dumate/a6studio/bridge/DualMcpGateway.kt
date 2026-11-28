@@ -152,6 +152,15 @@ class DualMcpGateway(
                 put("url", "https://ms.jr.jd.com/gw/generic/hy/h5/m/queryTaskList?token=demo_q_tok_9812")
                 put("domain", "ms.jr.jd.com")
                 put("path", "/gw/generic/hy/h5/m/queryTaskList")
+                put("requestBody", buildJsonObject {
+                    // 与真实 ProxyPin 的 request.body.text 形状保持一致，自动解析才能拆出参数
+                    put("text", buildJsonObject {
+                        put("taskId", "t_browse_02")
+                        put("page", 1)
+                        put("flag", true)
+                        put("meta", buildJsonObject { put("source", "synthetic") })
+                    }.toString())
+                })
                 put("statusCode", 200)
                 put("durationMs", 142)
                 put("requestHeaders", buildJsonObject {
@@ -211,6 +220,12 @@ class DualMcpGateway(
                 put("url", "https://ms.jr.jd.com/gw/generic/hy/h5/m/doTaskReport")
                 put("domain", "ms.jr.jd.com")
                 put("path", "/gw/generic/hy/h5/m/doTaskReport")
+                put("requestBody", buildJsonObject {
+                    put("text", buildJsonObject {
+                        put("taskId", "t_browse_02")
+                        put("seconds", 15)
+                    }.toString())
+                })
                 put("statusCode", 200)
                 put("durationMs", 96)
                 put("requestHeaders", buildJsonObject {
@@ -228,6 +243,15 @@ class DualMcpGateway(
                     put("contactEmail", "qa-demo@example.com")
                 })
             })
+        }
+
+        private fun findFlow(id: String): JsonObject? {
+            if (id.isBlank()) return null
+            return SYNTHETIC_PROXYPIN_FLOWS.firstOrNull { el ->
+                val obj = el as? JsonObject ?: return@firstOrNull false
+                (obj["id"] as? JsonPrimitive)?.contentOrNull == id ||
+                    (obj["flowId"] as? JsonPrimitive)?.contentOrNull == id
+            } as? JsonObject
         }
 
         /**
@@ -634,7 +658,7 @@ class DualMcpGateway(
                     val offset = ((args["offset"] as? JsonPrimitive)?.intOrNull ?: 0).coerceAtLeast(0)
                     val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 20).coerceAtLeast(1)
 
-                    val filtered = SYNTHETIC_PROXYPIN_FLOWS.filter { el ->
+                    val filteredAll = SYNTHETIC_PROXYPIN_FLOWS.filter { el ->
                         val f = el as? JsonObject ?: return@filter false
                         val host = ((f["host"] ?: f["domain"]) as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
                         val m = (f["method"] as? JsonPrimitive)?.contentOrNull?.uppercase().orEmpty()
@@ -645,20 +669,103 @@ class DualMcpGateway(
                             (statusFrom == null || (sc != null && sc >= statusFrom)) &&
                             (statusTo == null || (sc != null && sc <= statusTo)) &&
                             (keyword.isEmpty() || url.contains(keyword))
-                    }.drop(offset).take(limit)
+                    }
+                    val page = filteredAll.drop(offset).take(limit.coerceAtMost(100))
 
                     buildJsonObject {
-                        put("total", filtered.size)
-                        put("flows", buildJsonArray { filtered.forEach(::add) })
+                        // total 必须是过滤后的总数，不能是分页后的条数，否则前端翻页会提前结束
+                        put("total", filteredAll.size)
+                        put("flows", buildJsonArray { page.forEach(::add) })
                     }
                 }
                 "get_flow_detail" -> {
-                    val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull ?: "flow_jr_001"
-                    SYNTHETIC_PROXYPIN_FLOWS.firstOrNull { el ->
-                        val obj = el as? JsonObject ?: return@firstOrNull false
-                        (obj["id"] as? JsonPrimitive)?.contentOrNull == flowId ||
-                            (obj["flowId"] as? JsonPrimitive)?.contentOrNull == flowId
-                    } ?: SYNTHETIC_PROXYPIN_FLOWS.first()
+                    val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    findFlow(flowId) ?: return McpGatewayResponse(
+                        ok = false,
+                        degraded = opts.optional,
+                        serverId = opts.serverId,
+                        method = opts.method,
+                        latencyMs = elapsed(),
+                        errorKind = McpErrorKind.PROTOCOL_ERROR,
+                        errorMessage = "JSON-RPC 协议错误 (-32602): 未找到抓包流程: ${flowId.ifBlank { "(empty)" }}",
+                        isSynthetic = true
+                    )
+                }
+                "get_flow_body" -> {
+                    val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    val flow = findFlow(flowId) ?: return McpGatewayResponse(
+                        ok = false,
+                        degraded = opts.optional,
+                        serverId = opts.serverId,
+                        method = opts.method,
+                        latencyMs = elapsed(),
+                        errorKind = McpErrorKind.PROTOCOL_ERROR,
+                        errorMessage = "JSON-RPC 协议错误 (-32602): 未找到抓包流程: ${flowId.ifBlank { "(empty)" }}",
+                        isSynthetic = true
+                    )
+                    buildJsonObject {
+                        put("id", flowId)
+                        put("request", buildJsonObject { put("body", flow["requestBody"] ?: JsonNull) })
+                        put("response", buildJsonObject { put("body", flow["responseBody"] ?: JsonNull) })
+                    }
+                }
+                "get_proxy_status" -> buildJsonObject {
+                    put("recording", true)
+                    put("proxyPort", 7890)
+                    put("sslProxying", true)
+                    put("bufferedFlows", SYNTHETIC_PROXYPIN_FLOWS.size)
+                    put("synthetic", true)
+                }
+                "list_histories" -> buildJsonObject {
+                    put("histories", buildJsonArray {
+                        add(buildJsonObject {
+                            put("id", 1)
+                            put("name", "合成会话")
+                            put("flowCount", SYNTHETIC_PROXYPIN_FLOWS.size)
+                        })
+                    })
+                }
+                "search_flows" -> {
+                    val kw = (args["keyword"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
+                    val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 20).coerceIn(1, 100)
+                    val matches = SYNTHETIC_PROXYPIN_FLOWS.filter { el ->
+                        kw.isEmpty() || el.toString().lowercase().contains(kw)
+                    }
+                    buildJsonObject {
+                        put("total", matches.size)
+                        put("flows", buildJsonArray { matches.take(limit).forEach(::add) })
+                    }
+                }
+                "get_flow_messages" -> buildJsonObject {
+                    put("messages", buildJsonArray { })
+                }
+                "get_ssl_proxying_list" -> buildJsonObject {
+                    put("enabled", true)
+                    put("includes", buildJsonArray { add(JsonPrimitive("ms.jr.jd.com")) })
+                    put("excludes", buildJsonArray { })
+                }
+                "export_flow_curl" -> {
+                    val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    val flow = findFlow(flowId) ?: return McpGatewayResponse(
+                        ok = false,
+                        degraded = opts.optional,
+                        serverId = opts.serverId,
+                        method = opts.method,
+                        latencyMs = elapsed(),
+                        errorKind = McpErrorKind.PROTOCOL_ERROR,
+                        errorMessage = "JSON-RPC 协议错误 (-32602): 未找到抓包流程: ${flowId.ifBlank { "(empty)" }}",
+                        isSynthetic = true
+                    )
+                    val method = (flow["method"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { "GET" }
+                    val url = (flow["url"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    val body = when (val b = flow["requestBody"]) {
+                        is JsonObject -> (b["text"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        is JsonPrimitive -> b.contentOrNull.orEmpty()
+                        else -> ""
+                    }
+                    buildJsonObject {
+                        put("curl", "curl -X $method '$url' -H 'Content-Type: application/json' --data '$body'")
+                    }
                 }
                 else -> return McpGatewayResponse(
                     ok = false,

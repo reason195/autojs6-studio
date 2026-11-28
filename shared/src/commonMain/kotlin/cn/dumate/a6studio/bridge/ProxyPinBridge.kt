@@ -73,7 +73,29 @@ class ProxyPinBridge(
         }
     }
 
-    suspend fun listTools(timeoutMs: Long = 15_000): JsonElement {
+    suspend fun listTools(
+        timeoutMs: Long = 15_000,
+        transport: McpTransport = McpTransport.HTTP_JSONRPC,
+        devMode: Boolean = false
+    ): JsonElement {
+        if (transport == McpTransport.LOCAL_BRIDGE) {
+            val resp = gateway.call(
+                CallMcpGatewayOptions(
+                    serverId = McpServerId.PROXYPIN,
+                    transport = transport,
+                    endpointUrl = configuredUrl,
+                    method = "tools/list",
+                    authToken = configuredToken,
+                    allowLocal = configuredAllowLocal,
+                    timeoutMs = timeoutMs,
+                    devMode = devMode
+                )
+            )
+            if (!resp.ok) {
+                throw BridgeException(resp.errorMessage ?: "ProxyPin tools/list 失败", resp.errorKind?.id ?: "RPC_ERROR")
+            }
+            return resp.data
+        }
         ensureResolvedSafe()
         return mcp.listTools(timeoutMs)
     }

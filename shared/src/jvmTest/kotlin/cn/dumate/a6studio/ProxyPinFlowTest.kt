@@ -1,7 +1,9 @@
 package cn.dumate.a6studio
 
+import cn.dumate.a6studio.bridge.CallMcpGatewayOptions
 import cn.dumate.a6studio.bridge.DualMcpGateway
 import cn.dumate.a6studio.bridge.McpErrorKind
+import cn.dumate.a6studio.bridge.McpTransport
 import cn.dumate.a6studio.bridge.McpGatewayResponse
 import cn.dumate.a6studio.bridge.McpServerId
 import cn.dumate.a6studio.bridge.ProxyPinBridge
@@ -9,7 +11,10 @@ import cn.dumate.a6studio.bridge.ProxyPinFlow
 import cn.dumate.a6studio.security.Redaction
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -64,6 +69,28 @@ class ProxyPinFlowTest {
         assertNull(ProxyPinFlow.sanitizeBody("not json token=[REDACTED]"), "非 JSON 且带占位符时应拒绝")
         assertNull(ProxyPinFlow.sanitizeBody("{\"a\":1 ...[TRUNCATED:999chars]"), "被截断的 JSON 不应进入脚本")
         assertEquals("{\"a\":1}", ProxyPinFlow.sanitizeBody("{\"a\":1}"), "正常 JSON 原样返回")
+    }
+
+    @Test
+    fun `merge edits keeps untouched fields types and nesting`() {
+        val raw = """{"taskId":"t1","count":3,"flag":true,"nested":{"a":1},"drop":"x"}"""
+        val original = mapOf("taskId" to "t1", "count" to "3", "flag" to "true", "drop" to "x")
+        val merged = ProxyPinFlow.mergeEdits(
+            raw,
+            mapOf("taskId" to "t2", "count" to "7", "flag" to "false", "drop" to ""),
+            original
+        )
+        val out = json.parseToJsonElement(merged!!).jsonObject
+        assertEquals("t2", (out["taskId"] as JsonPrimitive).content)
+        assertEquals("7", out["count"].toString(), "数字字段被编辑后仍应是数字")
+        assertEquals("false", out["flag"].toString(), "布尔字段被编辑后仍应是布尔")
+        assertFalse(out.containsKey("drop"), "空值表示删除字段")
+        assertEquals("{\"a\":1}", out["nested"].toString(), "未编辑的嵌套对象应原样保留")
+
+        val unchanged = ProxyPinFlow.mergeEdits(raw, mapOf("count" to "3"), original)
+        assertEquals("3", json.parseToJsonElement(unchanged!!).jsonObject["count"].toString())
+        assertNull(ProxyPinFlow.mergeEdits("not json", mapOf("a" to "b")), "非 JSON 正文不能伪造参数")
+        assertEquals(raw, ProxyPinFlow.mergeEdits(raw, emptyMap()), "无编辑时保留完整正文")
     }
 
     @Test
@@ -150,5 +177,57 @@ class ProxyPinFlowTest {
         val twice = Redaction.redactTrafficPayload(once.redactedPayload)
         assertEquals(0, twice.stats.redactedKeyCount, "二次脱敏不应重复统计敏感键")
         assertEquals(0, twice.stats.maskedPatternCount, "二次脱敏不应重复统计掩码")
+    }
+
+    @Test
+    fun `synthetic gateway covers every proxypin tool and true total`() = runBlocking {
+        val http = HttpClient(CIO)
+        try {
+            val gateway = DualMcpGateway(http)
+            suspend fun call(tool: String, args: JsonObject = JsonObject(emptyMap())) = gateway.call(
+                CallMcpGatewayOptions(
+                    serverId = McpServerId.PROXYPIN,
+                    transport = McpTransport.LOCAL_BRIDGE,
+                    method = "tools/call",
+                    toolName = tool,
+                    args = args,
+                    endpointUrl = "http://127.0.0.1:9127/mcp",
+                    allowLocal = true
+                )
+            )
+
+            // 分页后 total 仍是过滤后的总数，不能变成当前页条数
+            val listed = call("list_flows", buildJsonObject { put("offset", 1); put("limit", 1) })
+            assertTrue(listed.ok)
+            val page = listed.data.jsonObject
+            assertEquals("2", page["total"].toString(), "total 应是过滤后的总数")
+            assertEquals(1, (page["flows"] as JsonArray).size)
+
+            // 未知 id 必须报错，不能静默返回第一条抓包
+            val missing = call("get_flow_detail", buildJsonObject { put("id", "missing") })
+            assertFalse(missing.ok, "未知 flow id 不应返回第一条抓包")
+            assertTrue(missing.errorMessage.orEmpty().contains("未找到抓包"), missing.errorMessage.orEmpty())
+
+            // 合成详情也必须能被 ProxyPinFlow 取出请求体，否则「抓包 → 请求积木」演示仍拿不到正文
+            val detail = call("get_flow_detail", buildJsonObject { put("id", "flow_jr_001") })
+            assertTrue(detail.ok)
+            val body = ProxyPinFlow.requestBody(detail.data)
+            assertTrue(body != null && body.contains("taskId"), "合成详情请求体应可解析: $body")
+
+            listOf(
+                "get_proxy_status", "list_histories", "search_flows", "get_flow_body",
+                "get_flow_messages", "get_ssl_proxying_list", "export_flow_curl"
+            ).forEach { tool ->
+                val args = when (tool) {
+                    "get_flow_body", "export_flow_curl" -> buildJsonObject { put("id", "flow_jr_001") }
+                    "search_flows" -> buildJsonObject { put("keyword", "doTaskReport") }
+                    else -> JsonObject(emptyMap())
+                }
+                val resp = call(tool, args)
+                assertTrue(resp.ok, "$tool 应成功: ${resp.errorMessage}")
+            }
+        } finally {
+            http.close()
+        }
     }
 }

@@ -394,6 +394,8 @@ class StudioState(
     /** 从抓包请求体里拆出来的参数（键 → 值），自动填好，用户只改需要的值。 */
     var trafficParamValues by mutableStateOf<Map<String, String>>(emptyMap())
         private set
+    /** 拆参数时的原始值，用来判断哪些字段被用户改过；未改字段保留原始 JSON 类型。 */
+    private var trafficParamOriginal: Map<String, String> = emptyMap()
     private var trafficPayloadRaw: String = "{}"
     var trafficStatus by mutableStateOf("")
         private set
@@ -524,8 +526,10 @@ class StudioState(
         if (proxyIsDefault && hasRealProxy) {
             cn.dumate.a6studio.config.AppConfig.proxyPinDevices.firstOrNull()?.let { first ->
                 proxyPinUrl = first.url
-                proxyPinToken = bridge.authMap()[normUrl(first.url)]?.removePrefix("Bearer ").orEmpty()
+                proxyPinToken = proxyPinTokenFor(first.url)
                 persistAiConfig()
+                // 预置令牌原本只写进 tokens.v1，AI 令牌文件没有它；这里补写一次，重启后仍能直接拉包
+                persistAiTokens()
             }
         }
         bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
@@ -912,19 +916,35 @@ class StudioState(
     // ---- device --------------------------------------------------------------
     private fun normUrl(url: String): String = url.trim().trimEnd('/')
 
+    /** scheme://host:port，用于判断地址变更是否跨主机；缺省端口按原文比较，宁可多清一次令牌。 */
+    private fun urlAuthority(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return ""
+        val schemeEnd = s.indexOf("://")
+        val start = if (schemeEnd >= 0) schemeEnd + 3 else 0
+        if (start >= s.length) return ""
+        val rest = s.substring(start)
+        val end = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+        return (if (end >= 0) rest.substring(0, end) else rest).lowercase()
+    }
+
+    /** 已按 URL 保存的 ProxyPin 令牌；预置设备、导入配置和手动输入都会写进同一张表。 */
+    private fun proxyPinTokenFor(url: String): String =
+        bridge.authMap()[normUrl(url)]?.removePrefix("Bearer ").orEmpty()
+
+    /** 非开发模式下 LOCAL_BRIDGE 只是演示开关，真实请求仍走 HTTP。 */
+    private val effectiveMcpTransport: McpTransport
+        get() = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
+            McpTransport.HTTP_JSONRPC
+        } else mcpTransport
+
     private fun redactUrlForLog(raw: String): String = raw
         .replace(Regex("""://([^/@\s]+)@"""), "://***@")
         .replace(Regex("""([?&])(token|key|secret|password)=([^&\s]+)""", RegexOption.IGNORE_CASE), "$1$2=***")
 
+    /** 令牌只在 [updateBridgeToken]/[switchDevice] 等明确绑定地址时写入 authMap，这里不再按当前输入框重绑。 */
     fun applyBridgeConfig() {
         bridge.setUrl(bridgeUrl)
-        if (bridgeToken.isNotBlank()) {
-            try {
-                bridge.setAuthFor(bridgeUrl, bridgeToken)
-            } catch (e: BridgeException) {
-                toast(e.message ?: "MCP 令牌无效")
-            }
-        }
     }
 
     fun connectDevice() {
@@ -1696,10 +1716,12 @@ class StudioState(
                         mcpGateway.call(
                             CallMcpGatewayOptions(
                                 serverId = McpServerId.AUTOJS6,
+                                transport = effectiveMcpTransport,
                                 method = "tools/list",
                                 endpointUrl = bridgeUrl,
                                 allowLocal = true,
                                 authToken = bridgeToken,
+                                devMode = devMode,
                                 args = buildJsonObject { if (!cur.isNullOrBlank()) put("cursor", cur) }
                             )
                         )
@@ -1753,12 +1775,14 @@ class StudioState(
                     mcpGateway.call(
                         CallMcpGatewayOptions(
                             serverId = McpServerId.AUTOJS6,
+                            transport = effectiveMcpTransport,
                             method = "tools/call",
                             toolName = tool,
                             args = argsObj,
                             endpointUrl = bridgeUrl,
                             allowLocal = true,
-                            authToken = bridgeToken
+                            authToken = bridgeToken,
+                            devMode = devMode
                         )
                     )
                 }
@@ -1881,12 +1905,14 @@ class StudioState(
                     mcpGateway.call(
                         CallMcpGatewayOptions(
                             serverId = McpServerId.AUTOJS6,
+                            transport = effectiveMcpTransport,
                             method = "tools/call",
                             toolName = tool,
                             args = argsObj,
                             endpointUrl = bridgeUrl,
                             allowLocal = true,
-                            authToken = bridgeToken
+                            authToken = bridgeToken,
+                            devMode = devMode
                         )
                     )
                 }
@@ -2058,6 +2084,18 @@ class StudioState(
         }
     }
 
+    /** 拉取/解析失败时清掉上一台设备的抓包结果，避免继续用旧数据生成请求。 */
+    private fun clearTrafficCapture() {
+        trafficDomains = emptyList()
+        trafficEndpoints = emptyList()
+        trafficFlows = emptyList()
+        trafficParamValues = emptyMap()
+        trafficParamOriginal = emptyMap()
+        trafficPayloadRaw = "{}"
+        lastTrafficReport = null
+        lastTrafficIsSynthetic = false
+    }
+
     fun autoAnalyzeProxyPin() {
         if (aiBusy) return
         scope.launch {
@@ -2074,6 +2112,7 @@ class StudioState(
                     proxyPin.listHttpFlows(domain = proxyPinDomainFilter, limit = 50, transport = effectiveTransport, devMode = devMode)
                 }
                 if (!resp.ok) {
+                    clearTrafficCapture()
                     trafficStatus = "读取抓包失败：${resp.errorMessage}"
                     return@launch
                 }
@@ -2102,6 +2141,7 @@ class StudioState(
                 trafficFlows = tf
                 // 自动把第一条 POST 的请求体拆成参数，后面生成请求积木直接用它，无需用户写 JSON
                 trafficParamValues = emptyMap()
+                trafficParamOriginal = emptyMap()
                 trafficPayloadRaw = "{}"
                 var droppedRedactedFields = false
                 tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.let { first ->
@@ -2116,7 +2156,9 @@ class StudioState(
                             val safePayload = ProxyPinFlow.sanitizeBody(rawPayload)
                             if (safePayload != null) {
                                 trafficPayloadRaw = safePayload
-                                trafficParamValues = ProxyPinFlow.requestParams(detail?.data)
+                                val params = ProxyPinFlow.requestParams(detail?.data)
+                                trafficParamValues = params
+                                trafficParamOriginal = params
                             } else {
                                 // 正文含脱敏/截断字段且不是合法 JSON：留空让用户手填，避免生成必然失败的积木
                                 droppedRedactedFields = true
@@ -2135,6 +2177,7 @@ class StudioState(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                clearTrafficCapture()
                 trafficStatus = "读取抓包失败：${e.message}"
             } finally {
                 aiBusy = false
@@ -2166,19 +2209,41 @@ class StudioState(
                 var payload = "{}"
                 var bodyDropped = false
                 val m = f.method.uppercase()
-                if (trafficParamValues.isNotEmpty()) {
-                    payload = buildJsonObject {
-                        trafficParamValues.forEach { (k, v) -> if (v.isNotBlank()) put(k, v) }
-                    }.toString()
-                } else if (m in setOf("POST", "PUT", "PATCH") && f.flowId.isNotBlank()) {
-                    payload = trafficPayloadRaw
-                    if (payload == "{}") {
-                        val detail = withContext(Dispatchers.Default) {
-                            proxyPin.getFlowDetail(f.flowId, transport = effectiveTransport, devMode = devMode)
+                if (m in setOf("POST", "PUT", "PATCH")) {
+                    // 完整脱敏 JSON 是权威值；参数表只做“按 key 覆盖”的编辑层，
+                    // 这样数字/布尔/嵌套字段不会被字符串化的参数表丢掉。
+                    var base = trafficPayloadRaw
+                    if (base == "{}" && f.flowId.isNotBlank()) {
+                        val detail = runCatching {
+                            withContext(Dispatchers.Default) {
+                                proxyPin.getFlowDetail(f.flowId, transport = effectiveTransport, devMode = devMode)
+                            }
+                        }.getOrNull()
+                        if (detail?.ok != true) {
+                            trafficStatus = "生成失败：读取抓包详情失败（${detail?.errorMessage ?: "无响应"}）。请重新解析，或手动补请求体"
+                            return@launch
                         }
-                        val raw = if (detail.ok) ProxyPinFlow.requestBody(detail.data) else null
-                        val safe = raw?.let { ProxyPinFlow.sanitizeBody(it) }
-                        if (safe != null) payload = safe else if (raw != null) bodyDropped = true
+                        val raw = ProxyPinFlow.requestBody(detail.data)
+                        if (raw.isNullOrBlank()) {
+                            trafficStatus = "生成失败：这条请求没有请求体，请手动补请求体后重试"
+                            return@launch
+                        }
+                        val safe = ProxyPinFlow.sanitizeBody(raw)
+                        if (safe == null) {
+                            bodyDropped = true
+                        } else {
+                            base = safe
+                        }
+                    }
+                    if (base != "{}" && !bodyDropped) {
+                        val merged = ProxyPinFlow.mergeEdits(base, trafficParamValues, trafficParamOriginal)
+                        if (merged != null) {
+                            payload = merged
+                        } else {
+                            payload = base
+                            // 非 JSON 正文（如表单）原样保留；只有参数表非空却合并不进去时才提示
+                            if (trafficParamValues.isNotEmpty()) bodyDropped = true
+                        }
                     }
                 }
                 val url = f.url.ifBlank { "https://${f.domain}${f.path}" }
@@ -2240,24 +2305,30 @@ class StudioState(
     }
 
     fun updateBridgeUrl(url: String) {
+        val prevAuthority = urlAuthority(bridgeUrl)
+        val nextAuthority = urlAuthority(url)
         val prevToken = bridgeToken
         bridgeUrl = url
         repo.updateBridgeUrl(url)
         bridge.setUrl(url)
         val savedForNew = bridge.authMap()[normUrl(url)]?.removePrefix("Bearer ").orEmpty()
-        if (savedForNew.isNotEmpty()) {
-            bridgeToken = savedForNew
-        } else if (prevToken.isNotBlank()) {
-            // 手工编辑地址时保留当前已填令牌并绑定到新地址，避免每改一个字符就清空令牌
-            bridgeToken = prevToken
-            try {
-                bridge.setAuthFor(url, prevToken)
-                persistTokens()
-            } catch (_: BridgeException) {
-                // 地址或令牌尚在输入中时忽略中间态异常
+        when {
+            savedForNew.isNotEmpty() -> bridgeToken = savedForNew
+            prevToken.isBlank() -> bridgeToken = ""
+            prevAuthority.isNotEmpty() && prevAuthority == nextAuthority -> {
+                // 只改路径/查询参数：同一主机内保留令牌，避免每改一个字符就清空
+                bridgeToken = prevToken
+                runCatching {
+                    bridge.setAuthFor(url, prevToken)
+                    persistTokens()
+                }
             }
-        } else {
-            bridgeToken = ""
+            else -> {
+                // 主机/端口变了：绝不把旧令牌带到新地址；切回原地址时仍可从 authMap 取回
+                bridgeToken = ""
+                runCatching { bridge.setAuthFor(url, "") }
+                toast("地址已变更，已清除旧主机令牌；请确认新地址后重新填写")
+            }
         }
         persistBridgeConfig()
     }
@@ -2430,6 +2501,10 @@ class StudioState(
             persistAiConfig()
         }
 
+        // 预置设备/导入配置的令牌按 URL 存在 authMap；AI 令牌文件为空时用同一 URL 的令牌兜底，
+        // 避免第二次启动只剩地址、没有 Bearer 而 401。
+        if (proxyPinToken.isBlank()) proxyPinToken = proxyPinTokenFor(proxyPinUrl)
+
         if (proxyPinUrl.isNotBlank()) {
             runCatching { proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true) }
         }
@@ -2475,12 +2550,32 @@ class StudioState(
     }
 
     fun updateProxyPinUrl(url: String) {
+        val prevAuthority = urlAuthority(proxyPinUrl)
+        val nextAuthority = urlAuthority(url)
+        val hadToken = proxyPinToken.isNotBlank()
         proxyPinUrl = url
+        val saved = proxyPinTokenFor(url)
+        when {
+            saved.isNotEmpty() -> proxyPinToken = saved
+            prevAuthority.isEmpty() || prevAuthority != nextAuthority -> {
+                // 换主机/端口时不能把上一台设备的 Bearer 带过去
+                proxyPinToken = ""
+                if (hadToken) toast("ProxyPin 地址已变更，已清除旧设备令牌")
+            }
+            // 同一主机只改路径：保留当前令牌
+        }
         persistAiConfig()
+        persistAiTokens()
     }
 
     fun updateProxyPinToken(token: String) {
         proxyPinToken = token
+        if (proxyPinUrl.isNotBlank()) {
+            runCatching {
+                bridge.setAuthFor(proxyPinUrl, token)
+                persistTokens()
+            }
+        }
         persistAiTokens()
     }
 
@@ -2529,35 +2624,50 @@ class StudioState(
 
     // ---- ProxyPin 设备记忆 / 删除 -------------------------------------------
 
-    /** 把当前 ProxyPin 地址存入已保存设备列表。 */
+    /** 把当前 ProxyPin 地址存入已保存设备列表，并记住它与令牌的绑定。 */
     fun saveCurrentProxyPinDevice() {
         if (proxyPinUrl.isBlank()) return
         repo.saveProxyPinDevice(proxyPinUrl, "")
+        if (proxyPinToken.isNotBlank()) {
+            runCatching {
+                bridge.setAuthFor(proxyPinUrl, proxyPinToken)
+                persistTokens()
+            }
+        }
         persistBridgeConfig()
         toast("已保存 ProxyPin 设备")
     }
 
-    /** 切到另一台已保存的 ProxyPin 设备（令牌全局复用，仅切地址）。 */
+    /** 切到另一台已保存的 ProxyPin 设备：按 URL 换令牌，绝不把上一台的 Bearer 带过去。 */
     fun switchProxyPinDevice(url: String) {
         if (url.isBlank()) return
         proxyPinUrl = url
+        proxyPinToken = proxyPinTokenFor(url)
+        runCatching { proxyPin.configure(url, proxyPinToken, allowLocal = true) }
         persistAiConfig()
-        toast("已切换到 ${url.removePrefix("http://").removePrefix("https://")}")
+        persistAiTokens()
+        val host = url.removePrefix("http://").removePrefix("https://")
+        toast(if (proxyPinToken.isBlank()) "已切换到 $host，但还没有保存令牌" else "已切换到 $host")
     }
 
     /**
      * 删除一台已保存的 ProxyPin 设备；删的是当前地址则切回第一台/默认地址。
-     * 令牌是全局单值（非 per-device），删除设备不清令牌——还有已保存设备时切过去继续用；
-     * 只有一台都不剩才把令牌也清掉，避免残留。
+     * 令牌按 URL 保存，删除设备时同步删除它的令牌；切到剩余设备时重新取令牌。
      */
     fun deleteSavedProxyPinDevice(url: String) {
         if (url.isBlank()) return
+        val wasCurrent = url == proxyPinUrl
         repo.removeProxyPinDevice(url)
+        runCatching { bridge.setAuthFor(url, "") }
+        persistTokens()
         persistBridgeConfig()
-        if (url == proxyPinUrl) {
+        if (wasCurrent) {
             val remaining = repo.current.bridge.proxyPinDevices
             proxyPinUrl = remaining.firstOrNull()?.url ?: "http://127.0.0.1:9127/mcp"
-            if (remaining.isEmpty()) proxyPinToken = ""
+            proxyPinToken = proxyPinTokenFor(proxyPinUrl)
+            runCatching { proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true) }
+            persistAiConfig()
+            persistAiTokens()
         }
         toast("已删除 ProxyPin 设备")
     }
@@ -2581,16 +2691,25 @@ class StudioState(
             proxyPinTestLevel = "run"
             try {
                 proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
-                val tools = proxyPin.listTools(timeoutMs = 15_000)
+                val tools = proxyPin.listTools(
+                    timeoutMs = 15_000,
+                    transport = effectiveMcpTransport,
+                    devMode = devMode
+                )
                 val names = ((tools as? JsonObject)?.get("tools") as? JsonArray)
                     ?.mapNotNull { (it as? JsonObject)?.get("name")?.let { n -> (n as? JsonPrimitive)?.contentOrNull } }
                     .orEmpty()
+                val flowTool = when {
+                    "list_flows" in names -> "list_flows"
+                    "list_http_flows" in names -> "list_http_flows（旧版兼容）"
+                    else -> null
+                }
                 proxyPinTestStatus = when {
                     names.isEmpty() -> "已连接，但工具列表为空；确认地址指向 ProxyPin MCP"
-                    "list_flows" !in names -> "已连接，但未找到 list_flows：可能是 AutoJs6 设备 MCP，或 ProxyPin 版本过旧"
-                    else -> "连接正常（${names.size} 个工具，list_flows 可用）"
+                    flowTool == null -> "已连接，但未找到 list_flows/list_http_flows：可能是 AutoJs6 设备 MCP，或 ProxyPin 版本过旧"
+                    else -> "连接正常（${names.size} 个工具，$flowTool 可用）"
                 }
-                proxyPinTestLevel = if ("list_flows" in names) "ok" else "err"
+                proxyPinTestLevel = if (flowTool != null) "ok" else "err"
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -2657,11 +2776,15 @@ class StudioState(
                 .onSuccess {
                     proxyOk += c
                     repo.saveProxyPinDevice(c.url, cn.dumate.a6studio.bridge.McpConfigParser.label(c))
+                    // 每台都按 URL 保存，切设备时才能取回自己的令牌
+                    if (c.token.isNotEmpty()) runCatching { bridge.setAuthFor(c.url, c.token) }
                 }
         }
+        persistTokens()
         proxyOk.firstOrNull()?.let { first ->
             proxyPinUrl = first.url
-            proxyPinToken = first.token
+            // 导入条目可能没带令牌：不要用它清掉同 URL 已有的令牌
+            proxyPinToken = first.token.ifBlank { proxyPinTokenFor(first.url) }
             persistAiConfig()
             persistAiTokens()
             proxyApplied = 1
@@ -2716,8 +2839,8 @@ class StudioState(
 
     /**
      * 从 [text] 里挑出一台 ProxyPin MCP（多台时优先名字或 URL 含 proxypin 的），
-     * 校验通过后写进 [proxyPinUrl] / [proxyPinToken]（Token 仅内存持有，绝不走
-     * 「记住令牌」持久化）并 configure 桥接。返回 1 表示已应用，0 表示没找到或被拒。
+     * 校验通过后写进 [proxyPinUrl] / [proxyPinToken]，并按 URL 记录令牌。
+     * 返回 1 表示已应用，0 表示没找到或被拒。
      */
     fun importProxyPinConfig(text: String, source: String): Int {
         val picked = cn.dumate.a6studio.bridge.ProxyPinImport.pick(text)
@@ -2725,19 +2848,27 @@ class StudioState(
             toast("$source 里没有找到 ProxyPin MCP 地址（支持 mcpServers JSON、URL、IP）")
             return 0
         }
+        // 导入条目没带令牌时，沿用同一 URL 已保存的令牌，而不是把已有令牌清掉。
+        val effectiveToken = picked.token.ifBlank { proxyPinTokenFor(picked.url) }
         // 写状态之前先过地址 + 令牌两道门槛。坏令牌（如含 CR/LF）在 configure 之前就被拒，
         // 绝不会先写进上面的输入框再失败。
-        cn.dumate.a6studio.bridge.ProxyPinImport.checkBeforeWrite(picked.url, picked.token)
+        cn.dumate.a6studio.bridge.ProxyPinImport.checkBeforeWrite(picked.url, effectiveToken)
             ?.let { toast(it); return 0 }
         try {
-            proxyPin.configure(picked.url, picked.token, allowLocal = true)
+            proxyPin.configure(picked.url, effectiveToken, allowLocal = true)
         } catch (e: BridgeException) {
             toast("ProxyPin 配置失败：${e.message}")
             return 0
         }
         // configure 成功后才写状态，界面上与桥接里是同一份干净配置，并持久化到本机私有存储。
         proxyPinUrl = picked.url
-        proxyPinToken = picked.token
+        proxyPinToken = effectiveToken
+        if (effectiveToken.isNotEmpty()) {
+            runCatching {
+                bridge.setAuthFor(picked.url, effectiveToken)
+                persistTokens()
+            }
+        }
         persistAiConfig()
         persistAiTokens()
         // 多台时提示挑了哪台；只有一台就不用说。
@@ -2750,7 +2881,7 @@ class StudioState(
             }
             "检测到 $foundCount 个，已使用 $label · "
         } else ""
-        if (picked.token.isEmpty()) {
+        if (effectiveToken.isEmpty()) {
             toast("${multiPrefix}已应用 ProxyPin 地址（未带令牌）：${redactUrlForLog(picked.url)}")
         } else {
             val suffix = if (rememberToken) "已保存在本机" else "仅内存持有"
@@ -2790,17 +2921,22 @@ class StudioState(
         toast("已复制 ${repo.current.bridge.devices.size} 台设备的 MCP 配置（含令牌，注意别发给别人）")
     }
 
-    /** 复制 ProxyPin 已保存设备的 mcpServers 配置（令牌来自内存/记忆）。 */
+    /** 复制 ProxyPin 已保存设备的 mcpServers 配置；令牌按 URL 从统一令牌表取，非当前设备也能导出。 */
     fun exportProxyPinConfig() {
+        val devices = repo.current.bridge.proxyPinDevices
+        val authByUrl = devices.associate { d ->
+            val raw = if (d.url == proxyPinUrl && proxyPinToken.isNotBlank()) {
+                proxyPinToken
+            } else {
+                proxyPinTokenFor(d.url)
+            }
+            d.url to raw.removePrefix("Bearer ").trim()
+        }
         val servers = buildJsonObject {
-            repo.current.bridge.proxyPinDevices.forEach { d ->
+            devices.forEach { d ->
                 put(d.name.ifBlank { d.url }, buildJsonObject {
                     put("url", d.url)
-                    val auth = if (d.url == proxyPinUrl) {
-                        proxyPinToken
-                    } else {
-                        proxyPin.mcp.authMap()[normUrl(d.url)]?.removePrefix("Bearer ").orEmpty()
-                    }
+                    val auth = authByUrl[d.url].orEmpty()
                     if (auth.isNotBlank()) {
                         put("headers", buildJsonObject { put("Authorization", "Bearer $auth") })
                     }
@@ -2808,7 +2944,8 @@ class StudioState(
             }
         }
         platform.copyToClipboard(buildJsonObject { put("mcpServers", servers) }.toString())
-        toast("已复制 ${repo.current.bridge.proxyPinDevices.size} 台 ProxyPin 设备的配置（含令牌，注意别发给别人）")
+        val withToken = authByUrl.values.count { it.isNotBlank() }
+        toast("已复制 ${devices.size} 台 ProxyPin 设备的配置（$withToken 台含令牌，注意别发给别人）")
     }
 
     // ---- project io ----------------------------------------------------------
@@ -2927,6 +3064,7 @@ class StudioState(
                 }
                 if (!resp.ok) {
                     // listHttpFlows 内部已处理 list_flows → list_http_flows 的老版本回退，这里不再重复请求。
+                    clearTrafficCapture()
                     aiStatusMsg = "ProxyPin 拉取失败：${resp.errorMessage}"
                     toast(aiStatusMsg)
                 } else {
@@ -2940,13 +3078,11 @@ class StudioState(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-val msg = e.message ?: e::class.simpleName ?: "未知错误"
+                val msg = e.message ?: e::class.simpleName ?: "未知错误"
+                clearTrafficCapture()
                 val authRejected = msg.contains("401") || msg.contains("拒绝了令牌") ||
                     (e is cn.dumate.a6studio.bridge.BridgeException && e.code == "UNAUTHORIZED")
                 if (authRejected) {
-                    lastTrafficReport = null
-                    // 401 是鉴权失败，不是合成数据；标成合成会让 UI 误显示【合成数据】
-                    lastTrafficIsSynthetic = false
                     aiStatusMsg = "ProxyPin 令牌被拒绝（401）。请在 ProxyPin 右上角 MCP 面板重新复制配置，粘贴后点「导入配置」；移动端重启后端口会变化，也需重新导入。"
                 } else {
                     aiStatusMsg = "ProxyPin 拉取失败：$msg"
@@ -2972,12 +3108,17 @@ val msg = e.message ?: e::class.simpleName ?: "未知错误"
             val devState = lastAutoJsStateReport?.redactedPayload ?: kotlinx.serialization.json.JsonNull
             val traffic = lastTrafficReport?.redactedPayload ?: kotlinx.serialization.json.JsonNull
             // 两份 payload 已由网关脱敏；再脱一次只会把正文截回 512 字符、把统计翻倍。
-            val combined = buildJsonObject {
-                put("autojsDeviceState", devState)
-                put("proxypinTraffic", traffic)
-            }
+            // 分开预览，避免设备状态太长把抓包段整段挤出 1200 字，用户看不到就点了“确认发送”。
+            val devText = devState.toString()
+            val trafficText = traffic.toString()
             pendingCloudGoal = goal
-            pendingCloudPreview = combined.toString().take(1200)
+            pendingCloudPreview = buildString {
+                append("AutoJs6 设备状态：${devText.length} 字符\n")
+                append(devText.take(500))
+                append("\n\nProxyPin 抓包：${trafficText.length} 字符\n")
+                if (trafficText == "null") append("（本次没有抓包数据）") else append(trafficText.take(900))
+                append("\n\n（以上仅为预览；实际发送完整脱敏载荷）")
+            }
             aiStatusMsg = "即将把双 MCP 脱敏上下文发送往云端模型，请先核对下方脱敏预览并点「确认发送云端」"
             return
         }
