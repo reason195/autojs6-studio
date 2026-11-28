@@ -30,7 +30,7 @@ object AppConfig {
         "http://192.168.1.6:9637/mcp" to "5L0FuZdPCANealYm3MHmIzrW27NhbkkWpKgmpz0kAm0",
         "http://192.168.1.17:9637/mcp" to "I5OYbvCLFTIqMcUpYLoNDLJbYmWpHtpmOFfJ5mBICtY",
         "http://192.168.1.6:9127/mcp" to "462eeee1aeab1af237eeca1b216ad85221740e89e27244d7",
-        "http://192.168.1.17:9127/mcp" to "3243b65e6f3ee38c739e79c11c34df20f180c6a8368b782d"
+        "http://192.168.1.17:9127/mcp" to "e88ce8f990f533240b0afcc473a22579cecb75a70b577098"
     )
 
     val defaultUrl: String get() = devices.firstOrNull()?.url ?: ""

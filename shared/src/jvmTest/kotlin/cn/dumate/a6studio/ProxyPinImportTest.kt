@@ -119,7 +119,7 @@ class ProxyPinImportTest {
         val text = """
             {"mcpServers":{"AutoJs6-Oneplus-12":{"type":"http","url":"http://192.168.1.6:9637/mcp","headers":{"Authorization":"Bearer 5L0FuZdPCANealYm3MHmIzrW27NhbkkWpKgmpz0kAm0"}}}}
             {"mcpServers":{"AutoJs6-Meizu-17-Pro":{"type":"http","url":"http://192.168.1.17:9637/mcp","headers":{"Authorization":"Bearer I5OYbvCLFTIqMcUpYLoNDLJbYmWpHtpmOFfJ5mBICtY"}}}}
-            {"mcpServers":{"ProxyPin-Meizu-17-Pro":{"type":"http","url":"http://192.168.1.17:9127/mcp","headers":{"Authorization":"Bearer 3243b65e6f3ee38c739e79c11c34df20f180c6a8368b782d"}}}}
+            {"mcpServers":{"ProxyPin-Meizu-17-Pro":{"type":"http","url":"http://192.168.1.17:9127/mcp","headers":{"Authorization":"Bearer e88ce8f990f533240b0afcc473a22579cecb75a70b577098"}}}}
             {"mcpServers":{"ProxyPin-OnePlus-12":{"type":"http","url":"http://192.168.1.6:9127/mcp","headers":{"Authorization":"Bearer 462eeee1aeab1af237eeca1b216ad85221740e89e27244d7"}}}}
         """.trimIndent()
         val parsed = McpConfigParser.parse(text)
