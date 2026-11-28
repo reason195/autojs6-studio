@@ -476,9 +476,54 @@ class StudioState(
                 repo.saveDevice(u, n)
             }
         }
+        // 预置设备（AutoJs6 + ProxyPin）：以 URL 去重合并进列表，缺哪台补哪台——
+        // 首次安装开箱即用，老用户升级后也已补齐全套，不覆盖用户已保存的设备。
+        cn.dumate.a6studio.config.AppConfig.devices.forEach { d ->
+            if (repo.current.bridge.devices.none { normUrl(it.url) == normUrl(d.url) }) {
+                repo.saveDevice(d.url, d.name)
+            }
+        }
+        cn.dumate.a6studio.config.AppConfig.proxyPinDevices.forEach { d ->
+            if (repo.current.bridge.proxyPinDevices.none { normUrl(it.url) == normUrl(d.url) }) {
+                repo.saveProxyPinDevice(d.url, d.name)
+            }
+        }
+        // 预置令牌：只补「还没有令牌的预置地址」，不覆盖用户自己设置的令牌。
+        cn.dumate.a6studio.config.AppConfig.defaultTokens.forEach { (u, t) ->
+            if (t.isNotEmpty() && bridge.authMap()[normUrl(u)].isNullOrEmpty()) {
+                bridge.setAuthFor(u, t)
+            }
+        }
+        persistTokens()
         bridge.setUrl(bridgeUrl)
         bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
         loadAiConfig()
+
+        // 占位地址修正：旧版默认/示例地址（AutoJs6 的 192.168.1.100、ProxyPin 的未配置默认）
+        // 只是安装占位，不是用户主动选的真机。检测到占位时切到第一台预置真实设备，开箱即用。
+        val autoPlaceholderHost = "192.168.1.100"
+        val currentHost = bridgeUrl.removePrefix("http://").removePrefix("https://").substringBefore(":")
+        if (currentHost == autoPlaceholderHost) {
+            cn.dumate.a6studio.config.AppConfig.devices.firstOrNull()?.let { first ->
+                bridgeUrl = first.url
+                repo.updateBridgeUrl(first.url)
+                bridge.setUrl(first.url)
+            }
+        }
+        val proxyDefault = "http://127.0.0.1:9000/mcp"
+        val proxyIsDefault = proxyPinUrl.isBlank() || normUrl(proxyPinUrl) == normUrl(proxyDefault)
+        val hasRealProxy = repo.current.bridge.proxyPinDevices.any {
+            !it.url.contains("127.0.0.1") && !it.url.contains("192.168.1.100")
+        }
+        if (proxyIsDefault && hasRealProxy) {
+            cn.dumate.a6studio.config.AppConfig.proxyPinDevices.firstOrNull()?.let { first ->
+                proxyPinUrl = first.url
+                proxyPinToken = bridge.authMap()[normUrl(first.url)]?.removePrefix("Bearer ").orEmpty()
+                persistAiConfig()
+            }
+        }
+        bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
+        persistBridgeConfig()
 
         // A first run should not land on an empty canvas with no explanation.
         val seenGuide = platform.readTextFile(GUIDE_MARKER) == "1"
