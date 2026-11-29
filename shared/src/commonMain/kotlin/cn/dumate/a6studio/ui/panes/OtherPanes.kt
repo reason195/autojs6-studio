@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -402,17 +403,37 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                             Text("（还有 ${state.installedApps.size - 12} 个，搜关键词过滤）", fontSize = 8.5.sp, color = P.textDim)
                         }
                     }
-                    // AI 深链直达
+                    // AI 深链直达：深链来源 = ProxyPin 抓到的「当前页面」，不再要求手填
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallButton(if (state.stepBusy) "抓取中…" else "从 ProxyPin 抓当前页深链", primary = true) {
+                            state.stepperFetchDeepLinksFromProxyPin()
+                        }
+                    }
+                    if (state.stepDeepLinks.isNotEmpty()) {
+                        Text("深链候选（点一个 = am start 直达，无需手填）：", fontSize = 9.sp, color = P.textDim)
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            state.stepDeepLinks.take(6).forEach { link ->
+                                val short = if (link.length > 34) link.take(32) + "…" else link
+                                SmallButton(short) { state.stepperDeepLink(link) }
+                            }
+                        }
+                    } else {
+                        Text("先在手机打开目标页、让 ProxyPin 抓到它，再点上面按钮——深链会自动从抓包里筛出来。", fontSize = 8.5.sp, color = P.textDim)
+                    }
+                    // 可选：手动贴一条深链（应急用）
                     var deepLink by remember { mutableStateOf("") }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         InlineField(
                             deepLink,
                             { deepLink = it },
-                            placeholder = "深链 / 网址：如 s.click.tb.cn/xxx 或 jdmobile://…",
+                            placeholder = "可选：手动贴深链 / 网址",
                             mono = true,
                             modifier = Modifier.weight(1f)
                         )
-                        SmallButton("AI 深链直达", primary = true) { state.stepperDeepLink(deepLink) }
+                        SmallButton("直达") { state.stepperDeepLink(deepLink) }
                     }
                     Text("深链直达 = 用系统 am start 拉起目标 App 的指定页面，跳过首页手动翻找。", fontSize = 8.5.sp, color = P.textDim)
                 }
@@ -445,7 +466,45 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    // 抓取的 layouts 折叠展示
+                    // 可点击的 layouts：每行一个节点，点一行 = 真机点击 + 记一步（● = 可点）
+                    if (state.stepLayoutNodes.isNotEmpty()) {
+                        Text(
+                            "可点击的 layouts（${state.stepLayoutNodes.size} 个节点，点一行 = 真机点击 + 记一步；● = 可点）：",
+                            fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = P.textDim
+                        )
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                                .clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(6.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            state.stepLayoutNodes.take(400).forEach { node ->
+                                val indent = (node.depth.coerceAtMost(12) * 8).dp
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+                                        .clickable(enabled = node.locatable && !state.stepBusy) { state.stepperClickLayoutNode(node) }
+                                        .background(if (node.locatable) P.panelAlt else Color.Transparent)
+                                        .padding(start = indent + 4.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(node.shortClass, fontSize = 8.sp, color = P.textDim)
+                                    if (node.clickable) Text("●", fontSize = 8.sp, color = P.ok)
+                                    Column(Modifier.weight(1f)) {
+                                        if (node.text.isNotBlank()) {
+                                            Text(node.text, fontSize = 10.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (node.desc.isNotBlank()) {
+                                            Text("desc: ${node.desc}", fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        if (node.text.isBlank() && node.desc.isBlank()) {
+                                            Text(node.id.substringAfterLast('/').ifBlank { node.shortClass }, fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // 原始界面树（折叠）
                     if (state.stepLayoutsText.isNotBlank()) {
                         var layoutsOpen by remember { mutableStateOf(false) }
                         Row(
@@ -458,9 +517,9 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                         }
                         if (layoutsOpen) {
                             Text(
-                                state.stepLayoutsText.take(1800),
+                                state.stepLayoutsText.take(6000),
                                 fontSize = 8.sp, color = P.textDim, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                maxLines = 60, overflow = TextOverflow.Ellipsis,
+                                maxLines = 300, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(8.dp)
                             )
                         }

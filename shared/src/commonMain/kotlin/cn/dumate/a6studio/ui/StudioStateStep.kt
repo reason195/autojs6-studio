@@ -113,9 +113,12 @@ import kotlinx.serialization.json.put
             stepTargetPkg = pkg
             stepTargetApp = try { bridge.listApps() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
                 .firstOrNull { it.first == pkg }?.second?.ifBlank { pkg }.orEmpty()
-            val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 350, maxDepth = 30) }
+            val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 700, maxDepth = 40) }
             val cands = extractAutoCandidates(dump)
             stepCandidates = cands.map { it.by to it.value }
+            // 同步刷新「可点击的 layouts」：识别一次即得到完整节点树，不必再单独点「抓取 layouts」。
+            stepLayoutNodes = parseLayoutNodes(dump)
+            stepLayoutsText = layoutNodesToText(stepLayoutNodes)
             stepStatus = if (stepCandidates.isEmpty())
                 "当前页面没有可点按钮：先把目标页打开再识别。"
             else
@@ -155,6 +158,7 @@ import kotlinx.serialization.json.put
                 // 单次最长约 12s（6 次 × 2s 间隔），覆盖慢加载；超时也按当前屏识别并提示。
                 var cands: List<Pair<String, String>>? = null
                 var lastPkg = stepTargetPkg
+                var lastDump: JsonObject? = null
                 var attempt = 0
                 while (attempt < 6) {
                     kotlinx.coroutines.delay(2000)
@@ -162,9 +166,10 @@ import kotlinx.serialization.json.put
                     val win = runCatching { withContext(Dispatchers.Default) { bridge.currentWindow() } }.getOrNull()
                     if (win != null && win.packageName.isNotBlank()) lastPkg = win.packageName
                     val dump = runCatching {
-                        withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 350, maxDepth = 30) }
+                        withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 700, maxDepth = 40) }
                     }.getOrNull()
                     if (dump == null) continue
+                    lastDump = dump
                     val c = extractAutoCandidates(dump)
                     // 原按钮消失 = 翻页完成；否则继续等（可能是过渡页/半加载）
                     val stillSame = c.any { it.by == by && it.value == value }
@@ -176,11 +181,17 @@ import kotlinx.serialization.json.put
                 if (cands == null) {
                     // 一直没等到原按钮消失：可能是 Toast/弹层，识别一次当前屏兜底
                     val dump = runCatching {
-                        withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 350, maxDepth = 30) }
+                        withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 700, maxDepth = 40) }
                     }.getOrNull()
+                    if (dump != null) lastDump = dump
                     cands = dump?.let { extractAutoCandidates(it).map { c -> c.by to c.value } }.orEmpty()
                 }
                 stepTargetPkg = lastPkg
+                // 翻页后同步刷新「可点击的 layouts」，让节点树跟着当前屏更新
+                lastDump?.let { d ->
+                    stepLayoutNodes = parseLayoutNodes(d)
+                    stepLayoutsText = layoutNodesToText(stepLayoutNodes)
+                }
                 stepCandidates = cands.orEmpty()
                 val stillThere = cands.orEmpty().any { (b, v) -> b == by && v == value }
                 stepStatus = when {
@@ -297,4 +308,19 @@ import kotlinx.serialization.json.put
     fun StudioState.stepperClear() {
         stepEntries = emptyList()
         stepStatus = "已清空已录步骤。"
+    }
+
+    /**
+     * 点「可点击的 layouts」里的某一行：有 text/desc 的节点 → 复用 [stepperClickNode]
+     * （真机点击 → 记一步 → 自动识别下一屏）；只有 id / 无文案的节点无法生成 kitWaitFor/kitClick
+     * 积木（这两个积木只认 text/desc），给出提示而不记录。
+     */
+    fun StudioState.stepperClickLayoutNode(node: LayoutNode) {
+        if (!node.locatable) {
+            stepStatus = "「${node.shortClass}」没有 text/desc，脚本积木定位不了它（可改用「界面树识别」或换一个带文案的节点）。"
+            return
+        }
+        val by = if (node.text.isNotBlank()) "text" else "desc"
+        val value = if (node.text.isNotBlank()) node.text else node.desc
+        stepperClickNode(by, value)
     }

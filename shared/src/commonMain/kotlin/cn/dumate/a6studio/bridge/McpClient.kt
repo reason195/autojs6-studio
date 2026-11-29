@@ -636,12 +636,17 @@ class McpClient(
     suspend fun consoleTail(lines: Int): String =
         callTool("console_tail", buildJsonObject { put("lines", lines) }).text
 
-    suspend fun uiDumpJson(maxNodes: Int = 400, maxDepth: Int = 32, timeoutMs: Long = 15_000): JsonObject {
+    suspend fun uiDumpJson(
+        maxNodes: Int = 400,
+        maxDepth: Int = 32,
+        timeoutMs: Long = 15_000,
+        visibleOnly: Boolean = true
+    ): JsonObject {
         val r = callTool("ui_dump", buildJsonObject {
             put("format", "json")
             put("maxNodes", maxNodes)
             put("maxDepth", maxDepth)
-            put("visibleOnly", true)
+            put("visibleOnly", visibleOnly)
         }, timeoutMs = timeoutMs)
         return json.parseToJsonElement(r.text).jsonObject
     }

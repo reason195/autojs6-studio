@@ -153,14 +153,14 @@ import kotlinx.serialization.json.put
                     stepTargetApp = try { bridge.listApps() } catch (e2: kotlinx.coroutines.CancellationException) { throw e2 } catch (e2: Exception) { emptyList() }
                         .firstOrNull { it.first == pkg }?.second?.ifBlank { pkg }.orEmpty()
                 }
-                // 2. 截屏（AutoJs6 OCR 引擎需要图像输入）
-                val shot = withContext(Dispatchers.Default) { bridge.screenCapture(maxWidth = 720, quality = 80) }
-                // 3. 调插件 OCR 工具组（ocr_recognize 等），把截图文字读出来
+                // 2. 直接让 AutoJs6 识别当前屏幕。
+                //    ocr_recognize 的 image 只接受 "screen" 或「AutoJs6 工作目录内的图片路径」，
+                //    并没有 lang 参数——传 base64 图片或 lang 都会被判 INVALID_ARGUMENTS。
                 val ocrOut = runCatching {
                     withContext(Dispatchers.Default) {
                         bridge.callTool("ocr_recognize", buildJsonObject {
-                            put("image", shot.base64)
-                            put("lang", "zh")
+                            put("image", "screen")
+                            put("engine", "auto")
                         }, timeoutMs = 30_000).text
                     }
                 }.getOrElse { e ->
@@ -185,17 +185,27 @@ import kotlinx.serialization.json.put
         }
     }
 
-    /** 抓取目标页面 layouts（界面树文本），供排查/给 AI 用。 */
+    /**
+     * 抓取目标页面 layouts：一次 ui_dump 取**全部**节点（visibleOnly=false、maxNodes 800），
+     * 解析成带层级的可点击节点列表 [stepLayoutNodes] + 文本树 [stepLayoutsText]。
+     * 旧版用 uiDumpText(maxNodes=160) 会把节点截断，且 text 格式不带 desc——这正是「显示不全」的原因。
+     */
     fun StudioState.stepperFetchLayouts() {
         if (stepBusy) return
         scope.launch {
             stepBusy = true
-            stepStatus = "正在抓取页面 layouts（界面树）…"
+            stepStatus = "正在抓取页面 layouts（全部节点）…"
             try {
                 applyBridgeConfig()
-                val text = withContext(Dispatchers.Default) { bridge.uiDumpText(maxNodes = 160, maxDepth = 26) }
-                stepLayoutsText = text
-                stepStatus = "已抓取 layouts（${text.lines().size} 行）：见下方「界面树」折叠区。"
+                val dump = withContext(Dispatchers.Default) {
+                    bridge.uiDumpJson(maxNodes = 800, maxDepth = 40, visibleOnly = false)
+                }
+                stepLayoutNodes = parseLayoutNodes(dump)
+                stepLayoutsText = layoutNodesToText(stepLayoutNodes)
+                stepStatus = if (stepLayoutNodes.isEmpty())
+                    "已抓取，但没解析到带 text/desc/id 的节点：确认目标页在前台、无障碍已开启。"
+                else
+                    "已抓取 ${stepLayoutNodes.size} 个节点：点下方任意一行即可真机点击并记一步。"
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -206,14 +216,114 @@ import kotlinx.serialization.json.put
         }
     }
 
+    /** 判断一个 URL 是否像「可直达的页面深链」而非静态资源/接口。 */
+    internal fun isPageLikeUrl(url: String): Boolean {
+        val u = url.trim()
+        if (u.isEmpty()) return false
+        val lower = u.lowercase()
+        // 自定义 scheme（jdmobile://、openapp.jdmobile://…）直接算深链
+        if (Regex("^[a-z][a-z0-9+.\\-]*://", RegexOption.IGNORE_CASE).find(lower) != null) {
+            val scheme = lower.substringBefore("://")
+            if (scheme != "http" && scheme != "https") return true
+        }
+        if (!lower.startsWith("http")) return false
+        val path = lower.substringAfter("://").substringAfter('/', "").substringBefore('?')
+        // 排除静态资源与接口
+        val badExt = listOf(".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
+            ".woff", ".woff2", ".ttf", ".ico", ".mp4", ".map", ".json")
+        if (badExt.any { path.endsWith(it) }) return false
+        // 明显是接口：含 /gw/ /api/ 或 query 里带 api 且 path 不含 .html
+        if (Regex("/(gw|api|ajax|rest|graphql)/").containsMatchIn(lower)) return false
+        // 像页面：带 .html / /mall/ / /active/ / h5 / detail / pages / 或 host 是 m./pro.m./item.m. 等
+        val pageHints = listOf(".html", "/mall/", "/active/", "/h5", "/detail", "/pages/", "/item/",
+            "/activity/", "/promotion/", "/topic/", "/index")
+        if (pageHints.any { lower.contains(it) }) return true
+        val host = lower.substringAfter("://").substringBefore('/').substringBefore('?')
+        if (Regex("^(m|pro\\.m|item\\.m|h5|msec|so\\.m|u\\.j|pc)\\.").containsMatchIn(host)) return true
+        // 顶层的短路径页面（一个路径段、无 query）也算
+        return path.isNotBlank() && !path.contains('.') && u.length < 200
+    }
+
+    /**
+     * 从 ProxyPin 抓包筛出「当前页面的深链」候选：直接读 ProxyPin 的 list_flows，
+     * 取最像页面（非静态资源/接口）的 URL，近实时的排前面。用户点一个即 am start 直达。
+     * 这样不必手填深链——深链来自手机当前正在访问的页面。
+     */
+    fun StudioState.stepperFetchDeepLinksFromProxyPin() {
+        if (stepBusy) return
+        scope.launch {
+            stepBusy = true
+            stepStatus = "正在从 ProxyPin 抓取当前页面的深链…"
+            try {
+                val effectiveTransport = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
+                    McpTransport.HTTP_JSONRPC
+                } else mcpTransport
+                if (effectiveTransport == McpTransport.HTTP_JSONRPC) {
+                    proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
+                }
+                val resp = withContext(Dispatchers.Default) {
+                    proxyPin.listHttpFlows(domain = proxyPinDomainFilter, limit = 100, transport = effectiveTransport, devMode = devMode)
+                }
+                if (!resp.ok) {
+                    stepDeepLinks = emptyList()
+                    stepStatus = "读取 ProxyPin 抓包失败：${resp.errorMessage}"
+                    return@launch
+                }
+                val flows = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
+                fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val seen = LinkedHashSet<String>()
+                flows.forEach { el ->
+                    val o = el as? JsonObject ?: return@forEach
+                    val url = s(o, "url").ifBlank { s(o, "requestUrl") }
+                    if (url.isNotBlank() && isPageLikeUrl(url)) seen += url
+                }
+                stepDeepLinks = seen.toList().take(12)
+                stepStatus = when {
+                    flows.isEmpty() -> "ProxyPin 里没读到抓包：先在手机 ProxyPin 抓一次当前页（打开目标页再返回），再点一次。"
+                    stepDeepLinks.isEmpty() -> "读到 ${flows.size} 条包，但没有像页面的深链：可能是纯接口流量；请先在手机上打开目标页再抓一次。"
+                    else -> "抓到 ${stepDeepLinks.size} 个页面深链候选：点一个即 am start 直达（不手填）。"
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stepDeepLinks = emptyList()
+                stepStatus = "从 ProxyPin 抓深链失败：${e.message}"
+            } finally {
+                stepBusy = false
+            }
+        }
+    }
+
     /** OCR 识别出的行 → 候选（过滤空行/短行，去掉明显的连续时间/导航垃圾）。 */
-    internal fun StudioState.parseOcrLines(raw: String): List<String> {
+    /** 解析 OCR 文本：兼容纯文本行与结构化 JSON(items[].text)；顶层函数便于单测。 */
+    internal fun parseOcrLines(raw: String): List<String> {
         if (raw.isBlank()) return emptyList()
         val out = LinkedHashSet<String>()
         val skip = Regex("^[\\d:：．.·\\s-]{0,6}\\d{1,4}$|^\\d{1,2}:\\d{2}$")
-        raw.lines().forEach { ln ->
-            val t = ln.trim().trim('"', '\'', '，', '。', ',', '.')
-            if (t.length in 2..30 && !skip.matches(t)) out += t
+        val trimmed = raw.trim()
+        // ocr_recognize 可能返回结构化 JSON（items[].text）：先按 JSON 抽取 text 字段
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            runCatching {
+                fun collect(el: JsonElement) {
+                    when (el) {
+                        is JsonObject -> el.forEach { (k, v) ->
+                            if (k == "text" && v is JsonPrimitive && v.isString) {
+                                val t = v.contentOrNull?.trim().orEmpty()
+                                if (t.length in 1..60) out += t
+                            } else collect(v)
+                        }
+                        is JsonArray -> el.forEach { collect(it) }
+                        else -> Unit
+                    }
+                }
+                collect(Json.parseToJsonElement(trimmed))
+            }
+        }
+        if (out.isEmpty()) {
+            raw.lines().forEach { ln ->
+                val t = ln.trim().trim('"', '\'', '，', '。', ',', '.')
+                if (t.length in 2..30 && !skip.matches(t)) out += t
+            }
         }
         return out.toList().take(24)
     }

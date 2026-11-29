@@ -383,6 +383,12 @@ class StudioState(
     /** 抓取到的界面树（layouts）文本，供排查/给 AI 用。 */
     var stepLayoutsText by mutableStateOf("")
         internal set
+    /** 解析成可点击列表的界面节点（text/desc/id/bounds），点一行 = 真机点击 + 记一步。 */
+    var stepLayoutNodes by mutableStateOf<List<LayoutNode>>(emptyList())
+        internal set
+    /** 从 ProxyPin 抓包筛出的「当前页面深链」候选，点一个即用 am start 直达。 */
+    var stepDeepLinks by mutableStateOf<List<String>>(emptyList())
+        internal set
     /** ProxyPin 自动解析结果：不用用户手输域名/接口。 */
     var trafficDomains by mutableStateOf<List<String>>(emptyList())
         internal set

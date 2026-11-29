@@ -162,28 +162,33 @@ import kotlinx.serialization.json.put
 
     /** 读取真机 MCP 的 tools/list，把可用工具名显示在真机页；只读，不执行任何脚本。 */
 
-    /** 从 ui_dump 里挑出「可见 + 可点 + 有文字」的控件，动作类文案排前面。 */
+    /**
+     * 从 ui_dump 里挑出可操作控件。相比旧版：
+     *  - 不再强制「clickable」——很多可点区域的可点标记在父节点上，子节点只有 text/desc；
+     *  - 补齐 desc（兼容 desc / contentDescription / description 三种键）；
+     *  - 放宽文本长度与数量上限（12 → 30，节点遍历 300 → 800），避免「识别到的节点非常少」。
+     * 动作类文案排前面，底部导航排后面。
+     */
     internal fun StudioState.extractAutoCandidates(dump: JsonObject?): List<AutoCand> {
         if (dump == null) return emptyList()
         val out = LinkedHashMap<String, AutoCand>()
-        val action = Regex("^(去|立即|马上|点击|继续|领取|签到|逛|看|完成|打开|搜索|查|抢|报名|参与|做任务)")
-        // 任务类按钮优先：签到/领取/去完成/浏览/逛/看视频…；底部导航和频道入口排在后面。
-        val taskWords = Regex("(签到|领取|去完成|做任务|浏览|逛|看视频|赚|开宝箱|抽奖|参与|报名|抢|领券|领豆|金币|奖励|打卡)")
+        val action = Regex("^(去|立即|马上|点击|继续|领取|签到|逛|看|完成|打开|搜索|查|抢|报名|参与|做任务|浏览|查看|领|抽|兑|换|下载|安装|开启|授权|同意)")
+        val taskWords = Regex("(签到|领取|去完成|做任务|浏览|逛|看视频|赚|开宝箱|抽奖|参与|报名|抢|领券|领豆|金币|奖励|打卡|任务|福利|红包|优惠)")
         val navWords = setOf(
             "首页", "推荐", "关注", "我的", "购物车", "消息", "分类", "二手", "爱车",
             "看病买药", "国家补贴", "大牌奥莱", "秒杀", "医药健康", "家电家居", "京东宠物",
             "直播", "更多", "返回", "关闭"
         )
-        fun score(v: String): Int {
+        fun score(v: String, clickable: Boolean): Int {
             if (v in navWords) return -1
-            var s = 0
+            var s = if (clickable) 1 else 0
             if (taskWords.containsMatchIn(v)) s += 3
-            if (action.containsMatchIn(v)) s += 1
+            if (action.containsMatchIn(v)) s += 2
             return s
         }
         var seen = 0
         fun walk(el: JsonElement?) {
-            if (seen >= 300 || out.size >= 40) return
+            if (seen >= 800 || out.size >= 200) return
             when (el) {
                 is JsonObject -> {
                     seen++
@@ -191,12 +196,15 @@ import kotlinx.serialization.json.put
                         (el["clickable"] as? JsonPrimitive)?.contentOrNull == "true"
                     val visible = (el["visibleToUser"] as? JsonPrimitive)?.booleanOrNull != false &&
                         (el["visible"] as? JsonPrimitive)?.booleanOrNull != false
-                    if (clickable && visible) {
+                    if (visible) {
                         val text = (el["text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
                         val desc = (el["desc"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
                             .ifEmpty { (el["contentDescription"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
+                            .ifEmpty { (el["description"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
                         val label = text.ifEmpty { desc }
-                        if (label.isNotEmpty() && label.length <= 24 && !out.containsKey(label)) {
+                        // 有文案才收；可点或带任务/动作词的非可点节点也收（点父节点多半能触发）
+                        val worth = clickable || taskWords.containsMatchIn(label) || action.containsMatchIn(label)
+                        if (label.isNotEmpty() && label.length <= 40 && !out.containsKey(label) && worth) {
                             out[label] = AutoCand(if (text.isNotEmpty()) "text" else "desc", label)
                         }
                     }
@@ -208,12 +216,108 @@ import kotlinx.serialization.json.put
         }
         walk(dump)
         val ranked = out.values
-            .map { it to score(it.value) }
+            .map { it to score(it.value, false) }
             .filter { it.second >= 0 }
             .sortedWith(compareByDescending<Pair<AutoCand, Int>> { it.second }.thenBy { it.first.value.length })
             .map { it.first }
-        return (if (ranked.isNotEmpty()) ranked else out.values.toList()).take(12)
+        return (if (ranked.isNotEmpty()) ranked else out.values.toList()).take(30)
     }
+
+    /**
+     * 把 ui_dump(json) 递归解析成带层级的 [LayoutNode] 列表：每行类名 + text/desc/id + bounds。
+     * 兼容多种字段名与 bounds 结构（字符串 `[l,t][r,b]` / 对象 / 数组），供「可点击的 layouts」使用。
+     */
+    private fun jsonStr(el: JsonObject, vararg keys: String): String {
+        for (k in keys) {
+            val s = (el[k] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (s.isNotEmpty()) return s
+        }
+        return ""
+    }
+
+    private fun jsonBool(el: JsonObject, key: String): Boolean {
+        val p = el[key] as? JsonPrimitive ?: return false
+        return p.booleanOrNull == true || p.contentOrNull == "true"
+    }
+
+    private fun parseBounds(el: JsonObject): IntArray {
+        val b = el["bounds"] ?: el["boundsInScreen"] ?: return intArrayOf(0, 0, 0, 0)
+        when (b) {
+            is JsonArray -> {
+                val n = b.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.toIntOrNull() }
+                if (n.size >= 4) return intArrayOf(n[0], n[1], n[2], n[3])
+            }
+            is JsonObject -> {
+                fun g(vararg ks: String) = jsonStr(b, *ks).toIntOrNull() ?: 0
+                val l = g("left", "l"); val t = g("top", "t")
+                val r = g("right", "r"); val bo = g("bottom", "b")
+                if (r != 0 || bo != 0) return intArrayOf(l, t, r, bo)
+            }
+            is JsonPrimitive -> {
+                val m = Regex("\\[\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\]\\s*\\[\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\]")
+                    .find(b.contentOrNull.orEmpty())
+                if (m != null) {
+                    return intArrayOf(
+                        m.groupValues[1].toIntOrNull() ?: 0, m.groupValues[2].toIntOrNull() ?: 0,
+                        m.groupValues[3].toIntOrNull() ?: 0, m.groupValues[4].toIntOrNull() ?: 0
+                    )
+                }
+            }
+            else -> Unit
+        }
+        return intArrayOf(0, 0, 0, 0)
+    }
+
+    /** 递归解析 ui_dump(json)；children/nodes 视为下一层，其余对象同层兜底。 */
+    internal fun parseLayoutNodes(dump: JsonObject?): List<LayoutNode> {
+        if (dump == null) return emptyList()
+        val out = ArrayList<LayoutNode>()
+        fun collect(el: JsonElement?, depth: Int) {
+            if (out.size >= 800) return
+            when (el) {
+                is JsonObject -> {
+                    val text = jsonStr(el, "text")
+                    val desc = jsonStr(el, "desc", "contentDescription", "description")
+                    val id = jsonStr(el, "resourceId", "id", "viewId")
+                    val cls = jsonStr(el, "className", "class")
+                    val clickable = jsonBool(el, "clickable")
+                    val bounds = parseBounds(el)
+                    if (text.isNotEmpty() || desc.isNotEmpty() || id.isNotEmpty()) {
+                        out += LayoutNode(
+                            depth = depth, className = cls, text = text, desc = desc, id = id,
+                            clickable = clickable,
+                            left = bounds[0], top = bounds[1], right = bounds[2], bottom = bounds[3]
+                        )
+                    }
+                    val kids = el["children"] ?: el["nodes"]
+                    if (kids != null) {
+                        collect(kids, depth + 1)
+                    } else {
+                        el.forEach { (k, v) -> if (k != "children" && k != "nodes") collect(v, depth) }
+                    }
+                }
+                is JsonArray -> el.forEach { collect(it, depth) }
+                else -> Unit
+            }
+        }
+        collect(dump, 0)
+        return out
+    }
+
+    /** 把解析出的节点渲染成缩进文本树，供「界面树」原始视图展示。 */
+    internal fun layoutNodesToText(nodes: List<LayoutNode>): String =
+        nodes.joinToString("\n") { n ->
+            buildString {
+                repeat(n.depth.coerceAtMost(20)) { append("  ") }
+                append(n.shortClass)
+                if (n.clickable) append(" ●")
+                if (n.text.isNotEmpty()) append(" text=\"").append(n.text).append('"')
+                if (n.desc.isNotEmpty()) append(" desc=\"").append(n.desc).append('"')
+                if (n.id.isNotEmpty()) append(" id=").append(n.id.substringAfterLast('/'))
+                if (n.right > n.left && n.bottom > n.top) append(" [").append(n.left).append(',').append(n.top)
+                    .append('-').append(n.right).append(',').append(n.bottom).append(']')
+            }
+        }
 
     /**
      * 一键识别：给 5 秒倒计时让用户切到目标 App，然后由 AutoJs6 读它当前的前台窗口与控件树。
