@@ -8,7 +8,7 @@ task-*.md
 # 工具缓存
 .ruff_cache/
 __pycache__/
-.dumate/
+.autojs6/
 .DS_Store
 
 # Gradle / Android 构建产物
@@ -34,3 +34,8 @@ verify_meizu/
 verify/bridge*.json
 verify/apk_*/
 verify/integrated_mcp.json
+
+# 正式版(release)签名：私钥与口令绝不入库
+keystore.properties
+release.keystore
+*.jks

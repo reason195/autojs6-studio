@@ -24,7 +24,7 @@
 
 ### N-L1 — LlmClient snippet 关键词用 Js.quote
 - **文件**：`shared/src/commonMain/…/ai/LlmClient.kt`
-- **改动**：`runDeterministicRefiner` 中 `sortedKeywords.joinToString { "\"$it\"" }` → `joinToString { Js.quote(it) }`；补充了 `import cn.dumate.a6studio.catalog.Js`。
+- **改动**：`runDeterministicRefiner` 中 `sortedKeywords.joinToString { "\"$it\"" }` → `joinToString { Js.quote(it) }`；补充了 `import com.autojs6.studio.catalog.Js`。
 - 关键词来自抓包响应的 `buttonText`，可由服务端控制；用 `Js.quote` 确保任意字符都安全转义。
 
 ### N-L2 — browseSeconds coerceIn(1, 120)
@@ -72,7 +72,7 @@
 - **文件 2**：`shared/src/commonMain/…/ai/BlockPatch.kt`
   - `BlockPatchOp` 四个子类加 `@SerialName("add"/"update"/"remove"/"rename")`，外部 AI 现在可以用简短名称，不需要填完整类名。
 - **文件 3**：`shared/src/jvmTest/…/MergedFeaturesTest.kt`
-  - `desktopMcpServerRoundTripWorksOverHttp` 测试把 `type` 从 `"cn.dumate.a6studio.ai.BlockPatchOp.RenameProject"` 改为 `"rename"`，与 `@SerialName` 对齐。
+  - `desktopMcpServerRoundTripWorksOverHttp` 测试把 `type` 从 `"com.autojs6.studio.ai.BlockPatchOp.RenameProject"` 改为 `"rename"`，与 `@SerialName` 对齐。
 
 ### N-L12 — 截图冒烟路径退出前 stop MCP + dispose
 - **文件**：`desktop/src/jvmMain/…/desktop/Main.kt`
@@ -293,7 +293,7 @@ MSI 产物路径：`I:\Github\autojs6-studio\desktop\build\compose\binaries\main
 
 - `DualMcpGateway.kt:243-256`：`isToolNotFoundText` 已只认 `-32601` / `method not found` / `tool not found` / `unknown tool` / `unknown method` / `未知工具` / `工具不存在` / `no such tool`，裸 `"not found"` 已移除；
 - `ProxyPinBridge.kt:27`：`autojsClient` 为空时回落改为独立的 `McpClient(http)`，不再回落到 ProxyPin 自己的 `mcp`；
-- 新测试 `dualMcpGatewayOnlyDegradesOnMissingTool`（`MergedFeaturesTest.kt:802-816`）通过 `cn.dumate.a6studio.bridge.DualMcpGateway.isToolNotFoundError(...)` 调用 companion `internal` 函数——jvmTest 与 commonMain 同属 shared 模块，`internal` 可见，该写法编译通过，无需修改。
+- 新测试 `dualMcpGatewayOnlyDegradesOnMissingTool`（`MergedFeaturesTest.kt:802-816`）通过 `com.autojs6.studio.bridge.DualMcpGateway.isToolNotFoundError(...)` 调用 companion `internal` 函数——jvmTest 与 commonMain 同属 shared 模块，`internal` 可见，该写法编译通过，无需修改。
 
 **已有测试影响核查**：
 
@@ -324,7 +324,7 @@ MSI 产物路径：`I:\Github\autojs6-studio\desktop\build\compose\binaries\main
 | --- | --- |
 | 设备 1（主） | Meizu 17 Pro（Z91QGFWN223ER），Android 13 / API 33 |
 | 设备 2 | OPPO CPH2581（4268c692），Android 16 / API 36 |
-| applicationId / Activity | cn.dumate.a6studio / cn.dumate.a6studio.android.MainActivity |
+| applicationId / Activity | com.autojs6.studio / com.autojs6.studio.android.MainActivity |
 | APK | `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，12305033 B（11.7 MiB），mtime 2026-11-24 04:04:12（晚于全部源码改动，无需重编译） |
 | 安装方式 | `adb install -r`（覆盖安装，Meizu 先装；OPPO 原装旧 APK 早于 dual MCP 网关改动，已重装新 APK） |
 

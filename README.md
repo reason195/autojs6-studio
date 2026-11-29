@@ -278,7 +278,7 @@ data: {…}"`），旧解析器只认行首 `data:`，拿到空结果。
 
 ```bash
 # 真机活体测试（会真的连手机跑一段脚本）
-A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:jvmTest --tests "cn.dumate.a6studio.LiveMcpTest"
+A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:jvmTest --tests "com.autojs6.studio.LiveMcpTest"
 ```
 
 没设环境变量时该用例自动跳过，不会影响常规测试。

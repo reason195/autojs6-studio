@@ -43,7 +43,7 @@ SHA-256 由 CI 在构建后追加在本文末尾。
 
 ### ⚠️ 不兼容变更
 
-- **补丁指令的类型名改为短名**：`add` / `update` / `remove` / `rename`。外部 AI、MCP 客户端或提示词里如果还写着完整类名（如 `cn.dumate.a6studio.ai.BlockPatchOp.RenameProject`），会直接解析失败，需要同步修改。
+- **补丁指令的类型名改为短名**：`add` / `update` / `remove` / `rename`。外部 AI、MCP 客户端或提示词里如果还写着完整类名（如 `com.autojs6.studio.ai.BlockPatchOp.RenameProject`），会直接解析失败，需要同步修改。
 
 ### 安全
 

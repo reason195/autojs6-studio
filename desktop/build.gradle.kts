@@ -19,7 +19,7 @@ kotlin {
 
 compose.desktop {
     application {
-        mainClass = "cn.dumate.a6studio.desktop.MainKt"
+        mainClass = "com.autojs6.studio.desktop.MainKt"
 
         // The Compose plugin already writes -Dskiko.library.path, the resources dir and the
         // swing globals into the packaged .cfg. Listing them here again only duplicated them,

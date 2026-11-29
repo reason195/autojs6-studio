@@ -58,7 +58,7 @@ tasks.withType<Test>().configureEach {
 }
 
 android {
-    namespace = "cn.dumate.a6studio.shared"
+    namespace = "com.autojs6.studio.shared"
     compileSdk = 35
     defaultConfig {
         minSdk = 26

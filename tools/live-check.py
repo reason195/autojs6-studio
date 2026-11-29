@@ -26,8 +26,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-RESULT = ROOT / "shared" / "build" / "test-results" / "jvmTest" / "TEST-cn.dumate.a6studio.LiveMcpTest.xml"
-TEST = "cn.dumate.a6studio.LiveMcpTest"
+RESULT = ROOT / "shared" / "build" / "test-results" / "jvmTest" / "TEST-com.autojs6.studio.LiveMcpTest.xml"
+TEST = "com.autojs6.studio.LiveMcpTest"
 
 
 def load_servers(path: pathlib.Path) -> list[tuple[str, dict]]:

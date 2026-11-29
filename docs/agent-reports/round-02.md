@@ -11,23 +11,23 @@ Date:   Mon Nov 23 19:26:32 2026 +0800
 
     Finish round-01 L-item fixes, restore D3 green, add agent report
 
- .../kotlin/cn/dumate/a6studio/desktop/Main.kt      |  6 +-
+ .../kotlin/com/autojs6/studio/desktop/Main.kt      |  6 +-
  docs/agent-reports/round-01.md                     | 56 ++++++++++
- .../cn/dumate/a6studio/bridge/McpClient.kt         | 74 +++++++++----
- .../cn/dumate/a6studio/diagnose/Diagnose.kt        |  2 +-
+ .../com/autojs6/studio/bridge/McpClient.kt         | 74 +++++++++----
+ .../com/autojs6/studio/diagnose/Diagnose.kt        |  2 +-
  .../dumate/a6studio/recorder/RecorderController.kt | 14 +--
- .../kotlin/cn/dumate/a6studio/runtime/SimRuntime.kt   | 26 ++++-
- .../cn/dumate/a6studio/runtime/SimState.kt         | 23 ++++
- .../cn/dumate/a6studio/store/ProjectRepo.kt        | 60 ++++++++---
- .../kotlin/cn/dumate/a6studio/ui/StudioState.kt   |  4 +
- .../cn/dumate/a6studio/audit/AuditControllerTest.kt | 48 ++++++++
- .../kotlin/cn/dumate/a6studio/BlockUiTest.kt       | 11 +-
- .../cn/dumate/a6studio/BrokenProjectLoadTest.kt    |  2 +
- .../kotlin/cn/dumate/a6studio/CodeGenTest.kt       |  2 +
- .../kotlin/cn/dumate/a6studio/EscapingTest.kt      |  2 +
- .../cn/dumate/a6studio/GeneratedSyntaxTest.kt      |  2 +
- .../kotlin/cn/dumate/a6studio/RunControlTest.kt    | 12 ++++
- .../kotlin/cn/dumate/a6studio/SseKeepAliveTest.kt  |  2 +-
+ .../kotlin/com/autojs6/studio/runtime/SimRuntime.kt   | 26 ++++-
+ .../com/autojs6/studio/runtime/SimState.kt         | 23 ++++
+ .../com/autojs6/studio/store/ProjectRepo.kt        | 60 ++++++++---
+ .../kotlin/com/autojs6/studio/ui/StudioState.kt   |  4 +
+ .../com/autojs6/studio/audit/AuditControllerTest.kt | 48 ++++++++
+ .../kotlin/com/autojs6/studio/BlockUiTest.kt       | 11 +-
+ .../com/autojs6/studio/BrokenProjectLoadTest.kt    |  2 +
+ .../kotlin/com/autojs6/studio/CodeGenTest.kt       |  2 +
+ .../kotlin/com/autojs6/studio/EscapingTest.kt      |  2 +
+ .../com/autojs6/studio/GeneratedSyntaxTest.kt      |  2 +
+ .../kotlin/com/autojs6/studio/RunControlTest.kt    | 12 ++++
+ .../kotlin/com/autojs6/studio/SseKeepAliveTest.kt  |  2 +-
  19 files changed, 218 insertions(+), 48 deletions(-)
 ```
 
@@ -36,17 +36,17 @@ Date:   Mon Nov 23 19:26:32 2026 +0800
 基线时工作区**不干净**（存在上一轮/并行遗留修改和未跟踪文件），原始输出：
 
 ```
- M androidApp/src/main/kotlin/cn/dumate/a6studio/android/AndroidPlatform.kt
- M shared/src/commonMain/kotlin/cn/dumate/a6studio/catalog/BlockDef.kt
- M shared/src/commonMain/kotlin/cn/dumate/a6studio/catalog/Catalog.kt
- M shared/src/commonMain/kotlin/cn/dumate/a6studio/diagnose/Diagnose.kt
- M shared/src/commonMain/kotlin/cn/dumate/a6studio/store/ProjectRepo.kt
- M shared/src/commonMain/kotlin/cn/dumate/a6studio/ui/StudioApp.kt
- M shared/src/jvmAndroidMain/kotlin/cn/dumate/a6studio/runtime/SimRuntime.kt
- M shared/src/jvmTest/kotlin/cn/dumate/a6studio/GeneratedSyntaxTest.kt
- M shared/src/jvmTest/kotlin/cn/dumate/a6studio/QuoteSafetyTest.kt
+ M androidApp/src/main/kotlin/com/autojs6/studio/android/AndroidPlatform.kt
+ M shared/src/commonMain/kotlin/com/autojs6/studio/catalog/BlockDef.kt
+ M shared/src/commonMain/kotlin/com/autojs6/studio/catalog/Catalog.kt
+ M shared/src/commonMain/kotlin/com/autojs6/studio/diagnose/Diagnose.kt
+ M shared/src/commonMain/kotlin/com/autojs6/studio/store/ProjectRepo.kt
+ M shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioApp.kt
+ M shared/src/jvmAndroidMain/kotlin/com/autojs6/studio/runtime/SimRuntime.kt
+ M shared/src/jvmTest/kotlin/com/autojs6/studio/GeneratedSyntaxTest.kt
+ M shared/src/jvmTest/kotlin/com/autojs6/studio/QuoteSafetyTest.kt
 ?? docs/agent-reports/round-02.md
-?? shared/src/jvmTest/kotlin/cn/dumate/a6studio/IdentifierAndModuleTest.kt
+?? shared/src/jvmTest/kotlin/com/autojs6/studio/IdentifierAndModuleTest.kt
 ```
 
 ### G3 `./gradlew.bat :shared:jvmTest --console=plain --no-daemon`
@@ -65,36 +65,36 @@ Date:   Mon Nov 23 19:26:32 2026 +0800
 
 | 测试类 | Tests | Failures | Ignored | Duration | Success |
 |---|---:|---:|---:|---:|---:|
-| cn.dumate.a6studio.AuthKeyTest | 3 | 0 | 0 | 0.219s | 100% |
-| cn.dumate.a6studio.BeginnerCopyTest | 4 | 0 | 0 | 0.069s | 100% |
-| cn.dumate.a6studio.BlockTitleTest | 4 | 0 | 0 | 0.011s | 100% |
-| cn.dumate.a6studio.BrokenProjectLoadTest | 3 | 0 | 0 | 0.012s | 100% |
-| cn.dumate.a6studio.CodeGenTest | 5 | 0 | 0 | 0.013s | 100% |
-| cn.dumate.a6studio.ContextLeakTest | 1 | 0 | 0 | 0.020s | 100% |
-| cn.dumate.a6studio.EscapingTest | 3 | 0 | 0 | 0.008s | 100% |
-| cn.dumate.a6studio.GeneratedSyntaxTest | 1 | 0 | 0 | 0.751s | 100% |
-| cn.dumate.a6studio.IdentifierAndModuleTest | 6 | 0 | 0 | 0.004s | 100% |
-| cn.dumate.a6studio.JsonLiteralTest | 4 | 0 | 0 | 0.032s | 100% |
-| cn.dumate.a6studio.LogReplayTest | 1 | 0 | 0 | 0.005s | 100% |
-| cn.dumate.a6studio.LoopBreakTest | 2 | 0 | 0 | 0.126s | 100% |
-| cn.dumate.a6studio.PickerIntegrationTest | 1 | 0 | 0 | 0.004s | 100% |
-| cn.dumate.a6studio.PickerLogicTest | 5 | 0 | 0 | 0.009s | 100% |
-| cn.dumate.a6studio.ProjectRepoTest | 15 | 0 | 0 | 0.083s | 100% |
-| cn.dumate.a6studio.QuoteSafetyTest | 5 | 0 | 0 | 0.076s | 100% |
-| cn.dumate.a6studio.RecorderTest | 2 | 0 | 0 | 0.002s | 100% |
-| cn.dumate.a6studio.RunControlTest | 5 | 0 | 0 | 0.716s | 100% |
-| cn.dumate.a6studio.SandboxEscapeTest | 6 | 0 | 0 | 0.787s | 100% |
-| cn.dumate.a6studio.SimDeviceTest | 9 | 0 | 0 | 0.006s | 100% |
-| cn.dumate.a6studio.SimRuntimeTest | 5 | 0 | 0 | 1.001s | 100% |
-| cn.dumate.a6studio.SimStateTest | 5 | 0 | 0 | 0.008s | 100% |
-| cn.dumate.a6studio.SimTimeoutTest | 4 | 0 | 0 | 0.476s | 100% |
-| cn.dumate.a6studio.SseDecodeTest | 2 | 0 | 0 | 0.002s | 100% |
-| cn.dumate.a6studio.SseKeepAliveTest | 4 | 0 | 0 | 0.034s | 100% |
-| cn.dumate.a6studio.SseParseTest | 3 | 0 | 0 | 0.001s | 100% |
-| cn.dumate.a6studio.StorageSafetyTest | 5 | 0 | 0 | 0.007s | 100% |
-| cn.dumate.a6studio.StoreTest | 6 | 0 | 0 | 0.011s | 100% |
-| cn.dumate.a6studio.TemplateTest | 5 | 0 | 0 | 0.016s | 100% |
-| cn.dumate.a6studio.UndoCoalesceTest | 3 | 0 | 0 | 0.008s | 100% |
+| com.autojs6.studio.AuthKeyTest | 3 | 0 | 0 | 0.219s | 100% |
+| com.autojs6.studio.BeginnerCopyTest | 4 | 0 | 0 | 0.069s | 100% |
+| com.autojs6.studio.BlockTitleTest | 4 | 0 | 0 | 0.011s | 100% |
+| com.autojs6.studio.BrokenProjectLoadTest | 3 | 0 | 0 | 0.012s | 100% |
+| com.autojs6.studio.CodeGenTest | 5 | 0 | 0 | 0.013s | 100% |
+| com.autojs6.studio.ContextLeakTest | 1 | 0 | 0 | 0.020s | 100% |
+| com.autojs6.studio.EscapingTest | 3 | 0 | 0 | 0.008s | 100% |
+| com.autojs6.studio.GeneratedSyntaxTest | 1 | 0 | 0 | 0.751s | 100% |
+| com.autojs6.studio.IdentifierAndModuleTest | 6 | 0 | 0 | 0.004s | 100% |
+| com.autojs6.studio.JsonLiteralTest | 4 | 0 | 0 | 0.032s | 100% |
+| com.autojs6.studio.LogReplayTest | 1 | 0 | 0 | 0.005s | 100% |
+| com.autojs6.studio.LoopBreakTest | 2 | 0 | 0 | 0.126s | 100% |
+| com.autojs6.studio.PickerIntegrationTest | 1 | 0 | 0 | 0.004s | 100% |
+| com.autojs6.studio.PickerLogicTest | 5 | 0 | 0 | 0.009s | 100% |
+| com.autojs6.studio.ProjectRepoTest | 15 | 0 | 0 | 0.083s | 100% |
+| com.autojs6.studio.QuoteSafetyTest | 5 | 0 | 0 | 0.076s | 100% |
+| com.autojs6.studio.RecorderTest | 2 | 0 | 0 | 0.002s | 100% |
+| com.autojs6.studio.RunControlTest | 5 | 0 | 0 | 0.716s | 100% |
+| com.autojs6.studio.SandboxEscapeTest | 6 | 0 | 0 | 0.787s | 100% |
+| com.autojs6.studio.SimDeviceTest | 9 | 0 | 0 | 0.006s | 100% |
+| com.autojs6.studio.SimRuntimeTest | 5 | 0 | 0 | 1.001s | 100% |
+| com.autojs6.studio.SimStateTest | 5 | 0 | 0 | 0.008s | 100% |
+| com.autojs6.studio.SimTimeoutTest | 4 | 0 | 0 | 0.476s | 100% |
+| com.autojs6.studio.SseDecodeTest | 2 | 0 | 0 | 0.002s | 100% |
+| com.autojs6.studio.SseKeepAliveTest | 4 | 0 | 0 | 0.034s | 100% |
+| com.autojs6.studio.SseParseTest | 3 | 0 | 0 | 0.001s | 100% |
+| com.autojs6.studio.StorageSafetyTest | 5 | 0 | 0 | 0.007s | 100% |
+| com.autojs6.studio.StoreTest | 6 | 0 | 0 | 0.011s | 100% |
+| com.autojs6.studio.TemplateTest | 5 | 0 | 0 | 0.016s | 100% |
+| com.autojs6.studio.UndoCoalesceTest | 3 | 0 | 0 | 0.008s | 100% |
 
 ## H. 真实设备
 
@@ -108,14 +108,14 @@ I:\Github\autojs6-studio\mcp.txt 里 2 台设备
 === AutoJs6-Oneplus-12  http://192.168.1.6:9637/mcp  token=5L0F…m0
   LIVE ping ok in 289ms
   LIVE device: OnePlus CPH2581 android=16 api=36
-  LIVE ui_dump window={"packageName":"cn.dumate.a6studio","activityName":".android.MainActivity","width":1264,"height":2780} nodes=48
+  LIVE ui_dump window={"packageName":"com.autojs6.studio","activityName":".android.MainActivity","width":1264,"height":2780} nodes=48
   LIVE run_script toast + return
   LIVE console has marker: true
 
 === AutoJs6-Meizu-17-Pro  http://192.168.1.4:9637/mcp  token=Z6bD…m0
   LIVE ping ok in 544ms
   LIVE device: meizu meizu 17 Pro android=13 api=33
-  LIVE ui_dump window={"packageName":"cn.dumate.a6studio","activityName":".android.MainActivity","width":1080,"height":2232} nodes=56
+  LIVE ui_dump window={"packageName":"com.autojs6.studio","activityName":".android.MainActivity","width":1080,"height":2232} nodes=56
   LIVE run_script toast + return
   LIVE console has marker: true
 
@@ -146,7 +146,7 @@ Z91QGFWN223ER	device
 
 | 项 | 审查结论 | 当前状态 | 证据 |
 |---|---|---|---|
-| L1 | 取消后 execute 结果仍是 ok | **仍存在**。`execute()` 在拿到 future 结果后直接返回；若脚本在取消窗口内自然完成，会返回 `ok`。 | `shared/src/jvmAndroidMain/kotlin/cn/dumate/a6studio/runtime/SimRuntime.kt:139` 取 future 结果；`140-170` 仅在超时后返回 STOPPED/TIMEOUT，正常完成路径未检查 `control.cancelled`。 |
+| L1 | 取消后 execute 结果仍是 ok | **仍存在**。`execute()` 在拿到 future 结果后直接返回；若脚本在取消窗口内自然完成，会返回 `ok`。 | `shared/src/jvmAndroidMain/kotlin/com/autojs6/studio/runtime/SimRuntime.kt:139` 取 future 结果；`140-170` 仅在超时后返回 STOPPED/TIMEOUT，正常完成路径未检查 `control.cancelled`。 |
 | L2 | 取消不一定真取消 | **部分缓解/仍有风险**。请求有 timeout，SSE 读取用 `withTimeout` + channel cancel；但未见显式 `postJob.cancel()`/`close()` API 暴露给上层取消长请求。 | `McpClient.kt`：`grep fun cancel|fun close` 无结果；`272: runCatching { channel.cancel(null) }`；请求超时 `extraHeaders/timeoutMs` 传入。 |
 | L3 | response.bodyAsText()/SSE 解析风险 | **已缓解**。SSE 改为 `readFirstSsePayload` 流式读取并用 `SseAccumulator/SseFrames` 解析。 | `McpClient.kt:226,253,643,664,683`；`SseAccumulator`/`SseFrames` 存在。 |
 | L4 | writeTimeoutMillis=45_000 导致长跑脚本失败 | **已修复**。当前 client 配置仅 `requestTimeoutMillis=30_000, connectTimeoutMillis=8_000`，未设置 writeTimeout。 | `McpClient.kt:49-56` install HttpTimeout。 |
@@ -166,37 +166,37 @@ Z91QGFWN223ER	device
 | L18 | futures 集合只在成功时移除 | **当前代码未见该模式**。`SimRuntime.kt` 无 `futures` 集合；使用单个 `future` 局部变量并有超时/中毒处理。 | `SimRuntime.kt:126,139,156`；`grep futures` 无集合定义。 |
 | L19 | android.graphics.Rect 映射未覆盖/边界条件 | **未复核到代码改动**。本轮未改 `PickerLogic.kt`。 | `PickerLogic.kt` 仍为现状；需按审查 PoC 复核。 |
 | L20 | 纯字面量模板字符串仍可被表达式插值 | **未修复**。审查指出的问题性质仍在，模板字符串生成策略未专项改造。 | 未修改 `Catalog/Templates` 相关生成逻辑；仅 L11 修了 nodeTextVar 的标签 quote。 |
-| L21 | “自定义”模板名碰撞 | **未修复**。`Templates.kt` 无重名去重策略。 | `shared/src/commonMain/kotlin/cn/dumate/a6studio/model/Templates.kt`。 |
-| L22 | desktop Main 日志采集不合并 stderr/无超时 | **仍存在**。使用 `process.inputStream.bufferedReader()`，未 redirectErrorStream，`waitFor()` 无超时。 | `desktop/src/jvmMain/kotlin/cn/dumate/a6studio/desktop/Main.kt:102-113`。 |
+| L21 | “自定义”模板名碰撞 | **未修复**。`Templates.kt` 无重名去重策略。 | `shared/src/commonMain/kotlin/com/autojs6/studio/model/Templates.kt`。 |
+| L22 | desktop Main 日志采集不合并 stderr/无超时 | **仍存在**。使用 `process.inputStream.bufferedReader()`，未 redirectErrorStream，`waitFor()` 无超时。 | `desktop/src/jvmMain/kotlin/com/autojs6/studio/desktop/Main.kt:102-113`。 |
 | L23 | StudioState 两个 pending 互相覆盖/重试 | **已修复（现状未见该字段）**。`StudioState.kt` 无 `pendingWrite/pendingSave/pickFile/saveFile`。 | `grep pendingWrite|pendingSave|pendingOpen StudioState.kt` 无输出。 |
 | L24 | restore() 不清空 scope/selection | **已修复/已规避**。当前 `ProjectRepo` 无 `restore()`；`setProjectDirect` 规范化并重置 scope/selection；load 使用 normalizeProject。 | `ProjectRepo.kt`：无 `restore`；`541-552` `setProjectDirect` 设置 `_projectState=normalizeProject(p)`, `_scopeState=Scope.Root`, `_selectedState=null`。 |
 
 ### I2 本轮修复
 
 - **L10（已修，含测试）**：
-  - `Diagnose` 按 `Js.moduleName` 检测清洗后模块名冲突：`shared/src/commonMain/kotlin/cn/dumate/a6studio/diagnose/Diagnose.kt:147-155`。
-  - `moduleCall` 只按模块 id 匹配：`shared/src/commonMain/kotlin/cn/dumate/a6studio/catalog/BlockDef.kt:93-97`。
-  - `ProjectRepo` 载入/设置时迁移旧 name->id，normalize：`shared/src/commonMain/kotlin/cn/dumate/a6studio/store/ProjectRepo.kt:157-174,541-552`。
-  - 测试：`shared/src/jvmTest/kotlin/cn/dumate/a6studio/IdentifierAndModuleTest.kt` 新增 `module name collision by cleaned identifier is reported`；原有 id-only/name-migration 测试保留。
+  - `Diagnose` 按 `Js.moduleName` 检测清洗后模块名冲突：`shared/src/commonMain/kotlin/com/autojs6/studio/diagnose/Diagnose.kt:147-155`。
+  - `moduleCall` 只按模块 id 匹配：`shared/src/commonMain/kotlin/com/autojs6/studio/catalog/BlockDef.kt:93-97`。
+  - `ProjectRepo` 载入/设置时迁移旧 name->id，normalize：`shared/src/commonMain/kotlin/com/autojs6/studio/store/ProjectRepo.kt:157-174,541-552`。
+  - 测试：`shared/src/jvmTest/kotlin/com/autojs6/studio/IdentifierAndModuleTest.kt` 新增 `module name collision by cleaned identifier is reported`；原有 id-only/name-migration 测试保留。
 - **L11（已修，含测试）**：
-  - `Diagnose` 对 `varName/funcName` 参数做 JS 标识符 + 保留字校验：`shared/src/commonMain/kotlin/cn/dumate/a6studio/diagnose/Diagnose.kt:15-16,126-133`。
-  - `nodeTextVar` 日志标签使用 `c.quote(...)`：`shared/src/commonMain/kotlin/cn/dumate/a6studio/catalog/Catalog.kt:613`。
+  - `Diagnose` 对 `varName/funcName` 参数做 JS 标识符 + 保留字校验：`shared/src/commonMain/kotlin/com/autojs6/studio/diagnose/Diagnose.kt:15-16,126-133`。
+  - `nodeTextVar` 日志标签使用 `c.quote(...)`：`shared/src/commonMain/kotlin/com/autojs6/studio/catalog/Catalog.kt:613`。
   - 测试：`IdentifierAndModuleTest.kt` 覆盖非法/合法标识符、nodeTextVar 引号。
-- **L16（未修，按要求记录）**：`$run` 由 `shared/src/jvmAndroidMain/kotlin/cn/dumate/a6studio/runtime/ScriptableHarness.kt:31-38` 注入到测试 scope。它调用 `sim.execute(args[0].toString(), thisObj as? Scriptable)`，而 `SimRuntime.execute/executeDirectly` 在 `target != null` 时执行 `cx.evaluateString(target ?: sc, source, "sim.js", 1, null)`（`SimRuntime.kt:182-195`）。因此 `$run(code)` 在**调用者同一 Scriptable scope** 中执行，不是隔离 scope；`$run` 内定义的变量/函数会留在外层测试 scope，生命周期与该 scope 相同。嵌套 `$run` 共享外层取消/超时预算（`depth > 0` 直接 executeDirectly，见 `SimRuntime.kt:123,170-181`）。
+- **L16（未修，按要求记录）**：`$run` 由 `shared/src/jvmAndroidMain/kotlin/com/autojs6/studio/runtime/ScriptableHarness.kt:31-38` 注入到测试 scope。它调用 `sim.execute(args[0].toString(), thisObj as? Scriptable)`，而 `SimRuntime.execute/executeDirectly` 在 `target != null` 时执行 `cx.evaluateString(target ?: sc, source, "sim.js", 1, null)`（`SimRuntime.kt:182-195`）。因此 `$run(code)` 在**调用者同一 Scriptable scope** 中执行，不是隔离 scope；`$run` 内定义的变量/函数会留在外层测试 scope，生命周期与该 scope 相同。嵌套 `$run` 共享外层取消/超时预算（`depth > 0` 直接 executeDirectly，见 `SimRuntime.kt:123,170-181`）。
 
 ## J. 弃用与清理
 
 ### J1 optimizationLevel -> isInterpretedMode
 
-- `SimRuntime.kt` 已使用 `isInterpretedMode = true`（`shared/src/jvmAndroidMain/kotlin/cn/dumate/a6studio/runtime/SimRuntime.kt:77-84`）。
-- `GeneratedSyntaxTest.kt` 已使用 `cx.isInterpretedMode = true`，且文件头无 `@file:Suppress("DEPRECATION")`（`shared/src/jvmTest/kotlin/cn/dumate/a6studio/GeneratedSyntaxTest.kt:1,38-45`）。
-- `QuoteSafetyTest.kt` 已使用 `cx.isInterpretedMode = true`（`shared/src/jvmTest/kotlin/cn/dumate/a6studio/QuoteSafetyTest.kt:26-33`）。
+- `SimRuntime.kt` 已使用 `isInterpretedMode = true`（`shared/src/jvmAndroidMain/kotlin/com/autojs6/studio/runtime/SimRuntime.kt:77-84`）。
+- `GeneratedSyntaxTest.kt` 已使用 `cx.isInterpretedMode = true`，且文件头无 `@file:Suppress("DEPRECATION")`（`shared/src/jvmTest/kotlin/com/autojs6/studio/GeneratedSyntaxTest.kt:1,38-45`）。
+- `QuoteSafetyTest.kt` 已使用 `cx.isInterpretedMode = true`（`shared/src/jvmTest/kotlin/com/autojs6/studio/QuoteSafetyTest.kt:26-33`）。
 - `rg optimizationLevel --include *.kt`（排除 build）无输出。
 - 证据：G3/J4 编译通过，说明当前 Rhino 1.9.2 依赖支持该 API。
 
 ### J2 Icons.Filled.List -> AutoMirrored
 
-- 已替换：`shared/src/commonMain/kotlin/cn/dumate/a6studio/ui/StudioApp.kt:14` 导入 `Icons.AutoMirrored.Filled.List`，`274` 使用 `Icons.AutoMirrored.Filled.List`。
+- 已替换：`shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioApp.kt:14` 导入 `Icons.AutoMirrored.Filled.List`，`274` 使用 `Icons.AutoMirrored.Filled.List`。
 - `grep Icons.Filled.List StudioApp.kt` 无旧用法。
 
 ### J3 resume(value, onCancellation)
@@ -216,7 +216,7 @@ Z91QGFWN223ER	device
 
 ```text
 === jvmTest ===
-36:w: file:///I:/Github/autojs6-studio/shared/src/jvmTest/kotlin/cn/dumate/a6studio/IdentifierAndModuleTest.kt:67:19 Redundant creation of Json format. Creating instances for each usage can be slow.
+36:w: file:///I:/Github/autojs6-studio/shared/src/jvmTest/kotlin/com/autojs6/studio/IdentifierAndModuleTest.kt:67:19 Redundant creation of Json format. Creating instances for each usage can be slow.
 === desktop ===
 === android ===
 ```

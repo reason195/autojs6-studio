@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -6,12 +8,22 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+
+// ---- 正式版(release)签名 ----
+// 从仓库根目录的 keystore.properties 读取（已被 .gitignore 忽略，绝不入库）。
+// 文件不存在时：release 构建仍可编译，但不签名（避免 CI 上没有私钥时直接失败）。
+// 换成自己的正式 key 时只改 keystore.properties 即可，无需改本文件。
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
+}
+
 android {
-    namespace = "cn.dumate.a6studio.android"
+    namespace = "com.autojs6.studio.android"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "cn.dumate.a6studio"
+        applicationId = "com.autojs6.studio"
         minSdk = 26
         targetSdk = 35
         // versionCode 必须随 versionName 一起涨，否则覆盖安装会被系统当成同一版。
@@ -30,6 +42,15 @@ android {
             keyAlias = "a6studio"
             keyPassword = "a6studio"
         }
+        create("release") {
+            // 正式版密钥：只有 keystore.properties 存在时才配置（私钥不入库）
+            if (keystorePropsFile.exists()) {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildFeatures { compose = true }
@@ -40,6 +61,10 @@ android {
         }
         release {
             isMinifyEnabled = false
+            // 有正式版密钥就签名，打出可直接上架/分发且能覆盖升级的 release 包
+            if (keystorePropsFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
