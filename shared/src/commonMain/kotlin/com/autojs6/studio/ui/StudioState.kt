@@ -261,12 +261,14 @@ class StudioState(
     var overlay by mutableStateOf(Overlay.NONE)
         internal set
     var mobileSheet by mutableStateOf(MobileSheet.CANVAS)
-    /** 真机页当前标签（连接 / 一键上手 / 工具 / 真机输出）——提升到 State 之后，「快速开始」首页
-     *  才能把用户直接带到「一键上手」标签，而不是只能落在「连接」。 */
+    /** 递增即请求积木搜索框获得焦点（Ctrl+K）；PalettePanel 监听这个计数来 requestFocus。 */
+    var paletteSearchTick by mutableStateOf(0)
+    /** 真机页当前标签（连接 / 分步搭建 / 工具）——提升到 State 之后，「快速开始」首页
+     *  才能把用户直接带到指定标签，而不是只能落在「连接」。 */
     var deviceTab by mutableStateOf("connect")
     /**
-     * Beginner mode: hides advanced blocks and jargon, shows plain-language help. On by default
-     * for a fresh install and remembered afterwards, because the target user never writes code.
+     * Beginner mode: hides advanced blocks and jargon, shows plain-language help. Off by default
+     * (a fresh install opens the full mode); once the user switches in ⋯ the choice is remembered.
      */
     var beginnerMode by mutableStateOf(true)
     var showGuide by mutableStateOf(false)

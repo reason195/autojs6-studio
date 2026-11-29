@@ -156,8 +156,10 @@ class SimState {
             screen == "jd.panel" && node.desc.startsWith("得") -> {
                 val t = tasks.firstOrNull { it.text == node.text && it.desc == node.desc } ?: return false
                 tasks.remove(t)
-                screen = "jd.popup"
-                add("info", "完成任务：${t.text}（${t.desc}）")
+                // 跨 App 任务：点进去会跳到合作方 App（京东金融）。让模拟器真的换到 jd.finance，
+                // 之后由 back() 或边缘手势切回 jd.panel；普通任务仍进本 App 的空弹窗。
+                screen = if (t.crossApp) "jd.finance" else "jd.popup"
+                add("info", "完成任务：${t.text}（${t.desc}）" + if (t.crossApp) " · 跳转到合作 App（京东金融）" else "")
                 return true
             }
             screen == "jd.mall" && node.text in setOf("领券中心", "京东校园", "看病买药", "指数交易", "京喜自营", "拍拍二手", "9.9包邮", "京东秒杀") -> {

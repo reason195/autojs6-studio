@@ -638,7 +638,8 @@ private fun PaletteColumn(state: StudioState, modifier: Modifier, wideLayout: Bo
             // phone layout they are separate sheets, so there is nothing to drop onto.
             drag = if (wideLayout) state.paletteDrag else null,
             longPressDrag = state.platformRef.name == "android",
-            onDrop = { type, target -> state.dropBlock(type, target) }
+            onDrop = { type, target -> state.dropBlock(type, target) },
+            searchFocusTick = state.paletteSearchTick
         )
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),

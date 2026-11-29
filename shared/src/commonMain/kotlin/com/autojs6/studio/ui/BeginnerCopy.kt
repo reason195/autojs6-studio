@@ -82,7 +82,10 @@ object BeginnerCopy {
         status == "已停止" -> "你让它停下了"
         status == "超时" -> "跑太久被自动停下了"
         status == "未运行" -> "还没开始"
-        status.startsWith("真机") -> "在真机上跑完了"
+        status == "真机 · 完成" -> "在真机上跑完了"
+        status == "真机不可用" -> "真机没连上，先检查连接"
+        status == "真机返回异常" -> "真机那边出错了"
+        status.startsWith("真机") -> status
         else -> status
     }
 

@@ -38,6 +38,14 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
                     if (editingText || hasModal) false else { state.undo(); true }
                 }
                 ctrl && ev.key == Key.E -> { state.exportJs(); true }
+                ctrl && ev.key == Key.K -> {
+                    // Ctrl+K：聚焦积木搜索框。手机端顺带切到「积木」分栏；宽屏本就常显。
+                    state.paletteSearchTick += 1
+                    if (state.mobileSheet == MobileSheet.CANVAS || state.mobileSheet == MobileSheet.PALETTE) {
+                        state.mobileSheet = MobileSheet.PALETTE
+                    }
+                    true
+                }
                 ev.key == Key.Escape -> {
                     if (hasModal) {
                         // 快速开始整页入口：Esc 也当成「看过了」，不再每次启动都弹

@@ -740,8 +740,8 @@ object Catalog {
                 "var _r = \$kit.click({ by: $by, match: $match, value: $value, filters: { inScreen: true } });",
                 "if (!_r || !_r.ok) {",
                 "  if (_r && (_r.reason === \"guard\" || _r.reason === \"abort\")) { \$kit.finish(\"failed\"); exit(); }",
-                "  \$kit.reportLeftover($value);",
-                "  \$kit.stat(\"failed\");",
+                "  if (_r && _r.reason === \"skip\") { \$kit.log(\"⤼ 跳过需人工任务: \" + $value); }",
+                "  else { \$kit.reportLeftover($value); \$kit.stat(\"failed\"); }",
                 "}"
             ).joinToString("\n")
         }

@@ -201,7 +201,7 @@ object McpToolLabels {
         "cmd" to "命令", "command" to "命令", "color" to "颜色", "column" to "列",
         "confidence" to "置信度", "content" to "内容", "createDirs" to "自动建目录",
         "direction" to "方向", "durationMs" to "时长（毫秒）", "encoding" to "编码",
-        "engine" to "引擎", "executionId" to "执行 ID", "format" to "格式", "id" to "脚本 ID",
+        "engine" to "引擎", "executionId" to "执行 ID", "format" to "格式", "id" to "ID（视工具而定）",
         "image" to "图像", "iouThreshold" to "重叠阈值", "key" to "按键", "labels" to "标签过滤",
         "left" to "左", "level" to "日志级别", "limit" to "数量上限", "line" to "行",
         "lines" to "行数", "maxBytes" to "最大字节", "maxConsoleLines" to "最大控制台行数",
@@ -226,8 +226,8 @@ object McpToolLabels {
         "language" to "语言", "list" to "名单类型", "operations" to "操作列表",
         "pattern" to "匹配模式", "preview_bytes" to "预览字节数", "redact" to "脱敏",
         "remote_url" to "远程脚本地址", "script" to "脚本", "side" to "搜索侧",
-        "status_code" to "状态码", "target_url" to "目标 URL", "type" to "类型",
-        "url" to "URL 规则", "urls" to "匹配 URL 列表", "enabled" to "启用", "keyword" to "关键字"
+        "status_code" to "状态码", "target_url" to "目标 URL", "type" to "类型（视工具而定）",
+        "url" to "URL（视工具而定）", "urls" to "匹配 URL 列表", "enabled" to "启用", "keyword" to "关键字"
     )
 
     /** 通用参数说明（一句人话）。 */
@@ -251,7 +251,7 @@ object McpToolLabels {
         "engine" to "OCR 引擎：auto / mlkit / paddle / rapid",
         "executionId" to "要停止的脚本执行 ID",
         "format" to "输出格式，如 text / json / jpeg",
-        "id" to "script_catalog 里的注册 ID（与 path 二选一）",
+        "id" to "脚本/抓包流 ID（视工具而定）",
         "image" to "用 \"screen\" 表示当前屏幕，或填图片路径",
         "iouThreshold" to "同类检测框重叠（IoU）超过该值时合并",
         "key" to "要按的键：back / home / recents / notifications 等",
@@ -279,7 +279,7 @@ object McpToolLabels {
         "path" to "相对 AutoJs6 工作目录的路径（不能绝对路径或越界）",
         "points" to "手势路径：[[x,y],[x,y],…]（至少两个点）",
         "quality" to "JPEG / WebP 画质；PNG 忽略此项",
-        "query" to "在 id / 描述 / 标签 / 示例中做不区分大小写的搜索",
+        "query" to "搜索关键词（视工具而定：应用名 / 脚本目录筛选等）",
         "recursive" to "是否递归处理子目录",
         "region" to "只处理该矩形区域（屏幕/文件像素；右/下为开区间）",
         "report" to "是否附上 MediaInfo 的完整文本报告",
@@ -291,7 +291,7 @@ object McpToolLabels {
         "source" to "要运行的 JavaScript 源码",
         "state" to "等待出现（appear）或全部消失（disappear）",
         "template" to "模板图片路径（需与屏幕同比例）",
-        "text" to "要设置 / 追加的文字",
+        "text" to "文本（视工具而定：要输入/显示/写入的文字）",
         "threshold" to "匹配所需的最低相似度 0~1（颜色查找时为误差 0~255）",
         "timeoutMs" to "最多等待多久，超过就当失败",
         "times" to "滚动几次",
@@ -328,8 +328,8 @@ object McpToolLabels {
         "side" to "搜索侧：request / response / both",
         "status_code" to "HTTP 状态码",
         "target_url" to "重定向到的目标 URL",
-        "type" to "规则类型：breakpoint/block/map/rewrite/script 等",
-        "url" to "URL 匹配规则（正则或通配，视工具而定）",
+        "type" to "类型（视工具而定：如 create_block 用 blockRequest/blockResponse）",
+        "url" to "URL（视工具而定：send_request 是真实请求地址，重定向/拦截类是匹配规则）",
         "urls" to "要匹配的 URL 列表（逗号分隔或数组）",
         "enabled" to "是否启用",
         "domain" to "只抓该域名的流量（可留空）",

@@ -990,10 +990,10 @@ import kotlinx.serialization.json.put
         val msg = e.message ?: e.toString()
         val hint = when (code) {
             "PAIRING_REQUIRED" -> "现在去手机上点「允许」完成配对，然后重新点「连接并读取设备」。"
-            "TIMEOUT" -> "手机端口在听但不应答：多半是录制脚本或无障碍查询占住了 AutoJs6 主线程。在手机上停止脚本、重启 MCP Server 后重连。"
+            "TIMEOUT" -> "手机端口在听但不应答：先确认 AutoJs6「插件 → MCP Server」开关已打开、「设置 → 允许局域网连接」也已打开；若都正常，多半是录制脚本或无障碍查询占住了 AutoJs6 主线程。在手机上停止脚本、重启 MCP Server 后重连。"
             "NETWORK" -> "连不上地址：确认手机与电脑同一 Wi-Fi、IP 未变、MCP Server 在前台且已加入后台白名单。"
             "RATE_LIMITED" -> "截屏限流：等一会儿再试。"
-            "INVALID_ARGUMENTS" -> "参数被设备拒绝：见下面的原始信息（files_read 的 encoding 只能是 utf-8）。"
+            "INVALID_ARGUMENTS" -> "参数被设备拒绝：见下面的原始信息（如 files_read 的 encoding 只接受 utf-8 / base64，注意是 utf-8 不是 utf8）。"
             "BAD_ENDPOINT" -> "地址不是 MCP 端点：检查是否少了 /mcp，或桥接未启动。"
             "HOST_ERROR" -> "AutoJs6 工作目录不存在：在手机内部存储根目录新建「脚本」文件夹。"
             "UNAUTHORIZED" -> "令牌不对。手机 → AutoJs6 → 插件 → MCP Server → 设置，复制当前令牌填进来（重新配对后令牌会变）。"

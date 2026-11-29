@@ -129,7 +129,7 @@ fun TestPane(state: StudioState, modifier: Modifier = Modifier) {
                             modifier = Modifier.clickable {
                                 state.repo.removeTest(t.id)
                                 state.commit()
-                                state.toast("已删除用例，点 ↶ 可撤销")
+                                state.toast("已删除用例，点顶栏「撤销」可恢复")
                             }.padding(3.dp)
                         )
                     }
@@ -207,7 +207,7 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
             if (issues.isNotEmpty()) {
                 item {
                     Text(
-                        "点任意一行跳到对应积木；改完再回来检查一次",
+                        "点带积木位置的行跳到对应积木；改完再回来检查一次",
                         fontSize = 10.sp, color = P.textDim,
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
@@ -300,7 +300,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "还没有连接真机：先点左侧「连接」页连上 AutoJs6，这里才有内容。",
+                        "还没有连接真机：先点上方「连接」标签连上 AutoJs6，这里才有内容。",
                         fontSize = 10.5.sp, color = P.warn, modifier = Modifier.weight(1f)
                     )
                     SmallButton("去连接", primary = true) { state.deviceTab = "connect" }
@@ -627,7 +627,11 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallButton("▶ 生成脚本", primary = true) { state.stepperGenerateAndClose() }
-                    SmallButton("去运行") { state.showPane(com.autojs6.studio.ui.Pane.RUN) }
+                    SmallButton("去运行") {
+                        state.closeOverlay()
+                        state.mobileSheet = com.autojs6.studio.ui.MobileSheet.PANE
+                        state.showPane(com.autojs6.studio.ui.Pane.RUN)
+                    }
                 }
                 Text(
                     "生成 = 自动拼成「启动 → 等节点 → 点击 → … → 结束」脚本并载入工程；没有目标 App 时会先引导识别一次。",
@@ -735,7 +739,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     InlineField(state.bridgeUrl, { state.updateBridgeUrl(it) }, placeholder = "http://127.0.0.1:8765/mcp", mono = true, modifier = Modifier.fillMaxWidth())
                     Text("从 AutoJs6「插件中心 → MCP Server」复制，或直连 http://手机IP:9637/mcp", fontSize = 9.5.sp, color = P.textDim)
 
-                    Text("令牌（可选，开启下方开关后自动保存在本机）", fontSize = 11.sp, color = P.textDim)
+                    Text("令牌（已预置内网设备令牌；默认记住在本机私有存储，可关闭下方开关改为只留内存）", fontSize = 11.sp, color = P.textDim)
                     var showToken by remember { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         InlineField(
@@ -1013,7 +1017,7 @@ fun HelpPane(modifier: Modifier = Modifier, beginner: Boolean = false, onGuide: 
             HelpItem("3. 想改成你自己的：点中间的积木，把上面的文字改成你屏幕上真实看到的字。")
 
             HelpSection("积木怎么用")
-            HelpItem("左边的积木 = 一个个动作。点一下就会加到中间。")
+            HelpItem("积木 = 一个个动作。宽屏在左侧、手机在下方，点一下就会加到画布。")
             HelpItem("「点击控件 立即领取」= 找到屏幕上写着「立即领取」的按钮并点它。")
             HelpItem("「等待 1000 毫秒」= 停 1 秒，等页面加载完。")
             HelpItem("「重复 10 次」= 把里面的动作做 10 遍。")
@@ -1046,7 +1050,7 @@ fun HelpPane(modifier: Modifier = Modifier, beginner: Boolean = false, onGuide: 
         }
 
         HelpSection("怎么用")
-        HelpItem("1. 左侧点积木追加到画布；点积木卡片选中，右侧实时出代码并高亮对应行。")
+        HelpItem("1. 点积木（宽屏在左侧、手机在下方）追加到画布；点积木卡片选中，「面板 → 代码」里实时出代码并高亮对应行。")
         HelpItem("2. 点「运行」在内置模拟设备上执行生成的脚本；勾选「发送到真机」则调用 AutoJs6。")
         HelpItem("3. 「⋯」→「跑一遍测试」跑用例；「诊断」查静态风险与运行日志问题。")
         HelpItem("4. 「我的模块」把一组积木固化为可复用函数。")

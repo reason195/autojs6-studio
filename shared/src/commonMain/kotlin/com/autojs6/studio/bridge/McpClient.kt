@@ -412,7 +412,8 @@ class McpClient(
         val secs = (ms / 1000).toInt()
         val base = "$label MCP 无响应：${secs}s 内没有回包（${redactUrl(target)}）。"
         return if (label == "手机 AutoJs6") {
-            base + "端口在听却不应答，通常是 $label 主线程被占满（正在跑的录制脚本、无障碍查询卡住）。" +
+            base + "先确认 AutoJs6「插件 → MCP Server」开关是打开的、「设置 → 允许局域网连接」也打开（关着时端口还在听但连不上）。" +
+                "若开关都正常，则多半是 $label 主线程被占满（正在跑的录制脚本、无障碍查询卡住）。" +
                 "处理：在手机上按音量下键停掉录制脚本，或从 AutoJs6 停止全部脚本，再重启 MCP Server 后重连。"
         } else {
             base + "请检查 $label 是否正在运行、MCP 服务端口是否一致，或在 $label 中重启 MCP 服务后重试。"
@@ -792,7 +793,7 @@ private fun classifyToolError(tool: String, text: String): BridgeException {
             retry
         )
         text.contains("INVALID_ARGUMENTS") -> BridgeException(
-            "$tool 参数被拒：${text.take(200)}（例如 files_read 的 encoding 只能传 utf-8）",
+            "$tool 参数被拒：${text.take(200)}（例如 files_read 的 encoding 只接受 utf-8 / base64，注意是 utf-8 不是 utf8）",
             "INVALID_ARGUMENTS"
         )
         text.contains("NODE_REF_STALE") -> BridgeException(

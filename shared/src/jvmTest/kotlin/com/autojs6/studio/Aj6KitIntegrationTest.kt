@@ -183,4 +183,35 @@ class Aj6KitIntegrationTest {
             )
         }
     }
+
+    @Test
+    fun kitClickSkipsTasksMatchingSkipKeywords() {
+        // M5：skipKeywords 不再只对 probe() 生效——kitClick 走 clickSel 时也会二次拦截。
+        // 用真实模拟器：在「京东服务」页有一排「去完成」按钮，把它加进 skipKeywords 后点击应被跳过。
+        val proj = Samples.emptyProject().let {
+            it.copy(
+                root = it.root.copy(
+                    children = mapOf(
+                        "body" to listOf(
+                            newBlock("kitBoot", mapOf("policyJson" to com.autojs6.studio.model.ParamValue.Text("{\"skipKeywords\":[\"去完成\"]}"))),
+                            newBlock("kitClick", mapOf("value" to com.autojs6.studio.model.ParamValue.Text("去完成"))),
+                            newBlock("kitFinish")
+                        )
+                    )
+                )
+            )
+        }
+        val code = CodeGen.code(proj)
+        val rt = SimRuntime()
+        try {
+            rt.state.screen = "jd.service"
+            val (status, err) = rt.execute(code)
+            assertEquals("finished", status, "skipKeywords 点击拦截应正常完成: $err")
+            val logs = rt.state.logs.joinToString("\n") { it.msg }
+            assertTrue(logs.contains("跳过") && logs.contains("去完成"), "命中 skipKeywords 的任务应被跳过而不是点击，实际日志:\n$logs")
+            assertTrue(logs.contains("skipKeywords"), "日志应说明是命中 skipKeywords 才跳过，实际日志:\n$logs")
+        } finally {
+            rt.close()
+        }
+    }
 }

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.doubleOrNull
  *
  * 导入的 IR 会把原始 `policy` 以 JSON 文本存进 kitBoot.policyJson。生成代码时：
  * - 只认白名单字段（skipKeywords / riskKeywords / riskyActivityRe / forbiddenZones / riskWaitMs），其余丢弃；
+ *   注：maxRuntimeMs 只由积木参数决定；policyJson 里若出现同名键会被静默忽略（既不生效也不告警）。
  * - 与默认值**合并而不是覆盖**：关键词、禁点带取并集，危险页正则取「默认|导入」，
  *   因此导入或补丁只能让护栏更严，不能把默认护栏关掉；
  * - 输出由 Kotlin 重新序列化，字符串走 [Js.quote]，不会把原文拼进代码。

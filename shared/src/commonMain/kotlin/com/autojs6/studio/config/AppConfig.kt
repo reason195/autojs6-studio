@@ -4,8 +4,9 @@ import com.autojs6.studio.model.DeviceEntry
 
 /**
  * Frequently used devices, shipped as defaults so the device dropdown is populated on first run.
- * Addresses are committed; tokens live in [defaultTokens] when present, otherwise in memory or
- * (if the user opts in) in platform storage.
+ * Addresses are committed as defaults; the four preset devices ship with their own tokens in
+ * [defaultTokens] (LAN-only, only meaningful to a device on the same network). Tokens are kept in
+ * the platform's private storage while the "记住令牌" switch is on (default).
  *
  * 预置四台真机（用户自己的设备，开箱即用）：
  *  - AutoJs6（MCP 自动化桥）一加 12 / 魅族 17 Pro，端口 9637

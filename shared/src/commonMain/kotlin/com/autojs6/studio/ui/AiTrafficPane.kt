@@ -48,7 +48,8 @@ import com.autojs6.studio.ui.panes.TinyToggle
 
 /**
  * 「AI 分析」面板精简版：只保留「流量采集」（ProxyPin 抓包 → 自动解析接口 → 生成请求积木）。
- * 原「连接模型 / AI 分析 / 提炼结果」及大模型提炼链路已移除（由拾取器 / 界面树识别 / 可点击 layouts 取代）。
+ * 原「连接模型 / AI 分析 / 提炼结果」UI 及入口已移除（由拾取器 / 界面树识别 / 可点击 layouts 取代）；
+ * 备注：`StudioStateAi` / `StudioStateProject` 里的后端提炼函数暂留未清理（无 UI 入口）。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

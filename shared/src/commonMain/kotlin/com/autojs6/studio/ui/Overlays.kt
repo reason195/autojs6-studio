@@ -208,7 +208,11 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
             Spacer(Modifier.height(6.dp))
             Text("检查「真机」页的 MCP 地址；跨域被拦时先启动 bridge 代理。", fontSize = 10.sp, color = Palette.textDim)
             Spacer(Modifier.height(8.dp))
-            SmallButton("去真机页") { state.closeOverlay(); state.showPane(Pane.DEVICE) }
+            SmallButton("去真机页") {
+                state.closeOverlay()
+                state.mobileSheet = MobileSheet.DEVICE
+                state.showPane(Pane.DEVICE)
+            }
         }
         return
     }
@@ -852,7 +856,7 @@ fun StepperOverlay(state: StudioState) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (entries.isNotEmpty()) "步骤都真实点过，已同步成脚本积木。"
+                    if (entries.isNotEmpty()) "步骤都真实点过了；点下面「生成脚本并保存」才会写进脚本。"
                     else "想结束随时可以关；没有步骤就不会生成新脚本。",
                     fontSize = 9.5.sp, color = Palette.textDim, modifier = Modifier.weight(1f)
                 )

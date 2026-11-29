@@ -29,6 +29,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -125,7 +127,8 @@ fun SearchField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null
 ) {
     Row(
         modifier
@@ -148,6 +151,7 @@ fun SearchField(
                 textStyle = TextStyle(fontSize = 11.5.sp, color = P.text),
                 cursorBrush = SolidColor(P.accent),
                 modifier = Modifier.fillMaxWidth().trackTextFocus()
+                    .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
             )
         }
     }
@@ -352,13 +356,6 @@ fun EditableDropdownField(
                     .border(1.dp, P.border, RoundedCornerShape(5.dp))
                     .padding(vertical = 2.dp)
             ) {
-                if (items.isEmpty()) {
-                    Text(
-                        "暂无预置项，可手输",
-                        fontSize = 11.sp, color = P.textDim,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
                 items.forEach { item ->
                     Text(
                         labelOf(item).ifEmpty { "（空字符串）" },

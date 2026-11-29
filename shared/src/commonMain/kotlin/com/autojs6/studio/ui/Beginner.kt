@@ -215,7 +215,7 @@ fun TemplateOverlay(state: StudioState) {
                 }
             }
             Text(
-                "这些模板都能在内置模拟手机里跑起来，不需要先连真机。",
+                "标「可直接运行」的模板在内置模拟手机里就能跑；标「需要手机」的要先连真机（打开 App、点按钮才真正生效）。",
                 fontSize = 10.5.sp, color = Palette.textDim,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             )

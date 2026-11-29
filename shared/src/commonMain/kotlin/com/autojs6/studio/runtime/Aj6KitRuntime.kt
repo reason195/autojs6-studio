@@ -281,7 +281,8 @@ var Kit = (function () {
          * 这里提到 policy 层，所有流程共用一份，且 AI 补丁改不动（guardOps 保护 policy）。
          *
          * 命中后的动作：记入 stats.skipped + 记一行日志 + **不点**，继续下一条。
-         * 不是「静默丢弃」—— 收尾的 leftover 统计里会看到。
+         * 不是「静默丢弃」——命中会计入 stats.skipped（跳过计数，收尾日志「跳过 N」可见）。
+         * 消费点：probe()（遍历任务时过滤）与 clickSel()（kitClick 点击前二次拦截）都读 skipKeywords。
          */
         var skipKws = pol.skipKeywords || [];
         var maxRuntime = pol.maxRuntimeMs || 540000;
@@ -729,6 +730,20 @@ var Kit = (function () {
                     log('  ! 第 ' + (a + 1) + ' 次未找到目标：' + JSON.stringify(sel.value || sel.candidates || sel.point));
                     PRIM.sleepIn(backoff);
                     continue;
+                }
+                // skipKeywords 黑名单：目标标题/描述命中就跳过（下单/支付/绑卡/邀请好友/开通这类需人工操作）。
+                // 这样由积木生成的 kitClick 也会受 policy.skipKeywords 约束，而不只有 probe() 生效。
+                if (skipKws.length) {
+                    var _tt = (it.t || '') + ' ' + (it.d || '');
+                    var _hk = null;
+                    for (var _kk = 0; _kk < skipKws.length; _kk++) {
+                        if (skipKws[_kk] && _tt.indexOf(skipKws[_kk]) >= 0) { _hk = skipKws[_kk]; break; }
+                    }
+                    if (_hk) {
+                        stats.skipped++;
+                        log('  ⤼ 跳过「' + (it.t || it.d || sel.value || '') + '」（命中 skipKeywords: ' + _hk + '，需人工操作）');
+                        return { ok: false, reason: 'skip' };
+                    }
                 }
                 var before = signature();
                 if (!tapNode(it, opts.label || sel.value)) { PRIM.sleepIn(backoff); continue; }

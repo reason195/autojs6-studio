@@ -80,15 +80,15 @@ object Friendly {
         "shellCmd" to "执行一条系统命令（高级，可能没权限）",
 
         // 护栏运行时（aj6_kit）
-        "kitBoot" to "启动护栏底座：自动拦截风控验证码、支付/结算页面和底部禁点区",
+        "kitBoot" to "启动护栏底座：识别到安全验证/支付结算页时暂停并等人处理（超时停手），并避开底部禁点区",
         "kitLaunch" to "安全拉起目标 App 并确认已在前台",
         "kitEnsureForeground" to "如果中途跳到了其他 App，自动把目标 App 拉回前台再继续",
         "kitOpenDeepLink" to "通过深链直达活动页，避开首页入口变动",
         "kitGuard" to "检查当前是否触发风控、误入危险页或总时长超时",
         "kitWaitFor" to "只等待真正在屏幕可见区域内的控件出现（忽略离屏节点）",
-        "kitClick" to "按控件中心点安全点击，避免误点屏幕边缘",
-        "kitWaitCountdown" to "轮询落地页倒计时归零并多等几秒余量再返回，防止浏览时长不足",
-        "kitFinish" to "按实际完成情况输出汇总，有未完成任务时标记 WARN",
+        "kitClick" to "按控件中心点安全点击，并避开屏幕底部禁点带",
+        "kitWaitCountdown" to "轮询落地页倒计时归零再多等 2 秒（默认，可调）余量后返回，防止浏览时长不足",
+        "kitFinish" to "汇总动作统计；只有被记为「剩余」的未完成任务才标 WARN（跳过/屏上自然剩余不算）",
 
         // 点击和输入
         "waitText" to "等屏幕上出现某段文字，出现了再继续",

@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -107,9 +109,15 @@ fun PalettePanel(
     drag: PaletteDragState? = null,
     /** True on touch devices: a long press starts the drag so swipes keep scrolling. */
     longPressDrag: Boolean = false,
-    onDrop: (String, com.autojs6.studio.ui.canvas.DropTarget) -> Unit = { _, _ -> }
+    onDrop: (String, com.autojs6.studio.ui.canvas.DropTarget) -> Unit = { _, _ -> },
+    /** 递增即请求搜索框聚焦（Ctrl+K）。 */
+    searchFocusTick: Int = 0
 ) {
     var query by remember { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(searchFocusTick) {
+        if (searchFocusTick > 0) runCatching { searchFocus.requestFocus() }
+    }
     // 默认全部收起：列表从「一屏 20 项」变成「一屏 10 个分类」。
     val collapsed = remember { mutableStateOf(Catalog.CATS.map { it.id }.toSet()) }
 
@@ -138,7 +146,8 @@ fun PalettePanel(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = "搜索积木（Ctrl+K）",
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                focusRequester = searchFocus
             )
         }
         if (query.isEmpty() && popular.isNotEmpty()) {
