@@ -278,7 +278,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         SectionTabs(
             tabs = listOf(
                 "connect" to "连接",
-                "guide" to "一键上手",
+                "guide" to "分步搭建",
                 "tools" to "工具"
             ),
             selected = tab,
@@ -637,7 +637,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
 
             // 7. 快捷入口：自动生成（快速出一版）+ 录制（保留原能力）
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallButton("⚡ 一键自动生成（自动挑按钮）") { state.autoOneClickStart() }
+                SmallButton("⚡ 自动挑按钮生成") { state.autoOneClickStart() }
                 SmallButton("🎬 录制我的操作") { state.recorderStart() }
             }
             if (state.autoStatus.isNotBlank()) {
@@ -903,10 +903,15 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             }
             }
                 "tools" -> {
+                    androidx.compose.runtime.LaunchedEffect(Unit) { state.loadToolModules() }
                     Spacer(Modifier.height(2.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         SmallButton(if (state.deviceToolRunning) "加载中…" else "工具清单", primary = state.deviceToolNames.isEmpty()) { state.listDeviceTools() }
-                        if (state.deviceToolNames.isNotEmpty()) Text("已加载 ${state.deviceToolNames.size} 个工具", fontSize = 9.5.sp, color = P.ok)
+                        if (state.deviceToolNames.isNotEmpty()) Text(
+                            "已加载 ${state.deviceToolNames.size} 个 AutoJs6 工具" +
+                                (if (state.proxyPinToolNames.isNotEmpty()) "、" + state.proxyPinToolNames.size + " 个 ProxyPin 工具" else ""),
+                            fontSize = 9.5.sp, color = P.ok
+                        )
                     }
                     if (state.deviceToolsText.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
@@ -918,21 +923,13 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     if (state.deviceToolNames.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text("直接调用工具", fontSize = 11.sp, color = P.textDim)
-                        Text("从下拉里挑一个可用工具，参数也按下拉/输入框填好，点执行；结果会脱敏后显示在下面。", fontSize = 9.5.sp, color = P.textDim)
+                        Text("从下面的分类里点一个工具，参数填好点执行；结果会脱敏后显示在下面。可把常用工具+参数保存成「工具模块」复用。", fontSize = 9.5.sp, color = P.textDim)
                         Spacer(Modifier.height(4.dp))
-            DropdownField(
-                value = state.deviceToolNameDraft,
-                onSelect = { state.selectDeviceTool(it) },
-                items = state.deviceToolNames,
-                placeholder = "选择工具（先点「工具清单」读取）",
-                modifier = Modifier.fillMaxWidth(),
-                searchable = true,
-                searchPlaceholder = "搜索工具名…",
-                groupOf = { tool -> toolGroupOf(tool) },
-                groupLabelOf = { group -> toolGroupLabel(group) }
-            )
-            state.deviceToolDescriptions[state.deviceToolNameDraft]?.takeIf { it.isNotBlank() }?.let {
-                Text("说明：$it", fontSize = 9.5.sp, color = P.info)
+            ToolPickerCards(state)
+            run {
+                val tool = state.deviceToolNameDraft
+                val td = com.autojs6.studio.bridge.McpToolLabels.desc(tool, state.currentToolDescription(tool))
+                if (td.isNotBlank()) Text("说明：$td", fontSize = 9.5.sp, color = P.info)
             }
             Spacer(Modifier.height(4.dp))
             val params = state.toolParamsFor(state.deviceToolNameDraft)
@@ -941,7 +938,9 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                 params.forEach { p ->
                     val cur = state.deviceToolParamValues[p.name].orEmpty()
                     Text(
-                        p.name + (if (p.required) " *" else "") + (if (p.type != "string") " · ${p.type}" else ""),
+                        com.autojs6.studio.bridge.McpToolLabels.paramLabel(p.name) +
+                            (if (p.required) " *" else "") +
+                            (if (p.type != "string") " · ${p.type}" else ""),
                         fontSize = 10.sp, color = P.text
                     )
                     EditableDropdownField(
@@ -951,11 +950,14 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                             state.rememberToolParamValue(state.deviceToolNameDraft, p, v)
                         },
                         items = state.toolParamPresets(state.deviceToolNameDraft, p),
-                        placeholder = p.desc.ifBlank { "可留空" },
+                        placeholder = "输入或点「预置」选择",
                         mono = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (p.desc.isNotBlank()) Text(p.desc, fontSize = 9.sp, color = P.textDim)
+                    run {
+                        val pdesc = com.autojs6.studio.bridge.McpToolLabels.paramDesc(p.name, p.desc)
+                        if (pdesc.isNotBlank()) Text(pdesc, fontSize = 9.sp, color = P.textDim)
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallButton(if (state.deviceToolRunning) "执行中…" else "执行工具", primary = true) {
@@ -982,6 +984,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     SmallButton("参数清空 {}") { state.deviceToolArgsDraft = "{}" }
                 }
             }
+            ToolModulesSection(state)
             if (state.deviceToolResult.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -1230,13 +1233,13 @@ private fun AutoStepIndicator(step: String, status: String, busy: Boolean) {
  * 不带下划线的工具（如 device_info、ui_dump、screen_capture 这类单段名）归到 null，
  * 在下拉里显示在「其他」组之后且不带头。
  */
-private fun toolGroupOf(tool: String): String? {
+internal fun toolGroupOf(tool: String): String? {
     val idx = tool.indexOf('_')
     return if (idx > 0) tool.substring(0, idx) else null
 }
 
 /** 分组标题的人话：script → 脚本、app → 应用、ui → UI、files → 文件、device → 设备、screen → 截屏。 */
-private fun toolGroupLabel(group: String): String = when (group) {
+internal fun toolGroupLabel(group: String): String = when (group) {
     "script" -> "脚本"
     "app" -> "应用"
     "ui" -> "UI / 无障碍"
@@ -1248,6 +1251,22 @@ private fun toolGroupLabel(group: String): String = when (group) {
     "clipboard" -> "剪贴板"
     "http" -> "网络"
     "image" -> "图像"
+    // ProxyPin 工具按动词前缀分组
+    "get" -> "查询/读取"
+    "list" -> "列表"
+    "create" -> "新建"
+    "update" -> "修改"
+    "remove" -> "删除"
+    "add" -> "添加"
+    "search" -> "搜索"
+    "toggle" -> "开关"
+    "enable" -> "启用"
+    "set" -> "设置"
+    "export" -> "导出"
+    "replay" -> "重放"
+    "send" -> "发送"
+    "clear" -> "清空"
+    "generate" -> "生成"
     else -> group
 }
 /**
@@ -1299,6 +1318,151 @@ private fun StepBlockPickerDialog(state: StudioState) {
                 "关闭", fontSize = 12.sp, color = P.textDim,
                 modifier = Modifier.clickable { state.closeStepBlockPicker() }.padding(8.dp)
             )
+        }
+    )
+}
+
+/** 工具「分类卡片」列表：按分类分组，点一行选中该工具（表单在下方）。 */
+@Composable
+private fun ToolPickerCards(state: StudioState) {
+    // 两个来源分标签：AutoJs6 工具 / ProxyPin 工具
+    var tab by remember { mutableStateOf(if (state.deviceToolServer == "proxypin") "proxypin" else "autojs") }
+    fun switchTo(key: String) {
+        tab = key
+        val first = if (key == "proxypin") state.proxyPinToolNames.firstOrNull() else state.deviceToolNames.firstOrNull()
+        if (first != null) state.selectDeviceTool(first)
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.panelAlt).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        listOf(
+            "autojs" to "AutoJs6 工具（${state.deviceToolNames.size}）",
+            "proxypin" to "ProxyPin 工具（${state.proxyPinToolNames.size}）"
+        ).forEach { (key, label) ->
+            val act = tab == key
+            Box(
+                Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(7.dp))
+                    .background(if (act) P.panel else Color.Transparent)
+                    .clickable { switchTo(key) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label, fontSize = 10.5.sp,
+                    fontWeight = if (act) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (act) P.text else P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    var q by remember { mutableStateOf("") }
+    SearchField(q, { q = it }, "搜索工具（中文名或英文名）", Modifier.fillMaxWidth())
+    val query = q.trim().lowercase()
+    fun match(tool: String) = query.isEmpty() ||
+        com.autojs6.studio.bridge.McpToolLabels.name(tool).lowercase().contains(query) ||
+        tool.lowercase().contains(query)
+    val names = (if (tab == "proxypin") state.proxyPinToolNames else state.deviceToolNames).filter(::match)
+    if (names.isEmpty()) {
+        Text(
+            if (tab == "proxypin") "该来源暂无工具：确认 ProxyPin 已在「连接」页配置且可达，再点「工具清单」。"
+            else "没有匹配的工具",
+            fontSize = 9.5.sp, color = P.textDim
+        )
+        return
+    }
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = 300.dp)
+            .clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(6.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        names.groupBy { toolGroupOf(it) ?: "其他" }.forEach { (g, tools) ->
+            Text(
+                toolGroupLabel(g), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)
+            )
+            tools.forEach { tool ->
+                ToolCardRow(state, tool, state.deviceToolNameDraft == tool && state.deviceToolServer == tab) {
+                    state.selectDeviceTool(tool)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolCardRow(state: StudioState, tool: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
+            .background(if (selected) P.panelAlt else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            com.autojs6.studio.bridge.McpToolLabels.name(tool), fontSize = 11.sp,
+            color = if (selected) P.accent else P.text, modifier = Modifier.weight(1f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        Text(tool, fontSize = 8.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ToolModulesSection(state: StudioState) {
+    Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("我的工具模块（可复用 / 流程）", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.textDim, modifier = Modifier.weight(1f))
+        SmallButton("＋ 保存当前工具为模块") { state.openToolModuleSave() }
+    }
+    if (state.toolModules.isEmpty()) {
+        Text("把常用「工具 + 参数」保存成模块：列表里一键运行；多个模块可「依次运行」当流程串起来。", fontSize = 9.sp, color = P.textDim)
+    } else {
+        state.toolModules.forEach { m ->
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).background(P.panelAlt).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(m.name, fontSize = 11.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${com.autojs6.studio.bridge.McpToolLabels.name(m.tool)} · ${m.argsJson.take(60)}",
+                        fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SmallButton("运行") { state.runToolModule(m) }
+                SmallButton("删除") { state.deleteToolModule(m.id) }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            SmallButton(if (state.toolFlowRunning) "运行中…" else "▶ 依次运行全部（流程）", primary = true) { state.runAllToolModules() }
+        }
+        if (state.toolFlowResult.isNotBlank()) {
+            Text(
+                state.toolFlowResult, fontSize = 9.sp, color = P.textDim, fontFamily = FontFamily.Monospace,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(P.codeBg).padding(6.dp)
+            )
+        }
+    }
+    if (state.toolModuleSaveOpen) ToolModuleSaveDialog(state)
+}
+
+@Composable
+private fun ToolModuleSaveDialog(state: StudioState) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.closeToolModuleSave() },
+        title = { Text("保存为工具模块", fontSize = 15.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("给这个「${com.autojs6.studio.bridge.McpToolLabels.name(state.deviceToolNameDraft)}」模块起个名字：", fontSize = 11.sp, color = P.textDim)
+                InlineField(state.toolModuleNameDraft, { state.toolModuleNameDraft = it }, placeholder = "模块名", modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { SmallButton("保存", primary = true) { state.confirmSaveToolModule() } },
+        dismissButton = {
+            Text("取消", fontSize = 12.sp, color = P.textDim, modifier = Modifier.clickable { state.closeToolModuleSave() }.padding(8.dp))
         }
     )
 }

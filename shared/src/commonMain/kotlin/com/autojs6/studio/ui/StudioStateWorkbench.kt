@@ -409,6 +409,45 @@ import kotlinx.serialization.json.put
                 deviceToolSchemas = schemas
                 deviceToolParamValues = emptyMap()
                 if (deviceToolNameDraft.isBlank()) deviceToolNameDraft = deviceToolNames.firstOrNull().orEmpty()
+                // ProxyPin 工具（43 个）：单独取一份，供「工具」页第二个分组
+                runCatching {
+                    val pNames = mutableListOf<String>()
+                    val pDescs = LinkedHashMap<String, String>()
+                    val pSchemas = LinkedHashMap<String, JsonObject>()
+                    var pCursor: String? = null
+                    var pPages = 0
+                    do {
+                        pPages++
+                        val pc = pCursor
+                        val pr = mcpGateway.call(
+                            CallMcpGatewayOptions(
+                                serverId = McpServerId.PROXYPIN,
+                                transport = effectiveMcpTransport,
+                                method = "tools/list",
+                                endpointUrl = proxyPinUrl,
+                                allowLocal = true,
+                                authToken = proxyPinToken,
+                                devMode = devMode,
+                                args = buildJsonObject { if (!pc.isNullOrBlank()) put("cursor", pc) }
+                            )
+                        )
+                        if (!pr.ok) break
+                        val po = pr.data as? JsonObject
+                        (po?.get("tools") as? JsonArray)?.forEach { el ->
+                            val jo = el as? JsonObject ?: return@forEach
+                            val n = (jo["name"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                            pNames += n
+                            pDescs[n] = (jo["description"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            (jo["inputSchema"] as? JsonObject)?.let { pSchemas[n] = it }
+                        }
+                        pCursor = (po?.get("nextCursor") as? JsonPrimitive)?.contentOrNull
+                    } while (!pCursor.isNullOrBlank() && pPages < 10)
+                    if (pNames.isNotEmpty()) {
+                        proxyPinToolNames = pNames
+                        proxyPinToolDescriptions = pDescs
+                        proxyPinToolSchemas = pSchemas
+                    }
+                }
                 deviceToolsText = when {
                     lastError != null && all.isEmpty() -> "读取工具清单失败：$lastError"
                     all.isEmpty() -> "该版本没有返回工具清单（可能是旧版 MCP 插件）"
@@ -439,14 +478,14 @@ import kotlinx.serialization.json.put
                 val resp = withContext(Dispatchers.Default) {
                     mcpGateway.call(
                         CallMcpGatewayOptions(
-                            serverId = McpServerId.AUTOJS6,
+                            serverId = if (deviceToolServer == "proxypin") McpServerId.PROXYPIN else McpServerId.AUTOJS6,
                             transport = effectiveMcpTransport,
                             method = "tools/call",
                             toolName = tool,
                             args = argsObj,
-                            endpointUrl = bridgeUrl,
+                            endpointUrl = if (deviceToolServer == "proxypin") proxyPinUrl else bridgeUrl,
                             allowLocal = true,
-                            authToken = bridgeToken,
+                            authToken = if (deviceToolServer == "proxypin") proxyPinToken else bridgeToken,
                             devMode = devMode
                         )
                     )
@@ -470,7 +509,8 @@ import kotlinx.serialization.json.put
 
     /** 按工具的 inputSchema 生成表单字段：用户只点选/填值，不再手写 JSON。 */
     fun StudioState.toolParamsFor(name: String): List<ToolParamField> {
-        val schema = deviceToolSchemas[name] ?: return emptyList()
+        val schemas = if (deviceToolServer == "proxypin") proxyPinToolSchemas else deviceToolSchemas
+        val schema = schemas[name] ?: return emptyList()
         val props = schema["properties"] as? JsonObject ?: return emptyList()
         val required = (schema["required"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty().toSet()
@@ -528,9 +568,15 @@ import kotlinx.serialization.json.put
     /** 从下拉列表选中工具名：清掉上一个工具的参数表单，避免串参数。 */
     fun StudioState.selectDeviceTool(name: String) {
         deviceToolNameDraft = name
+        deviceToolServer = if (name in proxyPinToolNames && name !in deviceToolNames) "proxypin" else "autojs"
         deviceToolParamValues = emptyMap()
         deviceToolArgsDraft = "{}"
     }
+
+    /** 当前选中工具的说明：按来源服务器取对应描述。 */
+    fun StudioState.currentToolDescription(tool: String): String =
+        if (deviceToolServer == "proxypin") proxyPinToolDescriptions[tool].orEmpty()
+        else deviceToolDescriptions[tool].orEmpty()
 
     /** 用表单值拼出 JSON 参数并调用；数字/开关按 schema 类型转换。 */
     fun StudioState.runDeviceToolFromForm(name: String) {
@@ -561,14 +607,14 @@ import kotlinx.serialization.json.put
                 val resp = withContext(Dispatchers.Default) {
                     mcpGateway.call(
                         CallMcpGatewayOptions(
-                            serverId = McpServerId.AUTOJS6,
+                            serverId = if (deviceToolServer == "proxypin") McpServerId.PROXYPIN else McpServerId.AUTOJS6,
                             transport = effectiveMcpTransport,
                             method = "tools/call",
                             toolName = tool,
                             args = argsObj,
-                            endpointUrl = bridgeUrl,
+                            endpointUrl = if (deviceToolServer == "proxypin") proxyPinUrl else bridgeUrl,
                             allowLocal = true,
-                            authToken = bridgeToken,
+                            authToken = if (deviceToolServer == "proxypin") proxyPinToken else bridgeToken,
                             devMode = devMode
                         )
                     )

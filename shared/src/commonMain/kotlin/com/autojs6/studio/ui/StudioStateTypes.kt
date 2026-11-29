@@ -51,3 +51,16 @@ data class LayoutNode(
     val centerX: Int get() = (left + right) / 2
     val centerY: Int get() = (top + bottom) / 2
 }
+
+/**
+ * 保存下来的「工具模块」：一个可复用的 MCP 工具调用（工具名 + 参数 JSON）。
+ * 列表里可一键运行；多个模块按保存顺序「依次运行」即构成一个简单流程。
+ */
+data class ToolModule(
+    val id: String,
+    val name: String,
+    val tool: String,
+    val argsJson: String,
+    /** 来自哪个服务器：autojs / proxypin。 */
+    val server: String = "autojs"
+)

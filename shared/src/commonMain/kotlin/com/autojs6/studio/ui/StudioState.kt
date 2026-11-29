@@ -81,7 +81,7 @@ enum class Pane { CODE, RUN, TEST, DIAG, DEVICE, AI, HELP }
 enum class Overlay { NONE, PICKER, AUDIT, RECORDER, TEMPLATES, GUIDE, STEPPER }
 
 /** Narrow-screen navigation: which of the three columns is visible. */
-enum class MobileSheet { CANVAS, PALETTE, PANE }
+enum class MobileSheet { CANVAS, PALETTE, PANE, DEVICE }
 
 /**
  * Central UI state holder. Owns the repository, the MCP bridge and the three tool controllers,
@@ -325,12 +325,33 @@ class StudioState(
         internal set
     var deviceToolSchemas by mutableStateOf<Map<String, JsonObject>>(emptyMap())
         internal set
+    /** 当前选中的工具来自哪个服务器：autojs（AutoJs6）或 proxypin（抓包）。 */
+    var deviceToolServer by mutableStateOf("autojs")
+        internal set
+    /** ProxyPin 工具清单（来自 ProxyPin MCP tools/list）。 */
+    var proxyPinToolNames by mutableStateOf<List<String>>(emptyList())
+        internal set
+    var proxyPinToolDescriptions by mutableStateOf<Map<String, String>>(emptyMap())
+        internal set
+    var proxyPinToolSchemas by mutableStateOf<Map<String, JsonObject>>(emptyMap())
+        internal set
     var deviceToolParamValues by mutableStateOf<Map<String, String>>(emptyMap())
     var deviceToolNameDraft by mutableStateOf("")
     var deviceToolArgsDraft by mutableStateOf("{}")
     var deviceToolRunning by mutableStateOf(false)
         internal set
     var deviceToolResult by mutableStateOf("")
+        internal set
+    /** 「工具模块」：保存的工具+参数，可复用/串成流程。 */
+    var toolModules by mutableStateOf<List<ToolModule>>(emptyList())
+        internal set
+    var toolModuleSaveOpen by mutableStateOf(false)
+        internal set
+    var toolModuleNameDraft by mutableStateOf("")
+        internal set
+    var toolFlowRunning by mutableStateOf(false)
+        internal set
+    var toolFlowResult by mutableStateOf("")
         internal set
 
     // ---- 一键上手：从当前真机页面自动生成脚本，不需要用户输入任何命令/参数 ----

@@ -106,16 +106,26 @@ private fun StudioAppContent(state: StudioState) {
                 // switchable sheets so nothing gets squeezed off-screen.
                 Column(Modifier.fillMaxSize()) {
                     PhoneyTabs(state)
-                    if (state.mobileSheet == MobileSheet.PANE) {
-                        Box(Modifier.weight(1f)) {
-                            PaneColumn(state, Modifier.fillMaxSize())
+                    when (state.mobileSheet) {
+                        MobileSheet.DEVICE -> {
+                            // 「引导生成」：直接展示真机/引导页（不再藏在「面板」的子标签里）
+                            Box(Modifier.weight(1f)) {
+                                DevicePane(state, Modifier.fillMaxSize())
+                            }
                         }
-                    } else {
-                        // 手机：画布 + 积木 上下分栏，同时可见，不再来回切
-                        Column(Modifier.weight(1f)) {
-                            CanvasColumn(state, Modifier.weight(0.55f).fillMaxWidth())
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
-                            PaletteColumn(state, Modifier.weight(0.45f).fillMaxWidth())
+                        MobileSheet.PANE -> {
+                            Box(Modifier.weight(1f)) {
+                                // 手机端「面板」不再重复出现「真机」子标签（已提升为同级「引导生成」）
+                                PaneColumn(state, Modifier.fillMaxSize(), showDeviceTab = false)
+                            }
+                        }
+                        else -> {
+                            // 手机：画布 + 积木 上下分栏，同时可见，不再来回切
+                            Column(Modifier.weight(1f)) {
+                                CanvasColumn(state, Modifier.weight(0.55f).fillMaxWidth())
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
+                                PaletteColumn(state, Modifier.weight(0.45f).fillMaxWidth())
+                            }
                         }
                     }
                 }
@@ -310,7 +320,7 @@ private fun HomeEntry(state: StudioState) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("⌂", fontSize = 15.sp, color = Palette.accent)
-            Text("一键上手", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent)
+            Text("分步搭建", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent)
         }
     }
 }
@@ -571,7 +581,7 @@ private fun ScopeTab(label: String, active: Boolean, onClick: () -> Unit, onDele
 }
 
 @Composable
-private fun PaneTabs(state: StudioState) {
+private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
     // Beginners get three panes with plain names; experts get the full toolbar.
     val tabs = if (state.beginnerMode) {
         listOf(
@@ -590,8 +600,9 @@ private fun PaneTabs(state: StudioState) {
             Pane.HELP to "帮助"
         )
     }
+    val visibleTabs = if (showDeviceTab) tabs else tabs.filter { it.first != Pane.DEVICE }
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        tabs.forEach { (pane, label) ->
+        visibleTabs.forEach { (pane, label) ->
             OutlinedChip(label, active = state.pane == pane) { state.showPane(pane) }
         }
     }
@@ -689,9 +700,9 @@ private fun CanvasColumn(state: StudioState, modifier: Modifier, wideLayout: Boo
 }
 
 @Composable
-private fun PaneColumn(state: StudioState, modifier: Modifier) {
+private fun PaneColumn(state: StudioState, modifier: Modifier, showDeviceTab: Boolean = true) {
     Column(modifier.border(width = 1.dp, color = Palette.borderSoft).background(Palette.panel)) {
-        PaneTabs(state)
+        PaneTabs(state, showDeviceTab)
         Box(Modifier.weight(1f)) {
             when (state.pane) {
                 Pane.CODE -> CodePane(state, Modifier.fillMaxSize())
@@ -720,10 +731,14 @@ private fun PhoneyTabs(state: StudioState) {
     ) {
         listOf(
             MobileSheet.CANVAS to "编辑（画布 + 积木）",
-            MobileSheet.PANE to "面板"
+            MobileSheet.PANE to "面板",
+            MobileSheet.DEVICE to "引导生成"
         ).forEach { (sheet, label) ->
-            // 编辑模式下画布与积木同屏；只有 CANVAS/PALETTE 都算编辑
-            val active = if (sheet == MobileSheet.CANVAS) state.mobileSheet != MobileSheet.PANE else state.mobileSheet == sheet
+            // 编辑模式下画布与积木同屏；CANVAS/PALETTE 都算「编辑」
+            val active = when (sheet) {
+                MobileSheet.CANVAS -> state.mobileSheet == MobileSheet.CANVAS || state.mobileSheet == MobileSheet.PALETTE
+                else -> state.mobileSheet == sheet
+            }
             Box(
                 Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(8.dp))
                     .background(if (active) Palette.panel else Color.Transparent)

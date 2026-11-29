@@ -456,7 +456,7 @@ import kotlinx.serialization.json.put
             name = "自动 · $label",
             root = Project.rootBlock().copy(children = mapOf("body" to body))
         )
-        repo.snapshot("一键生成")
+        repo.snapshot("自动生成")
         repo.setProjectDirect(project)
         autoPkg = pkg
         autoStatus = "已生成：打开 $label → 等「${chosen.value}」→ 点它 → 结束。可去「运行」页试跑。"
@@ -513,7 +513,7 @@ import kotlinx.serialization.json.put
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                autoStatus = "一键流程失败：${e.message}"
+                autoStatus = "自动生成流程失败：${e.message}"
                 autoStep = "fail"
             } finally {
                 autoBusy = false
@@ -537,7 +537,7 @@ import kotlinx.serialization.json.put
         if (autoBusy) return
         val hasKitBoot = repo.current.root.children["body"].orEmpty().any { it.type == "kitBoot" }
         if (!hasKitBoot) {
-            autoStatus = "当前脚本还不是可运行的一键流程：先点「② 生成脚本」"
+            autoStatus = "当前脚本还不是可运行的自动生成流程：先点「② 生成脚本」"
             return
         }
         scope.launch {

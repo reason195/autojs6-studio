@@ -333,7 +333,7 @@ fun QuickStart(state: StudioState) {
             Spacer(Modifier.height(topPad))
 
             // ── Hero 区：品牌小标 + 大标题 + 副标题 ──
-            Badge("一键上手 · 不用写代码", BadgeKind.OK)
+            Badge("分步搭建 · 不用写代码", BadgeKind.OK)
             Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
             Text(
                 "像叠积木一样，做出你的第一个自动化脚本",
@@ -343,7 +343,7 @@ fun QuickStart(state: StudioState) {
             )
             Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
             Text(
-                "从模板开始、真机一键生成、或自己拼——三条路，选一条就走。",
+                "从模板开始、真机引导生成、或自己拼——三条路，选一条就走。",
                 fontSize = subSize, color = Palette.textDim,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 22.dp else 40.dp)
@@ -375,13 +375,13 @@ fun QuickStart(state: StudioState) {
                 )
                 QuickStartCard(
                     icon = "机",
-                    title = "真机一键生成",
+                    title = "真机引导生成",
                     tag = if (connected) "真机已连接 · 直接开始" else "需要连接 AutoJs6",
                     hint = if (connected)
                         "我读你真机当前页 → 自动生成「打开 App → 等按钮 → 点击」的脚本并试跑。"
                     else
                         "连上 AutoJs6 后，我自动采集屏幕：打开 App → 等按钮出现 → 点它 → 生成脚本。",
-                    actionLabel = if (connected) "开始一键生成" else "去连接真机",
+                    actionLabel = if (connected) "开始引导生成" else "去连接真机",
                     primary = !connected,
                     accent = Palette.info,
                     iconSize = iconSize, iconShape = iconShape,
