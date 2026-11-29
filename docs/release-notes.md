@@ -3,6 +3,41 @@
 每个版本一节，标题固定为 `## v<版本号>`；`tools/release-notes.py` 靠它切分发布说明，
 CI 在打 tag 时把对应小节连同产物的 SHA-256 一起写进 GitHub Release。
 
+## v1.0.4 · 2026-11-29
+
+包名迁移到 `com.autojs6.studio`，一键上手体验增强，并启用 Android 正式版（release）签名。
+
+### ⚠️ 不兼容变更
+
+- **应用包名从 `cn.dumate.*` 改为 `com.autojs6.studio`**：系统视为全新应用，不会覆盖升级旧版；旧版的项目与令牌不会自动迁移，需重新导入/配置。
+
+### 一键上手
+
+- 新增「插入积木（从积木库选）」：按分类浏览/搜索全部积木，选中即作为一步插入「已录步骤」并自动关闭
+- 注释积木改为多行可展开输入框（默认 3 行，可展开到最多 24 行）
+- 「可点节点」不再只显示前 20 个，改为全部列出；界面树识别的候选上限提升
+- 深链直达：从 ProxyPin 抓「当前页面深链」，结果显示在「① 目标 App」卡（不再混入②识别卡）；取消手填输入，点候选即作为「打开深链」积木插入脚本，位置在「启动 App」之后
+
+### 界面精简
+
+- 移除「真机输出」页签
+- 「AI 分析」面板精简为「抓包」：仅保留流量采集（ProxyPin 抓包 → 自动解析接口 → 生成请求积木）；移除连接模型 / AI 分析 / 提炼结果以及大模型提炼链路（开始提炼、护栏回填、确定性规则引擎）
+
+### 构建与修复
+
+- 配置 Android 正式版(release)签名（`keystore.properties` + 私钥不入库），`assembleRelease` 产出可直接分发、可覆盖升级的签名包
+- 修复 OCR：`ocr_recognize` 改用 `image="screen"`（去掉无效的 `lang` / base64 参数）
+- `ui_dump` 参数按设备上限夹紧（maxNodes ≤ 400、maxDepth ≤ 32）
+
+### 下载
+
+| 平台 | 文件 | 说明 |
+| --- | --- | --- |
+| Android | `AutoJs6Studio-1.0.4-release.apk` | **推荐**。正式签名，可直接安装，后续正式版可覆盖升级 |
+| Android（调试） | `AutoJs6Studio-1.0.4-debug.apk` | debug 签名，安装需允许「未知来源」 |
+| Windows x64 | `AutoJs6Studio-1.0.4-windows-x64.msi` / `.zip` | 由 CI（Windows runner）构建 |
+| 桌面 macOS / Linux | 自行 `./gradlew :desktop:createDistributable` | 需对应系统环境 |
+
 ## v1.0.3 · 2026-11-25
 
 全量代码审查修复与真机 / AI 抓包配置持久化版本，重点解决真机与 AI 凭据重启丢失问题，并补强安全护栏、协议解析与多端稳定性。
