@@ -270,7 +270,8 @@ class DesktopMcpServer(
         is JsonObject -> JsonObject(el.mapValues { (_, v) -> redactStrings(v) })
         is JsonArray -> JsonArray(el.map { redactStrings(it) })
         is JsonPrimitive -> if (el.isString) {
-            JsonPrimitive(Redaction.redactTextPatterns(el.content, maxStringLength = Int.MAX_VALUE).text)
+            // 只脱敏、不截断：返回给 AI 的工程内容必须完整（长 rawJs/注释不能被砍掉）。
+            JsonPrimitive(Redaction.redactTextPatterns(el.content, allowTruncate = false).text)
         } else el
         else -> el
     }

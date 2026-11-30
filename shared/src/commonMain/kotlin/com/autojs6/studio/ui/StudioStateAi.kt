@@ -313,6 +313,9 @@ import kotlinx.serialization.json.put
         // Closing must actually stop the phone calls, not just hide the panel.
         pickerJob?.cancel()
         auditJob?.cancel()
+        stepperJob?.cancel()
+        stepperJob = null
+        stepBusy = false
         picker.close()
     }
 
@@ -465,7 +468,13 @@ import kotlinx.serialization.json.put
 
     fun StudioState.recorderFetchAndGenerate() {
         scope.launch {
-            recorder.fetchEvents()
+            val n = recorder.fetchEvents()
+            // 读取失败（超时/连不上）时 events 还是上一轮旧值；此时若继续生成，
+            // freshCount>0 会把旧操作重复生成一遍。只有真正读成功才进入生成。
+            if (n <= 0 || recorder.state.status != com.autojs6.studio.recorder.RecorderStatus.DONE) {
+                toast("读取失败或没有新事件，未生成积木：${recorder.state.note}")
+                return@launch
+            }
             generateFromRecording()
         }
     }

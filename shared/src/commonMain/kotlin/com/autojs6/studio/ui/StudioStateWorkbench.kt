@@ -83,7 +83,7 @@ import kotlinx.serialization.json.put
     /** 从已安装应用里挑一个启动：设目标 App → 真机 app_launch → 自动识别当前页。 */
     fun StudioState.stepperLaunchApp(pkg: String, label: String) {
         if (pkg.isBlank() || stepBusy) return
-        scope.launch {
+        launchStepper {
             stepBusy = true
             stepStatus = "正在启动 $label…"
             try {
@@ -111,7 +111,7 @@ import kotlinx.serialization.json.put
         val link = url.trim()
         if (link.isEmpty()) { stepStatus = "先填要直达的深链或网址（如 s.click.taobao.com/xxx）"; return }
         if (stepBusy) return
-        scope.launch {
+        launchStepper {
             stepBusy = true
             stepStatus = "正在通过深链直达页面…"
             try {
@@ -142,7 +142,7 @@ import kotlinx.serialization.json.put
     /** 无障碍不可用时用 OCR 兜底识别：截屏 → AutoJs6 OCR 工具 → 文字按钮候选。 */
     fun StudioState.stepperOcrRecognize() {
         if (stepBusy) return
-        scope.launch {
+        launchStepper {
             stepBusy = true
             stepStatus = "正在用 OCR 识别屏幕文字…"
             try {
@@ -167,12 +167,12 @@ import kotlinx.serialization.json.put
                     }
                 }.getOrElse { e ->
                     stepStatus = "OCR 失败（设备需开启 OCR 工具组）：${e.message}"
-                    return@launch
+                    return@launchStepper
                 }
                 val lines = parseOcrLines(ocrOut)
                 if (lines.isEmpty()) {
                     stepStatus = "没识别到文字：确认屏幕有文字内容、OCR 工具组已开，再试一次。"
-                    return@launch
+                    return@launchStepper
                 }
                 // 4. 识别出的文字 → 候选按钮（可点击项）
                 stepCandidates = lines.map { "ocr" to it }
@@ -194,7 +194,7 @@ import kotlinx.serialization.json.put
      */
     fun StudioState.stepperFetchLayouts() {
         if (stepBusy) return
-        scope.launch {
+        launchStepper {
             stepBusy = true
             stepStatus = "正在抓取页面 layouts（全部节点）…"
             try {

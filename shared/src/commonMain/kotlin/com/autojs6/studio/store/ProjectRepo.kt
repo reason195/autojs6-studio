@@ -100,8 +100,16 @@ class ProjectRepo(private val storage: ProjectStorage) {
             }
         }
         if (parsed.root.type.isEmpty()) {
+            // 结构不完整（例如被截断/旧版本写坏）与"解析失败"同样危险：静默回退到示例项目后，
+            // 下一次编辑就会覆盖用户文件。这里同样备份原内容并进入只读保护态。
             _projectState = Samples.exampleProject()
-            return null
+            val backup = runCatching { storage.backupBroken(raw) }.getOrNull()
+            saveBlockedReason = "项目文件结构不完整（root.type 为空），为防止覆盖已暂停自动保存。"
+            return if (backup != null) {
+                "$saveBlockedReason 原内容备份在 $backup"
+            } else {
+                "$saveBlockedReason 原内容无法备份。"
+            }
         }
         _projectState = normalizeProject(parsed)
         lastSavedJson = runCatching {

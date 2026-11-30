@@ -175,8 +175,16 @@ object Redaction {
         return SENSITIVE_KEY_CONTAINS_REGEX.containsMatchIn(normalized)
     }
 
-    fun redactTextPatterns(input: String, maxStringLength: Int = 512): RedactTextResult {
-        val preTruncated = input.length > HARD_MAX_INPUT_CHARS
+    /**
+     * @param allowTruncate 为 false 时不对输入做任何长度截断：用于「只脱敏、不丢失内容」的场景
+     *  （例如 studio_get_project 返回完整工程给 AI）。正则脱敏本身仍是单遍线性扫描。
+     */
+    fun redactTextPatterns(
+        input: String,
+        maxStringLength: Int = 512,
+        allowTruncate: Boolean = true
+    ): RedactTextResult {
+        val preTruncated = allowTruncate && input.length > HARD_MAX_INPUT_CHARS
         var text = if (preTruncated) input.take(HARD_MAX_INPUT_CHARS) else input
         var maskedCount = 0
 
@@ -191,7 +199,7 @@ object Redaction {
         }
 
         var truncated = preTruncated
-        if (text.length > maxStringLength) {
+        if (allowTruncate && text.length > maxStringLength) {
             text = text.take(maxStringLength) + "...[TRUNCATED:${input.length}chars]"
             truncated = true
         } else if (preTruncated) {

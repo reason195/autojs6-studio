@@ -53,7 +53,11 @@ data class RecorderState(
     val inserted: Int = 0,
     val note: String = "",
     val executionId: Long? = null,
-    val consecutiveTimeouts: Int = 0
+    val consecutiveTimeouts: Int = 0,
+    /** 启动脚本的 RPC 仍在飞行中；此时 executionId 尚未拿到，stop 必须延后而不能直接返回。 */
+    val starting: Boolean = false,
+    /** 启动期间用户点了停止：启动完成后立刻补发 scriptStop。 */
+    val pendingStop: Boolean = false
 ) {
     val usableCount: Int get() = events.count { it.usable }
     val freshCount: Int get() = (usableCount - inserted).coerceAtLeast(0)
@@ -198,7 +202,11 @@ setInterval(function () {}, 1000);
     }
 
     suspend fun start() {
-        update { RecorderState(status = RecorderStatus.RECORDING, note = "正在把监听脚本推到手机…") }
+        // 连点「开始录制」会下发两个脚本；第二个开头的 files.write(OUT,"") 会清空第一个
+        // 已写的事件，且 executionId 只记最后一个，先启动的脚本再也停不掉。启动中直接忽略。
+        if (state.status == RecorderStatus.RECORDING || state.starting) return
+        update { it.copy(status = RecorderStatus.RECORDING, starting = true, pendingStop = false, note = "正在把监听脚本推到手机…") }
+        var startedId: Long? = null
         try {
             val args = buildJsonObject {
                 put("out", OUT_PATH)
@@ -206,22 +214,44 @@ setInterval(function () {}, 1000);
             }
             val raw = bridge.scriptRun(DEVICE_SCRIPT, "a6studio-record", args, waitForCompletion = false)
             val id = parseExecutionId(raw)
+            startedId = id
             update {
                 it.copy(
                     executionId = id,
-                    note = "已开始（executionId=$id）。现在在手机上操作；录制期间不与手机通信，" +
+                    starting = false,
+                    status = if (it.pendingStop) RecorderStatus.IDLE else RecorderStatus.RECORDING,
+                    note = if (it.pendingStop) "已取消录制" else
+                        "已开始（executionId=$id）。现在在手机上操作；录制期间不与手机通信，" +
                         "操作完在手机上停止脚本，再点「读取并生成」。"
                 )
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
+            update { it.copy(starting = false, pendingStop = false) }
             throw e // M1: cancellation must propagate, or Stop/close never takes effect
         } catch (e: Exception) {
-            update { it.copy(status = RecorderStatus.ERROR, note = "启动失败：${e.message}") }
+            update { it.copy(starting = false, pendingStop = false, status = RecorderStatus.ERROR, note = "启动失败：${e.message}") }
+        }
+        // 启动期间点过停止：补发 scriptStop，避免手机上的监听脚本残留。
+        if (state.pendingStop && startedId != null) {
+            try {
+                bridge.scriptStop(startedId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 停止失败保留提示，避免假装成功
+                update { it.copy(note = "录制已取消，但停止手机脚本失败，请在手机上按音量下键手动停止。") }
+            }
+            update { it.copy(pendingStop = false, executionId = null) }
         }
     }
 
     suspend fun stop() {
-        update { it.copy(status = RecorderStatus.IDLE) }
+        if (state.starting && state.executionId == null) {
+            // 脚本还在下发，拿不到 executionId：记录待停止，start() 拿到 id 后补发。
+            update { it.copy(pendingStop = true, status = RecorderStatus.IDLE, note = "正在取消录制…") }
+            return
+        }
+        update { it.copy(status = RecorderStatus.IDLE, pendingStop = false) }
         val id = state.executionId ?: return
         try {
             bridge.scriptStop(id)
