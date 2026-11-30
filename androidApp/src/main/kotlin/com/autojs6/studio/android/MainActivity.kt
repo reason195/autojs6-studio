@@ -145,6 +145,8 @@ class MainActivity : ComponentActivity() {
                 info       = AndroidColors.info,
                 codeBg     = dyn.surfaceContainer,
                 codeHl     = dyn.primaryContainer,
+                scrim      = AndroidColors.scrim,
+                card       = dyn.surfaceContainerHigh,
             )
             AndroidStyle.copy(colors = dynColors)
         } else {

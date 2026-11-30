@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -67,7 +68,7 @@ fun GuideOverlay(state: StudioState) {
             title = "这是干什么用的？",
             body = listOf(
                 "把「点开某个 App、按一下这里的按钮、填一段文字」这类重复操作，做成一个能自动执行的脚本。",
-                "你不用写代码：左边是「积木」，点一下就加到中间，改改上面的字就是你的脚本了。",
+                "你不用写代码：点一下「积木」，它就加到画布上，改改里面的文字就是你的脚本了。",
                 "下面几页教你把第一个脚本跑起来，大约 2 分钟。"
             ),
             tryLabel = "开始（1/5）"
@@ -87,7 +88,7 @@ fun GuideOverlay(state: StudioState) {
         GuideStep(
             title = "在这里点「运行」看效果",
             body = listOf(
-                "右边有个「运行」，点它会在内置的模拟手机里跑一遍，不会碰你真实的手机。",
+                "顶栏有个「▶ 运行」，点它会在内置的模拟手机里跑一遍，不会碰你真实的手机。",
                 "跑完能看到手机上出现了什么、每一步做了什么，确认没问题再考虑上真机。"
             ),
             tryLabel = "我知道了"
@@ -95,7 +96,7 @@ fun GuideOverlay(state: StudioState) {
         GuideStep(
             title = "想改成你自己的？改文字就行",
             body = listOf(
-                "点中间任意一个积木，上面的文字框都能直接改。",
+                "点画布上任意一个积木卡片，里面的文字都能直接改。",
                 "比如「点击控件 立即领取」，把「立即领取」改成你屏幕上真实看到的字即可。",
                 "不知道那个按钮叫什么？点旁边的 ⌖ 按钮，连着手机时能直接从屏幕上点选。"
             ),
@@ -115,7 +116,7 @@ fun GuideOverlay(state: StudioState) {
     val current = steps[step.coerceIn(0, steps.size - 1)]
 
     Box(
-        Modifier.fillMaxSize().background(Color(0x661F2328)).clickable(enabled = false) { },
+        Modifier.fillMaxSize().background(Palette.scrim).clickable(enabled = false) { },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -186,7 +187,7 @@ fun GuideOverlay(state: StudioState) {
 @Composable
 fun TemplateOverlay(state: StudioState) {
     Box(
-        Modifier.fillMaxSize().background(Color(0x551F2328)).clickable { state.closeTemplates() },
+        Modifier.fillMaxSize().background(Palette.scrim).clickable { state.closeTemplates() },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -204,7 +205,11 @@ fun TemplateOverlay(state: StudioState) {
                     Text("选一个现成的脚本", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                     Text("选好后可以直接运行；想改成自己的，改积木上的文字就行", fontSize = 11.sp, color = Palette.textDim)
                 }
-                Text("✕", fontSize = 13.sp, color = Palette.textDim, modifier = Modifier.clickable { state.closeTemplates() }.padding(6.dp))
+                Text(
+                    "✕", fontSize = 14.sp, color = Palette.textDim,
+                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
+                        .clickable { state.closeTemplates() }.padding(horizontal = 9.dp)
+                )
             }
             androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
             LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -274,11 +279,11 @@ fun EmptyCanvasGuide(
             onTemplates()
         }
         Spacer(Modifier.height(10.dp))
-        NextStepCard("② 点左边的积木", "一个积木 = 一个动作，比如「点击控件」「等待」「滑动」") {
+        NextStepCard("② 点下方的积木", "一个积木 = 一个动作，比如「点击控件」「等待」「滑动」（宽屏在左侧）") {
             onShowPalette()
         }
         Spacer(Modifier.height(10.dp))
-        NextStepCard("③ 重看 2 分钟上手指南", "五页说明，讲清楚每一步点哪里") {
+        NextStepCard("③ 重看上手指南", "用图文讲清楚每一步点哪里") {
             onShowGuide()
         }
     }
@@ -318,7 +323,6 @@ fun QuickStart(state: StudioState) {
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.bg)) {
         // 窄屏手机（横屏 360dp 左右）用紧凑节奏与更小卡内边距，桌面/大屏用宽松节奏。
         val compact = maxWidth < 480.dp
-        val topPad = if (compact) 22.dp else 48.dp
         val heroSize = if (compact) 23.sp else 30.sp
         val heroLine = if (compact) 31.sp else 38.sp
         val subSize = if (compact) 12.5.sp else 14.sp
@@ -326,14 +330,20 @@ fun QuickStart(state: StudioState) {
         val iconSize = if (compact) 38.dp else 52.dp
         val iconShape = if (compact) 10.dp else 13.dp
         val hintSize = if (compact) 11.sp else 12.sp
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(Modifier.height(topPad))
+        // 引导页内容通常不到一屏：给内容块一个「至少一屏」的最小高度并垂直居中，
+        // 否则全部贴在顶部、下面空一大片（手机竖屏实测很失衡）。内容超过一屏时
+        // 高度自然由内容决定，滚动照旧。
+        val frameHeight = maxHeight
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = frameHeight),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
 
-            // ── Hero 区：品牌小标 + 大标题 + 副标题 ──
-            Badge("分步搭建 · 不用写代码", BadgeKind.OK)
+                // ── Hero 区：品牌小标 + 大标题 + 副标题 ──
+                Badge("分步搭建 · 不用写代码", BadgeKind.OK)
             Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
             Text(
                 "像叠积木一样，做出你的第一个自动化脚本",
@@ -400,7 +410,7 @@ fun QuickStart(state: StudioState) {
                     icon = "⌗",
                     title = "从头开始，自己拼",
                     tag = "进阶玩法",
-                    hint = "点左侧积木栏里的「点击控件」「等待」「滑动」，每点一个就加到中间画布上。",
+                    hint = "点积木栏里的「点击控件」「等待」「滑动」，每点一个就加到画布上（宽屏在左侧，手机在下方）。",
                     actionLabel = "打开空画布",
                     primary = false,
                     accent = Palette.textDim,
@@ -414,15 +424,22 @@ fun QuickStart(state: StudioState) {
 
             // ── 次要用例：不堵主路，但要能再看到 ──
             Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("重看 2 分钟指南", fontSize = if (compact) 11.5.sp else 12.sp, color = Palette.accent,
-                    modifier = Modifier.clickable {
-                        state.openFromQuickStart { state.showGuide = true }
-                    }.padding(8.dp))
+                Text("重看上手指南", fontSize = if (compact) 12.sp else 12.5.sp, color = Palette.accent,
+                    modifier = Modifier.height(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            state.openFromQuickStart { state.showGuide = true }
+                        }
+                        .padding(horizontal = 10.dp))
                 Box(Modifier.width(1.dp).height(14.dp).background(Palette.border))
-                Text("先随便逛逛", fontSize = if (compact) 11.5.sp else 12.sp, color = Palette.textDim,
-                    modifier = Modifier.clickable { state.dismissGuide() }.padding(8.dp))
+                Text("先随便逛逛", fontSize = if (compact) 12.sp else 12.5.sp, color = Palette.textDim,
+                    modifier = Modifier.height(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { state.dismissGuide() }
+                        .padding(horizontal = 10.dp))
             }
-            Spacer(Modifier.height(if (compact) 28.dp else 40.dp))
+                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+            }
         }
     }
 }

@@ -61,6 +61,7 @@ import com.autojs6.studio.model.Scope
 import com.autojs6.studio.platform.systemBarPadding
 import com.autojs6.studio.ui.canvas.CanvasPanel
 import com.autojs6.studio.ui.components.Badge
+import com.autojs6.studio.ui.components.SectionTabs
 import com.autojs6.studio.ui.components.badgeKindOf
 import com.autojs6.studio.ui.fields.InlineField
 import com.autojs6.studio.ui.fields.LocalTextFocusTracker
@@ -115,7 +116,11 @@ private fun StudioAppContent(state: StudioState) {
                         }
                         MobileSheet.PANE -> {
                             Box(Modifier.weight(1f)) {
-                                // 手机端「面板」不再重复出现「真机」子标签（已提升为同级「引导生成」）
+                                // 手机端「面板」不再重复出现「真机」子标签（已提升为同级「引导生成」）。
+                                // 但 pane 可能仍停在 DEVICE（点过「引导生成」/「去真机页」后保留），
+                                // 此时页签无高亮、内容区却渲染出带三个子标签的 DevicePane——残留。
+                                // 进入「面板」分栏时把 pane 回落到「运行」，保持页签与内容一致。
+                                if (state.pane == Pane.DEVICE) state.showPane(Pane.RUN)
                                 PaneColumn(state, Modifier.fillMaxSize(), showDeviceTab = false)
                             }
                         }
@@ -148,6 +153,7 @@ private fun StudioAppContent(state: StudioState) {
     // the tool overlay slot (the guide appears over everything on first run).
     if (state.showTemplatePicker) TemplateOverlay(state)
     if (state.showGuide) GuideOverlay(state)
+    if (state.showNewProjectConfirm) NewProjectConfirm(state)
 
     DragGhost(state)
     ToastHost(state)
@@ -201,7 +207,16 @@ private fun TopBar(state: StudioState) {
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     PlainNameField(name) { name = it; state.renameProject(it) }
-                    Text(state.deviceStatusText, fontSize = 10.sp, color = Palette.textDim, maxLines = 1)
+                    // 真机状态做成可点快捷入口：点一下直达「引导生成 → 连接」页，
+                    // 免去用户看到「未连接」后自己去翻菜单找连接入口。
+                    Text(
+                        state.deviceStatusText,
+                        fontSize = 10.sp,
+                        color = Palette.accent,
+                        maxLines = 1,
+                        modifier = Modifier.clickable { state.openDeviceConnection() }
+                            .padding(vertical = 1.dp)
+                    )
                 }
                 HomeRound(state)
                 QuietTextAction("撤销") { state.undo() }
@@ -262,7 +277,9 @@ private fun TopBar(state: StudioState) {
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                Badge(state.deviceStatusText, badgeKindOf(state.deviceStatusLevel))
+                Box(Modifier.clickable { state.openDeviceConnection() }) {
+                    Badge(state.deviceStatusText, badgeKindOf(state.deviceStatusLevel))
+                }
                 Spacer(Modifier.width(10.dp))
                 QuietTextAction("撤销") { state.undo() }
                 MoreMenu(state)
@@ -419,7 +436,11 @@ private fun StatusDot(level: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Project name that reads as a title until tapped (no box around it on the phone). */
+/**
+ * Project name that reads as a title until tapped (no box around it on the phone).
+ * 改名走实时 save：实测失焦保存（onFocusChanged）在 Compose 焦点转移时不可靠，
+ * 试过失焦+DisposableEffect 兜底仍丢数据；项目名很短，每字写盘的开销可忽略，可靠性优先。
+ */
 @Composable
 private fun PlainNameField(value: String, onChange: (String) -> Unit) {
     androidx.compose.foundation.text.BasicTextField(
@@ -460,7 +481,7 @@ private fun MoreMenu(state: StudioState) {
                 ) {
                     item {
                         groupTitle("常用")
-                        menuItem("快速开始", Icons.Filled.PlayArrow) { open = false; state.openQuickStart() }
+                        menuItem("快速开始（选一条路）", Icons.Filled.PlayArrow) { open = false; state.openQuickStart() }
                         menuItem("保存", Icons.Filled.Done) { open = false; state.saveNow() }
                         menuItem("导出 JS", Icons.Filled.Share) { open = false; state.exportJs() }
                         menuItem("导出项目", Icons.Filled.Share) { open = false; state.exportProject() }
@@ -481,12 +502,12 @@ private fun MoreMenu(state: StudioState) {
                         groupTitle("视图 / 项目")
                         menuItem(if (state.beginnerMode) "切换到完整模式" else "切换到简单模式", Icons.Filled.Settings) { open = false; state.changeBeginnerMode(!state.beginnerMode) }
                         menuItem("模板库", Icons.AutoMirrored.Filled.List) { open = false; state.openTemplates() }
-                        menuItem("怎么做（新手引导）", Icons.Filled.Info) { open = false; state.showGuide = true }
+                        menuItem("5 步图文教程", Icons.Filled.Info) { open = false; state.showGuide = true }
                         if (!state.beginnerMode) {
                             menuItem("导入 JS 脚本", Icons.Filled.Add) { open = false; state.importScript() }
                             menuItem("导入项目", Icons.Filled.Add) { open = false; state.importProject() }
                         }
-                        menuItem("新建项目", Icons.Filled.AddCircle) { open = false; state.newProject() }
+                        menuItem("新建项目", Icons.Filled.AddCircle) { open = false; state.showNewProjectConfirm = true }
                     }
                 }
             }
@@ -527,57 +548,36 @@ private fun groupTitle(title: String) {
 private fun ScopeTabs(state: StudioState) {
     val project = state.repo.current
     val scope = state.repo.currentScope
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        ScopeTab(
-            label = "主程序",
-            active = scope is Scope.Root,
-            onClick = {
+    // 与「面板」「引导生成」分栏统一走 SectionTabs 分段样式：浅底条 + 选中卡浮起。
+    // 模块可增删、数量不固定 → fill=false 紧凑排列，外层横向滚动。
+    val tabs = buildList {
+        add("root" to "主程序")
+        project.modules.forEach { add(it.id to it.name.ifBlank { "未命名模块" }) }
+    }
+    val selectedId = when (scope) {
+        is Scope.Module -> scope.id
+        else -> "root"
+    }
+    SectionTabs(
+        tabs = tabs,
+        selected = selectedId,
+        onSelect = { id ->
+            if (id == "root") {
                 state.repo.setScope(Scope.Root)
                 state.setHint("")
+            } else {
+                state.repo.setScope(Scope.Module(id))
             }
-        )
-        project.modules.forEach { m ->
-            val active = scope is Scope.Module && scope.id == m.id
-            ScopeTab(
-                label = m.name.ifBlank { "未命名模块" },
-                active = active,
-                onClick = { state.repo.setScope(Scope.Module(m.id)) },
-                onDelete = {
-                    state.repo.removeModule(m.id)
-                    state.commit()
-                    state.toast("已删除模块：${m.name}")
-                }
-            )
+        },
+        fill = false,
+        onDelete = { id ->
+            project.modules.firstOrNull { it.id == id }?.let { m ->
+                state.repo.removeModule(m.id)
+                state.commit()
+                state.toast("已删除模块：${m.name}（点顶栏「撤销」可恢复）")
+            }
         }
-    }
-}
-
-@Composable
-private fun ScopeTab(label: String, active: Boolean, onClick: () -> Unit, onDelete: (() -> Unit)? = null) {
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (active) Palette.accent else Palette.panelAlt)
-            .clickable(onClick = onClick)
-            .padding(start = 8.dp, end = if (onDelete != null && active) 3.dp else 8.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            label,
-            fontSize = 10.5.sp,
-            color = if (active) Palette.onAccent else Palette.textDim
-        )
-        if (onDelete != null && active) {
-            Text(
-                "✕",
-                fontSize = 10.sp,
-                color = Palette.onAccent.copy(alpha = 0.8f),
-                modifier = Modifier
-                    .clickable(onClick = onDelete)
-                    .padding(start = 5.dp, end = 2.dp)
-            )
-        }
-    }
+    )
 }
 
 @Composable
@@ -601,10 +601,15 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
         )
     }
     val visibleTabs = if (showDeviceTab) tabs else tabs.filter { it.first != Pane.DEVICE }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        visibleTabs.forEach { (pane, label) ->
-            OutlinedChip(label, active = state.pane == pane) { state.showPane(pane) }
-        }
+    // 统一走 SectionTabs（与「编辑」「引导生成」分栏同一套分段样式）。
+    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
+        SectionTabs(
+            tabs = visibleTabs.map { (pane, label) -> pane.name to label },
+            selected = state.pane.name,
+            onSelect = { name ->
+                Pane.entries.firstOrNull { it.name == name }?.let { state.showPane(it) }
+            }
+        )
     }
 }
 
@@ -725,7 +730,7 @@ private fun PaneColumn(state: StudioState, modifier: Modifier, showDeviceTab: Bo
 
 @Composable
 private fun PhoneyTabs(state: StudioState) {
-    // 分段控件：三段等宽、共用一块底色，读起来是「切换视图」，而不是三个独立按钮。
+    // 顶部三个主分栏。选中态与各分栏子标签同一套观感：强调色淡填充 + 细描边 + 强调色文字。
     Row(
         Modifier.fillMaxWidth().background(Palette.panel).padding(horizontal = 10.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(10.dp)).background(Palette.panelAlt).padding(3.dp)
@@ -741,18 +746,55 @@ private fun PhoneyTabs(state: StudioState) {
                 else -> state.mobileSheet == sheet
             }
             Box(
-                Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(8.dp))
-                    .background(if (active) Palette.panel else Color.Transparent)
+                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (active) Palette.accent.copy(alpha = 0.16f) else Color.Transparent)
+                    .border(
+                        width = if (active) 1.dp else 0.dp,
+                        color = if (active) Palette.accent.copy(alpha = 0.55f) else Color.Transparent,
+                        shape = RoundedCornerShape(8.dp)
+                    )
                     .clickable { state.mobileSheet = sheet },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     label,
                     fontSize = 12.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) Palette.text else Palette.textDim
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    color = if (active) Palette.accent else Palette.textDim
                 )
             }
         }
     }
+}
+
+/** 「新建项目」确认：清空画布前显式确认，防误触丢工作。 */
+@Composable
+private fun NewProjectConfirm(state: StudioState) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.showNewProjectConfirm = false },
+        title = { Text("新建空项目？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = {
+            Text(
+                "当前画布会被清空。误触了可以点顶栏「撤销」找回。",
+                fontSize = 12.sp, color = Palette.textDim
+            )
+        },
+        confirmButton = {
+            Text(
+                "新建",
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent,
+                modifier = Modifier.clickable {
+                    state.showNewProjectConfirm = false
+                    state.newProject()
+                }.padding(8.dp)
+            )
+        },
+        dismissButton = {
+            Text(
+                "取消", fontSize = 13.sp, color = Palette.textDim,
+                modifier = Modifier.clickable { state.showNewProjectConfirm = false }.padding(8.dp)
+            )
+        },
+        containerColor = Palette.card
+    )
 }

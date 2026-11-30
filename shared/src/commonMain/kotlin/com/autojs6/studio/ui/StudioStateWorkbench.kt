@@ -1322,5 +1322,5 @@ import kotlinx.serialization.json.put
             repo.updateBridgeUrl(bridgeUrl)
             bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
         }
-        toast("已删除设备")
+        toast("已删除设备（不可撤销，可从 AutoJs6 插件页重新复制配置）")
     }

@@ -273,6 +273,8 @@ class StudioState(
     var beginnerMode by mutableStateOf(true)
     var showGuide by mutableStateOf(false)
     var showTemplatePicker by mutableStateOf(false)
+    /** 「新建项目」确认：清空当前画布不可见地替换，误触代价高，先确认。 */
+    var showNewProjectConfirm by mutableStateOf(false)
     val textFocusTracker = com.autojs6.studio.ui.fields.TextFocusTracker()
 
 
@@ -660,15 +662,22 @@ class StudioState(
         if (on && pane !in listOf(Pane.RUN, Pane.DIAG, Pane.HELP)) showPane(Pane.RUN)
     }
 
-    /** 快速开始 → 「去连接真机」的直达落地：真机页「连接」标签（先连接才能一键上手），
-     *  手机端同步切到「面板」分栏，不落在编辑画布上。
-     *  旧实现切的是「一键上手」标签，与「先连接」理念相悖——未连接时用户要的是连接页；
-     *  已连接时 QuickStart 走 autoOneClickStart 一键生成，不需要落到这里。 */
+    /** 顶栏真机状态点击入口：直达连接页，不改模式、不改工作区状态。 */
+    fun openDeviceConnection() {
+        pane = Pane.DEVICE
+        deviceTab = "connect"
+        mobileSheet = MobileSheet.DEVICE
+    }
+
+    /** 快速开始 → 「去连接真机」的直达落地：未连接时用户要的是连接页。
+     *  手机端落在「引导生成」独立分栏（PANE 分栏已不含真机页签）；宽屏落在右侧真机面板。 */
     fun openDeviceGuide() {
         if (beginnerMode) changeBeginnerMode(false)
         pane = Pane.DEVICE
         deviceTab = "connect"
-        mobileSheet = MobileSheet.PANE
+        // 手机端：直接切「引导生成」分栏（DevicePane），不再走「面板」分栏——
+        // 「面板」页签里没有真机项，pane 停在 DEVICE 会让内容与页签脱节（旧残留）。
+        mobileSheet = MobileSheet.DEVICE
     }
 
     fun openTemplates() { showTemplatePicker = true }
@@ -687,8 +696,15 @@ class StudioState(
 
     fun toast(msg: String) {
         toastText.value = msg
+        // 警告/失败类消息（凭据拦截、保存失败、导入失败等）给更长的阅读时间；
+        // 普通提示保持 1.8 秒不拖沓。
+        val important = msg.contains("拦截") || msg.contains("失败") || msg.contains("错误") ||
+            msg.contains("拒绝") || msg.contains("禁止") || msg.contains("没有找到") ||
+            msg.contains("空的") || msg.contains("请先") || msg.contains("不能") ||
+            msg.contains("不可撤销")
+        val duration = if (important) 3500L else 1800L
         scope.launch {
-            delay(1800)
+            delay(duration)
             if (toastText.value == msg) toastText.value = null
         }
     }

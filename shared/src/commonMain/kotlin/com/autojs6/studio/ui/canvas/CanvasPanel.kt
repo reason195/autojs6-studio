@@ -3,6 +3,8 @@ package com.autojs6.studio.ui.canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -158,7 +160,7 @@ fun CanvasPanel(
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    EmptyHint("把左侧积木点进来，或点「示例」载入京东领券中心流程", Modifier.padding(10.dp))
+                    EmptyHint("点积木栏里的积木加入画布，或点「示例」载入京东领券中心流程", Modifier.padding(10.dp))
                 }
             }
         }
@@ -237,7 +239,12 @@ private fun BlockCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(width = 3.dp, height = 15.dp).clip(RoundedCornerShape(2.dp)).background(accent))
             Spacer(Modifier.width(7.dp))
-            Text(Catalog.filledName(def, block.params), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.text)
+            Text(
+                Catalog.filledName(def, block.params),
+                fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.text,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
             if (block.params["expr"]?.asText()?.isNotBlank() == true) {
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -248,12 +255,13 @@ private fun BlockCard(
                 )
             }
             Spacer(Modifier.weight(1f))
-            // Long-press anywhere on the handle then drag up/down to reorder. Accumulate drag
-            // distance to a 40dp threshold so reordering does not flood undo snapshots or disk I/O.
+            // 长按手柄拖动排序。28dp 触摸目标（原 20dp 太难抓），40dp 阈值避免误触。
             val dragDensity = androidx.compose.ui.platform.LocalDensity.current
             val stepPx = with(dragDensity) { 40.dp.toPx() }
             Box(
-                Modifier.size(20.dp).pointerInput(block.id, stepPx) {
+                Modifier.size(28.dp).clip(RoundedCornerShape(14.dp))
+                    .background(P.panelAlt)
+                    .pointerInput(block.id, stepPx) {
                     var accY = 0f
                     var shifted = false
                     detectDragGesturesAfterLongPress(
@@ -291,7 +299,7 @@ private fun BlockCard(
                     )
                 },
                 contentAlignment = Alignment.Center
-            ) { Text("⠿", fontSize = 11.sp, color = P.textDim.copy(alpha = 0.7f)) }
+            ) { Text("⠿", fontSize = 14.sp, color = P.textDim) }
             Spacer(Modifier.width(2.dp))
             BlockMenu(block, repo, onCommit)
         }
@@ -360,17 +368,21 @@ private fun BlockMenu(block: Block, repo: ProjectRepo, onCommit: () -> Unit) {
     }
 }
 
-/** One small borderless action on a block card (about 28dp, enough to tap on a phone). */
+/** 积木卡片上的无边框操作按钮。36dp 触摸目标（28dp 在手机上偏小易误触），按下有底色反馈。 */
 @Composable
 private fun CardAction(glyph: String, danger: Boolean = false, onClick: () -> Unit) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val tint = if (danger) P.err else P.textDim
     Box(
         Modifier
-            .size(28.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+            .size(36.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (pressed) tint.copy(alpha = 0.14f) else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(glyph, fontSize = 13.sp, color = if (danger) P.err.copy(alpha = 0.85f) else P.textDim)
+        Text(glyph, fontSize = 14.sp, color = tint.copy(alpha = if (danger) 0.9f else 0.85f))
     }
 }
 

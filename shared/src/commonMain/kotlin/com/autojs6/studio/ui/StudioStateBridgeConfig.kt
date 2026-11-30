@@ -123,7 +123,7 @@ import kotlinx.serialization.json.put
             persistAiConfig()
             persistAiTokens()
         }
-        toast("已删除 ProxyPin 设备")
+        toast("已删除 ProxyPin 设备（不可撤销，可重新导入配置）")
     }
 
     fun StudioState.switchDevice(url: String) {

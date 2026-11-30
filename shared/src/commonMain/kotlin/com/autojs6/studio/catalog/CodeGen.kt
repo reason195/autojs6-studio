@@ -26,7 +26,7 @@ object CodeGen {
         if (modules.isNotEmpty()) parts += modules
 
         val main = generateList(project.root.children["body"].orEmpty(), project, ctx)
-        parts += if (main.isNotEmpty()) main else "// 主程序为空：从左侧拖入积木开始"
+        parts += if (main.isNotEmpty()) main else "// 主程序为空：从积木栏加入积木开始"
         return parts.joinToString("\n\n") + "\n"
     }
 

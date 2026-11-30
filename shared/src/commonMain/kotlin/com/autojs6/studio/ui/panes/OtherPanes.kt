@@ -231,6 +231,7 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                                 }
                                 state.repo.select(id)
                                 state.mobileSheet = com.autojs6.studio.ui.MobileSheet.CANVAS
+                                state.toast("已跳到对应积木，改完可切回「面板 → 诊断」复查")
                             }
                         }
                         .padding(9.dp)
@@ -258,6 +259,11 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                             )
                         }
                         if (issue.loc.isNotEmpty()) Text(issue.loc, fontSize = 9.5.sp, color = P.textDim.copy(alpha = 0.6f))
+                    }
+                    // 可跳转的行给「→」提示；点项目级问题（无 blockId）不跳，去掉误导。
+                    if (issue.blockId != null) {
+                        Spacer(Modifier.width(4.dp))
+                        Text("→", fontSize = 13.sp, color = P.accent)
                     }
                 }
             }
@@ -525,12 +531,19 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             }
 
             // 4. 识别到的可点节点：点一下 = 真机点击 + 记一步 + 自动识别下一屏
-            if (state.stepCandidates.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // ③ 常驻显示（没节点也给引导），否则编号从 ② 直接跳 ④，用户以为漏了步骤。
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "③ 可点节点（点 = 真机点击 → 记一步 → 自动识别下一屏）",
+                    fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim
+                )
+                if (state.stepCandidates.isEmpty()) {
                     Text(
-                        "③ 可点节点（点 = 真机点击 → 记一步 → 自动识别下一屏）",
-                        fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim
+                        if (state.stepBusy) "正在识别当前页…"
+                        else "还没有节点：点上面「② 识别当前页节点」读取当前屏幕上的按钮。",
+                        fontSize = 10.sp, color = P.textDim
                     )
+                } else {
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1014,10 +1027,10 @@ fun HelpPane(modifier: Modifier = Modifier, beginner: Boolean = false, onGuide: 
             HelpSection("三步做出第一个脚本")
             HelpItem("1. 点顶栏「⋯」→「模板库」，选一个最接近你想法的现成脚本。")
             HelpItem("2. 点蓝色「▶ 运行」，在内置模拟手机里看效果——不会碰你真实的手机。")
-            HelpItem("3. 想改成你自己的：点中间的积木，把上面的文字改成你屏幕上真实看到的字。")
+            HelpItem("3. 想改成你自己的：点画布上的积木卡片，把里面的文字改成你屏幕上真实看到的字。")
 
             HelpSection("积木怎么用")
-            HelpItem("积木 = 一个个动作。宽屏在左侧、手机在下方，点一下就会加到画布。")
+            HelpItem("积木 = 一个个动作。宽屏在左侧、手机在画布下方，点一下就会加到画布。")
             HelpItem("「点击控件 立即领取」= 找到屏幕上写着「立即领取」的按钮并点它。")
             HelpItem("「等待 1000 毫秒」= 停 1 秒，等页面加载完。")
             HelpItem("「重复 10 次」= 把里面的动作做 10 遍。")
@@ -1038,7 +1051,7 @@ fun HelpPane(modifier: Modifier = Modifier, beginner: Boolean = false, onGuide: 
 
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallButton("重看 2 分钟指南") { onGuide() }
+                SmallButton("5 步图文教程") { onGuide() }
                 SmallButton("打开模板库") { onTemplates() }
             }
             Spacer(Modifier.height(10.dp))
@@ -1336,29 +1349,15 @@ private fun ToolPickerCards(state: StudioState) {
         val first = if (key == "proxypin") state.proxyPinToolNames.firstOrNull() else state.deviceToolNames.firstOrNull()
         if (first != null) state.selectDeviceTool(first)
     }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.panelAlt).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        listOf(
+    // 与「引导生成」页顶部子标签同族：统一分段样式（选中卡浮起）。
+    com.autojs6.studio.ui.components.SectionTabs(
+        tabs = listOf(
             "autojs" to "AutoJs6 工具（${state.deviceToolNames.size}）",
             "proxypin" to "ProxyPin 工具（${state.proxyPinToolNames.size}）"
-        ).forEach { (key, label) ->
-            val act = tab == key
-            Box(
-                Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(7.dp))
-                    .background(if (act) P.panel else Color.Transparent)
-                    .clickable { switchTo(key) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label, fontSize = 10.5.sp,
-                    fontWeight = if (act) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (act) P.text else P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
+        ),
+        selected = tab,
+        onSelect = ::switchTo
+    )
     Spacer(Modifier.height(6.dp))
     var q by remember { mutableStateOf("") }
     SearchField(q, { q = it }, "搜索工具（中文名或英文名）", Modifier.fillMaxWidth())

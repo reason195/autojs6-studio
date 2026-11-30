@@ -5,6 +5,8 @@ import com.autojs6.studio.ui.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -158,8 +161,16 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                 .clip(RoundedCornerShape(8.dp)).background(P.panelAlt).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("不想写代码？", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-            Text("先打开要自动化的 App，回来点下面两步，剩下自动完成。", fontSize = 9.5.sp, color = P.textDim)
+            Text("快速生成", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+            Text("连接真机、打开要自动化的 App，点两步自动生成并试跑。", fontSize = 9.5.sp, color = P.textDim)
+            // 未连接时先给连接入口，避免用户点「①识别」空等 5 秒才失败。
+            val deviceReady = state.deviceStatusLevel == "ok" || state.deviceInfo != null
+            if (!deviceReady) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("还没连真机，这两步需要它。", fontSize = 9.5.sp, color = P.warn, modifier = Modifier.weight(1f))
+                    SmallButton("去连接") { state.openDeviceConnection() }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallButton("① 识别当前 App") { state.autoDetectForeground() }
                 SmallButton("② 生成并试跑", primary = true) { state.autoGenerateFlow(runAfter = true) }
@@ -176,6 +187,15 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                 com.autojs6.studio.ui.components.badgeKindOf(state.runStatusLevel)
             )
             Spacer(Modifier.weight(1f))
+            val deviceReadyForRun = state.deviceStatusLevel == "ok" || state.deviceInfo != null
+            // 勾了「发送到真机」但没连接时，在开关旁给警示——避免点了运行才失败。
+            if (state.sendToDevice && !deviceReadyForRun) {
+                Text(
+                    "⚠ 未连接",
+                    fontSize = 10.sp, color = P.warn,
+                    modifier = Modifier.clickable { state.openDeviceConnection() }.padding(4.dp)
+                )
+            }
             TinyToggle("发送到真机", state.sendToDevice) { state.sendToDevice = it }
         }
 
@@ -189,9 +209,13 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
             Spacer(Modifier.weight(1f))
             Text(
                 "清空",
-                fontSize = 10.5.sp,
+                fontSize = 11.sp,
                 color = P.textDim,
-                modifier = Modifier.clickable { state.clearActiveRunLogs() }.padding(4.dp)
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { state.clearActiveRunLogs() }
+                    .padding(horizontal = 10.dp)
             )
         }
         LogList(if (state.sendToDevice) state.deviceLog else state.runLogs, Modifier.weight(1f), beginner = beginner)
@@ -312,14 +336,20 @@ fun LogList(
 
 @Composable
 fun TinyToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    // 「发送到真机」是重要开关（切换模拟/真实运行），32dp 触摸目标 + 按下态，避免误触。
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Row(
-        Modifier.clip(RoundedCornerShape(4.dp))
-            .clickable { onChange(!checked) }
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+        Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (pressed) P.panelAlt else Color.Transparent)
+            .clickable(interactionSource = interaction, indication = null) { onChange(!checked) }
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(if (checked) "☑" else "☐", fontSize = 10.sp, color = if (checked) P.accent else P.textDim)
-        Spacer(Modifier.width(3.dp))
-        Text(label, fontSize = 10.5.sp, color = P.textDim)
+        Text(if (checked) "☑" else "☐", fontSize = 13.sp, color = if (checked) P.accent else P.textDim)
+        Spacer(Modifier.width(5.dp))
+        Text(label, fontSize = 11.sp, color = P.text)
     }
 }

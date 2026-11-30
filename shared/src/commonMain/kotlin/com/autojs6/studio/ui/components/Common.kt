@@ -112,42 +112,70 @@ fun ClickableRow(onClick: () -> Unit, modifier: Modifier = Modifier, content: @C
 
 /**
  * 分段标签条：把一页内容按逻辑拆成几个标签页（连接 / 工具 / 输出 之类）。
- * 与主界面顶部的 PhoneyTabs 同一套外观：等宽分段、选中底色加亮。
+ *
+ * 「编辑」「面板」「引导生成」三个分栏的子标签统一走这一套，观感一致。
+ * 选中态要「一眼看得出」：浅底条上用强调色淡填充 + 细描边 + 强调色文字，
+ * 只靠「白 vs 浅灰」的亮度差在户外/低亮度下几乎分不出来（实测反馈）。
+ *
+ * @param fill true = 等宽铺满（页签固定）；false = 按内容宽度紧凑排列（可放进横向滚动）。
+ * @param onDelete 非空时，选中项右侧显示 ✕ 删除按钮（模块页签用）。
  */
 @Composable
 fun SectionTabs(
     tabs: List<Pair<String, String>>,
     selected: String,
     onSelect: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fill: Boolean = true,
+    onDelete: ((String) -> Unit)? = null
 ) {
     Row(
         modifier
-            .fillMaxWidth()
+            .then(if (fill) Modifier.fillMaxWidth() else Modifier)
             .clip(RoundedCornerShape(8.dp))
             .background(Palette.panelAlt)
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         tabs.forEach { (id, label) ->
             val active = selected == id
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(32.dp)
+            Row(
+                (if (fill) Modifier.weight(1f) else Modifier)
+                    .height(28.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (active) Palette.panel else Color.Transparent)
-                    .clickable { onSelect(id) },
-                contentAlignment = Alignment.Center
+                    .background(if (active) Palette.accent.copy(alpha = 0.16f) else Color.Transparent)
+                    .border(
+                        width = if (active) 1.dp else 0.dp,
+                        color = if (active) Palette.accent.copy(alpha = 0.55f) else Color.Transparent,
+                        shape = RoundedCornerShape(6.dp)
+                    )
+                    .clickable { onSelect(id) }
+                    .padding(
+                        start = if (fill) 8.dp else 10.dp,
+                        end = if (active && onDelete != null) 2.dp else if (fill) 8.dp else 10.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
                 Text(
                     label,
                     fontSize = 11.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) Palette.text else Palette.textDim,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    color = if (active) Palette.accent else Palette.textDim,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
+                if (active && onDelete != null) {
+                    Text(
+                        "✕",
+                        fontSize = 10.sp,
+                        color = Palette.accent.copy(alpha = 0.75f),
+                        modifier = Modifier
+                            .clickable { onDelete(id) }
+                            .padding(start = 4.dp, end = 2.dp)
+                    )
+                }
             }
         }
     }

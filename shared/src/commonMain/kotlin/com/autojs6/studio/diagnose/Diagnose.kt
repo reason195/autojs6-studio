@@ -72,7 +72,7 @@ object Diagnose {
         }
 
         if (project.root.children["body"].isNullOrEmpty()) {
-            add(Level.INFO, "主程序还是空的", "把左侧积木拖进来，或点「示例」载入京东领券中心流程")
+            add(Level.INFO, "主程序还是空的", "点积木栏里的积木加入画布，或点「示例」载入京东领券中心流程")
         }
 
         val hasAutoWait = items.any { it.b.type == "autoWait" }

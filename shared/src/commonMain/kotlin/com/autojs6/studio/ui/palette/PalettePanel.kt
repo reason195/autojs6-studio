@@ -145,7 +145,8 @@ fun PalettePanel(
             SearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "搜索积木（Ctrl+K）",
+                // 手机上没有 Ctrl 键，显示快捷键提示无意义；桌面才提示 Ctrl+K。
+                placeholder = if (longPressDrag) "搜索积木" else "搜索积木（Ctrl+K）",
                 modifier = Modifier.fillMaxWidth(),
                 focusRequester = searchFocus
             )
@@ -154,7 +155,11 @@ fun PalettePanel(
             PopularRow(popular, onAdd, drag, longPressDrag, onDrop)
         }
         if (grouped.isEmpty()) {
-            EmptyHint("没有匹配的积木", Modifier.padding(horizontal = 12.dp))
+            EmptyHint(
+                if (beginner) "简单模式只显示入门积木。想找更多？点顶栏「⋯」→「切换到完整模式」再搜。"
+                else "没有匹配的积木。换个词试试（比如「点击」「等待」），或点顶栏「⋯」→「示例」看看现成脚本里用了哪些。",
+                Modifier.padding(horizontal = 12.dp)
+            )
         }
         LazyColumn(Modifier.weight(1f)) {
             grouped.forEach { (cat, defs) ->

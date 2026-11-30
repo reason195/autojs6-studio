@@ -40,6 +40,10 @@ data class StudioColors(
     val info: Color,
     val codeBg: Color,
     val codeHl: Color,
+    /** Dim layer behind modal overlays. */
+    val scrim: Color = Color(0x59101418),
+    /** Card / overlay surface that floats above [panel] (dialogs, sheets, selected tab). */
+    val card: Color = Color(0xFFFFFFFF),
 )
 
 /** Desktop C – bright workbench (Figma / Notion vibe), slightly deeper for contrast. */
@@ -59,6 +63,8 @@ val DesktopColors = StudioColors(
     info       = Color(0xFF0E7490),
     codeBg     = Color(0xFFEFF2F5),
     codeHl     = Color(0xFFC7DBFB),
+    scrim      = Color(0x59101418),
+    card       = Color(0xFFFFFFFF),
 )
 
 /** Android D – Material You fixed palette (Android < 12 fallback; 12+ uses dynamic colours). */
@@ -78,6 +84,8 @@ val AndroidColors = StudioColors(
     info       = Color(0xFF006874),
     codeBg     = Color(0xFFF3EDF7),
     codeHl     = Color(0xFFEADDFF),
+    scrim      = Color(0x59101418),
+    card       = Color(0xFFFFFFFF),
 )
 
 // ─────────────────────────────────────────────────────────────────
@@ -150,6 +158,8 @@ object Palette {
     val info       get() = _colors.info
     val codeBg     get() = _colors.codeBg
     val codeHl     get() = _colors.codeHl
+    val scrim      get() = _colors.scrim
+    val card       get() = _colors.card
 }
 
 // ─────────────────────────────────────────────────────────────────

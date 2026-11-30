@@ -71,7 +71,7 @@ private fun OverlayFrame(
     body: @Composable (Modifier) -> Unit
 ) {
     Box(
-        Modifier.fillMaxSize().background(Color(0x661F2328)).clickable(onClick = onClose),
+        Modifier.fillMaxSize().background(Palette.scrim).clickable(onClick = onClose),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -92,8 +92,9 @@ private fun OverlayFrame(
                 headerActions?.invoke()
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "✕", fontSize = 12.sp, color = Palette.textDim,
-                    modifier = Modifier.clickable(onClick = onClose).padding(4.dp)
+                    "✕", fontSize = 14.sp, color = Palette.textDim,
+                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClose).padding(horizontal = 9.dp)
                 )
             }
             androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
@@ -706,6 +707,7 @@ fun StepperOverlay(state: StudioState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SmallButton(if (s.stepBusy) "识别中…" else "① 识别当前页", primary = true) { s.stepperRecognize() }
+                Text("② 点按钮", fontSize = 10.sp, color = Palette.textDim)
                 if (s.stepTargetApp.isNotEmpty()) {
                     Text("目标：${s.stepTargetApp}", fontSize = 10.5.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 } else {
@@ -860,7 +862,7 @@ fun StepperOverlay(state: StudioState) {
                     else "想结束随时可以关；没有步骤就不会生成新脚本。",
                     fontSize = 9.5.sp, color = Palette.textDim, modifier = Modifier.weight(1f)
                 )
-                SmallButton(if (entries.isEmpty()) "直接关闭" else "生成脚本并保存", primary = entries.isNotEmpty()) {
+                SmallButton(if (entries.isEmpty()) "③ 直接关闭" else "③ 生成脚本并保存", primary = entries.isNotEmpty()) {
                     if (entries.isEmpty()) s.closeStepper() else s.stepperGenerateAndClose()
                 }
             }

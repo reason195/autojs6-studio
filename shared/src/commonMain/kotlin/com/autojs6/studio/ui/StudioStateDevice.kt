@@ -416,7 +416,7 @@ import kotlinx.serialization.json.put
             extractAutoCandidates(dump).also { autoCands = it }
         }
         if (cands.isEmpty()) {
-            autoStatus = "还没有识别到按钮：先点「① 识别当前页面」"
+            autoStatus = "还没有识别到按钮：先点「① 识别当前 App」"
             return false
         }
         val chosen = (pickedValue ?: autoSelected).takeIf { it.isNotBlank() }
