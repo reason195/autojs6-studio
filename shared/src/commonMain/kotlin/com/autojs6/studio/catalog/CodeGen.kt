@@ -43,15 +43,26 @@ object CodeGen {
      */
     private val fixedNameTypes = setOf("dumpUi", "jdSign", "jdOpenPanel", "jdTaskLoop", "jdFinishGuard")
 
+    /**
+     * 顶层语句级 `let <name>`（列 0，无前置空格）；子积木经 c.body() 缩进，
+     * `for (let …)` 不以 let 开头，二者都不会被误判。用于检测同作用域重复声明。
+     */
+    private val TOP_LEVEL_LET = Regex("^let\\s+([A-Za-z_$][A-Za-z0-9_$]*)", RegexOption.MULTILINE)
+
     fun generateList(list: List<Block>, project: Project, ctx: GenContext): String {
-        val seen = mutableSetOf<String>()
+        val seenFixed = mutableSetOf<String>()
+        val seenVars = mutableSetOf<String>()
         return list.mapNotNull { b ->
             var text = generateBlock(b, project, ctx)
-            if (text.isNotEmpty() && b.type in fixedNameTypes && !seen.add(b.type)) {
-                text = "{\n" + Js.indentLines(text, 1) + "\n}"
+            if (text.isEmpty()) return@mapNotNull null
+            var needWrap = b.type in fixedNameTypes && !seenFixed.add(b.type)
+            // 用户命名的 let 变量（varSet/currentPkgVar/…）若在同一作用域声明两次，Rhino ES6
+            // 是编译期重复声明错误，整段脚本都不执行。第二个起包进 { } 独立作用域。
+            TOP_LEVEL_LET.findAll(text).forEach { m ->
+                if (!seenVars.add(m.groupValues[1])) needWrap = true
             }
-            if (text.isEmpty()) null
-            else if (ctx.markers) "//@${Js.idSafe(b.id)}\n$text" else text
+            if (needWrap) text = "{\n" + Js.indentLines(text, 1) + "\n}"
+            if (ctx.markers) "//@${Js.idSafe(b.id)}\n$text" else text
         }.joinToString("\n")
     }
 

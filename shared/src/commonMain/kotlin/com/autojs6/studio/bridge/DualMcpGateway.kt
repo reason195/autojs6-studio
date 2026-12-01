@@ -387,7 +387,9 @@ class DualMcpGateway(
         if (urlCheck.normalizedUrl != client.currentUrl) {
             client.setUrl(urlCheck.normalizedUrl)
         }
-        if (opts.authToken.isNotBlank() && desiredAuthHeader != client.currentAuthHeader()) {
+        // 空令牌也要撤销上一次的 Authorization：只比较规范化后的 header，
+        // 地址不变但用户清空令牌时，旧的 Bearer（可能是上一台设备的）必须被清掉。
+        if (desiredAuthHeader != client.currentAuthHeader()) {
             client.setAuth(opts.authToken)
         }
 

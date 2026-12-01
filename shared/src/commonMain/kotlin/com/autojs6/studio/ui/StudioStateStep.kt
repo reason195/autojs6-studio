@@ -91,12 +91,15 @@ import kotlinx.serialization.json.put
     fun StudioState.closeStepper() {
         overlay = Overlay.NONE
         stepModeActive = false
+        stepperJob?.cancel()
+        stepperJob = null
+        stepBusy = false
     }
 
     /** 识别当前页，把可点按钮列出来。步进模式下识别完自动回到列表待命。 */
     fun StudioState.stepperRecognize() {
         if (stepBusy) return
-        scope.launch {
+        launchStepper {
             stepBusy = true
             try { stepperRecognizeInternal() } finally { stepBusy = false }
         }
@@ -136,7 +139,7 @@ import kotlinx.serialization.json.put
     /** 用户点了一个识别到的候选：① 真实点击手机（目标 App 翻到下一屏）→ ② 记下这一步 → ③ 自动识别下一屏。 */
     fun StudioState.stepperClickNode(by: String, value: String) {
         if (stepBusy) return
-        scope.launch {
+        launchStepper {
             stepBusy = true
             val prevCandidates = stepCandidates
             stepCandidates = emptyList() // 先清列表：点出去后这些按钮已经不在屏上了
@@ -149,7 +152,7 @@ import kotlinx.serialization.json.put
                 if (r.isError) {
                     stepStatus = "真机点击失败：${r.text.take(200)}"
                     stepCandidates = prevCandidates
-                    return@launch
+                    return@launchStepper
                 }
                 // 记录这一步（真实点过，所以直接作为脚本的一步）
                 stepEntries = stepEntries + NodeTapStep(

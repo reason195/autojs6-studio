@@ -341,7 +341,8 @@ class LlmClient(private val http: HttpClient) {
 
     /** 统一错误文案：非 2xx 响应体脱敏后拼进异常消息，401/403 给出 Key 提示。 */
     private fun httpFailureText(statusCode: Int, body: String): String {
-        val sanitized = Redaction.redactTextPatterns(body.take(180)).text
+        // 先脱敏再截断：若 sk-/JWT 恰好跨越 180 字符边界，先截断会让正则匹配不到而泄露前缀。
+        val sanitized = Redaction.redactTextPatterns(body, maxStringLength = Int.MAX_VALUE).text.take(180)
         val hint = if (statusCode == 401 || statusCode == 403) "（API Key 无效或无权限）" else ""
         return "HTTP $statusCode$hint: $sanitized"
     }
@@ -415,7 +416,7 @@ class LlmClient(private val http: HttpClient) {
         }
         val rawText = readLlmBodyCapped(resp)
         if (resp.status.value !in 200..299) {
-            error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText.take(180)).text}")
+            error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText, maxStringLength = Int.MAX_VALUE).text.take(180)}")
         }
         val root = json.parseToJsonElement(rawText).jsonObject
         val text = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
@@ -471,7 +472,7 @@ class LlmClient(private val http: HttpClient) {
         }
         val rawText = readLlmBodyCapped(resp)
         if (resp.status.value !in 200..299) {
-            error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText.take(180)).text}")
+            error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText, maxStringLength = Int.MAX_VALUE).text.take(180)}")
         }
         val root = json.parseToJsonElement(rawText).jsonObject
         val text = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject

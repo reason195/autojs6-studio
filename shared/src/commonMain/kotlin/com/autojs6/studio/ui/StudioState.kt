@@ -837,6 +837,8 @@ class StudioState(
     var proxyPinImportText by mutableStateOf("")
     internal var pickerJob: Job? = null
     internal var auditJob: Job? = null
+    /** 单步助手（识别/点击/深链/OCR/布局）的当前任务；关闭面板时必须取消，避免后台继续操作真机。 */
+    internal var stepperJob: Job? = null
     internal val effectiveMcpTransport: McpTransport
         get() = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
             McpTransport.HTTP_JSONRPC
@@ -844,4 +846,10 @@ class StudioState(
     val auditController: AuditController get() = audit
     val recorderController: RecorderController get() = recorder
     val platformRef: Platform get() = platform
+}
+
+/** 单步助手的协程统一出入口：新任务先取消上一个，保证关闭面板能真正停手。 */
+internal fun StudioState.launchStepper(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+    stepperJob?.cancel()
+    stepperJob = scope.launch(block = block)
 }

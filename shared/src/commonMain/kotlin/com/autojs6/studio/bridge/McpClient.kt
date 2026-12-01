@@ -52,6 +52,8 @@ class McpClient(
     @Volatile private var url: String = ""
     @Volatile private var sessionId: String = ""
     @Volatile private var ready: Boolean = false
+    /** Incremented on every successful initialize / reset; used to detect a concurrent re-handshake. */
+    @Volatile private var epoch: Long = 0
     private var seq = 0
     @Volatile private var authHeader: String? = null
 
@@ -146,7 +148,14 @@ class McpClient(
         authByUrl.clear()
         // Keys may come from storage written by an older build (with a trailing slash); fold
         // them onto the canonical form so lookups keep working.
-        map.forEach { (k, v) -> authByUrl[normalizeUrl(k)] = v }
+        // 与 setAuth 一样走 buildAuthorizationHeader：磁盘/备份恢复的令牌若含 CR/LF，
+        // 直接放进 header 会造成头注入；校验失败的条目丢弃，不再写入 authByUrl。
+        map.forEach { (k, v) ->
+            val key = normalizeUrl(k)
+            if (key.isEmpty()) return@forEach
+            val normalized = runCatching { buildAuthorizationHeader(v) }.getOrNull()
+            if (normalized != null) authByUrl[key] = normalized
+        }
         val next = authByUrl[url]
         if (next != authHeader) {
             ready = false
@@ -358,7 +367,9 @@ class McpClient(
                 while (true) {
                     val n = channel.readAvailable(buffer, 0, buffer.size)
                     if (n <= 0) break
-                    acc.feed(buffer, n)?.let { return@withTimeout it }
+                    // M-FIX: 跳过服务端先于结果推送的通知帧（notifications/progress
+                    // 或服务端请求）。feedAnswer 只在出现带 result/error 的帧时返回。
+                    acc.feedAnswer(buffer, n)?.let { return@withTimeout it }
                 }
             }
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -366,7 +377,7 @@ class McpClient(
         } finally {
             runCatching { channel.cancel(null) }
         }
-        return SseFrames.extractPayload(acc.text()) ?: ""
+        return SseFrames.extractAnswer(acc.text()) ?: ""
     }
 
     /**
@@ -427,14 +438,19 @@ class McpClient(
             "②IP 是否变了；③网络是否可达（同一 Wi-Fi / 桥接代理）。"
 
     private suspend fun rpc(method: String, params: JsonObject?, timeoutMs: Long = 15_000): JsonElement {
+        // 在发送前记录会话代数：若请求拿到 404 时另一个并发请求已完成重握手，epoch 会前移，
+        // 此时不要再握手一次（第二次 initialize 会使第一次的 session 失效）。
+        val sentEpoch = epoch
         return try {
             rpcOnce(method, params, timeoutMs)
         } catch (e: BridgeException) {
             if (e.code != "SESSION_EXPIRED") throw e
             mutex.withLock {
-                ready = false
-                sessionId = ""
-                initializeLocked()
+                if (epoch == sentEpoch) {
+                    ready = false
+                    sessionId = ""
+                    initializeLocked()
+                }
             }
             rpcOnce(method, params, timeoutMs)
         }
@@ -491,7 +507,7 @@ class McpClient(
                 "常见原因：MCP 服务的局域网访问未开启，或服务刚重启还没就绪。",
             "EMPTY_RESPONSE"
         )
-        val obj = res.jsonObject
+        val obj = res.requireObject("initialize")
         (obj["error"] as? JsonObject)?.let {
             throw BridgeException(it["message"]?.jsonPrimitive?.content ?: "initialize 失败", "RPC_ERROR")
         }
@@ -507,6 +523,7 @@ class McpClient(
             put("params", buildJsonObject { })
         })
         ready = true
+        epoch++ // 标记一次成功握手，供 404 并发重试去重
         // `post` returns the whole JSON-RPC envelope ({"id":…,"result":…}), so unwrap `result`.
         return result ?: JsonPrimitive("")
     }
@@ -526,10 +543,10 @@ class McpClient(
         val result = rpc("tools/call", buildJsonObject {
             put("name", name)
             put("arguments", args)
-        }, timeoutMs).jsonObject
+        }, timeoutMs).requireObject("tools/call")
 
         val contents = (result["content"] as? JsonArray)?.mapNotNull { el ->
-            val c = el.jsonObject
+            val c = el as? JsonObject ?: return@mapNotNull null
             McpContent(
                 type = c["type"]?.jsonPrimitive?.content ?: "",
                 text = c["text"]?.jsonPrimitive?.contentOrNullSafe(),
@@ -655,7 +672,8 @@ class McpClient(
             put("maxDepth", safeDepth)
             put("visibleOnly", visibleOnly)
         }, timeoutMs = timeoutMs)
-        return json.parseToJsonElement(r.text).jsonObject
+        return runCatching { json.parseToJsonElement(r.text) }.getOrNull()?.requireObject("ui_dump")
+            ?: throw BridgeException("ui_dump 返回内容不是合法 JSON", "BAD_RESPONSE")
     }
 
     suspend fun uiDumpText(maxNodes: Int = 120, maxDepth: Int = 20): String =
@@ -701,7 +719,7 @@ class McpClient(
                 put("quality", quality)
                 put("maxWidth", maxWidth)
             })
-        }, timeoutMs = 20_000).jsonObject
+        }, timeoutMs = 20_000).requireObject("screen_capture")
 
         val contents = result["content"] as? JsonArray ?: JsonArray(emptyList())
         val textPart = contents.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNullSafe() }.joinToString("\n")
@@ -893,6 +911,13 @@ private fun classifyToolError(tool: String, text: String): BridgeException {
 
 private fun JsonPrimitive.contentOrNullSafe(): String? = contentOrNull
 
+/**
+ * 服务端字段类型不符时抛可分类的 BridgeException，而不是 IllegalArgumentException
+ * 冒泡到全局异常处理器变成无法恢复的「内部错误」。
+ */
+private fun JsonElement.requireObject(what: String): JsonObject =
+    this as? JsonObject ?: throw BridgeException("MCP $what 返回类型异常（期望对象）", "BAD_RESPONSE")
+
 /** Builds a selector object from a by/value pair, mirroring the picker's output. */
 fun selectorJson(by: String, value: String): JsonObject = buildJsonObject { put(by, value) }
 
@@ -917,8 +942,8 @@ class SseAccumulator(initialCapacity: Int = 8 * 1024) {
     private var data = ByteArray(initialCapacity)
     private var size = 0
 
-    /** Appends [length] bytes from [chunk]; returns the first complete payload, if any. */
-    fun feed(chunk: ByteArray, length: Int = chunk.size): String? {
+    /** Appends [length] bytes from [chunk]; true when a new frame boundary may have appeared. */
+    private fun append(chunk: ByteArray, length: Int): Boolean {
         val need = size + length
         if (need > MAX_BYTES) throw BridgeException("SSE 响应超过 ${MAX_BYTES / 1024 / 1024}MB 上限，已中止", "RESPONSE_TOO_LARGE")
         if (need > data.size) data = data.copyOf(maxOf(data.size * 2, need))
@@ -927,15 +952,24 @@ class SseAccumulator(initialCapacity: Int = 8 * 1024) {
         size = need
         // L2: only re-scan when a frame boundary may have appeared in the new bytes (with 2-byte overlap for split `\n\r` + `\n` frames). Avoids O(n^2) on screenshot-sized base64 streams.
         val scanFrom = (oldSize - 2).coerceAtLeast(0)
-        var boundary = false
         for (i in scanFrom until size - 1) {
             val b = data[i]
-            if (b == LF && (data[i + 1] == LF || (data[i + 1] == CR && i + 2 < size && data[i + 2] == LF))) {
-                boundary = true; break
-            }
+            if (b == LF && (data[i + 1] == LF || (data[i + 1] == CR && i + 2 < size && data[i + 2] == LF))) return true
         }
-        return if (boundary) SseFrames.extractPayload(text()) else null
+        return false
     }
+
+    /** Appends [length] bytes from [chunk]; returns the first complete payload, if any. */
+    fun feed(chunk: ByteArray, length: Int = chunk.size): String? =
+        if (append(chunk, length)) SseFrames.extractPayload(text()) else null
+
+    /**
+     * Appends [length] bytes and returns the first complete answer frame (a JSON-RPC
+     * response carrying result or error), skipping notification frames and server
+     * requests that some implementations push before the actual reply.
+     */
+    fun feedAnswer(chunk: ByteArray, length: Int = chunk.size): String? =
+        if (append(chunk, length)) SseFrames.extractAnswer(text()) else null
 
     fun text(): String = data.decodeToString(0, size)
 
@@ -965,7 +999,10 @@ object SseFrames {
         for (rawLine in text.split(LF)) {
             val line = rawLine.trimEnd('\r')
             when {
-                line.startsWith("data:") -> data.append(line.removePrefix("data:").trim())
+                line.startsWith("data:") -> {
+                    if (data.isNotEmpty()) data.append(LF) // L5: multi-line data: joined by newline
+                    data.append(line.removePrefix("data:").trim())
+                }
                 // A blank line closes a frame; comments (`:`) and other fields are skipped.
                 line.isEmpty() && data.isNotEmpty() -> {
                     val candidate = data.toString()
@@ -977,6 +1014,40 @@ object SseFrames {
         // The stream may end mid-frame; still accept what was collected.
         val tail = data.toString()
         return if (tail.isNotEmpty() && isBalanced(tail)) tail else null
+    }
+
+    /**
+     * Returns the first complete frame that is a JSON-RPC *answer* (has `result` or `error`),
+     * skipping notification frames (no id / no result) and server requests. Notification frames
+     * are a valid SSE signal and must not be mistaken for a tool result.
+     */
+    fun extractAnswer(text: String): String? {
+        if (text.isBlank()) return null
+        val data = StringBuilder()
+        fun check(candidate: String): String? {
+            if (!isBalanced(candidate)) return null
+            val obj = runCatching { Json.parseToJsonElement(candidate) as? JsonObject }.getOrNull()
+                ?: return null
+            // A JSON-RPC answer always carries result or error; notifications / server requests don't.
+            return if (obj.containsKey("result") || obj.containsKey("error")) candidate else null
+        }
+        for (rawLine in text.split(LF)) {
+            val line = rawLine.trimEnd('\r')
+            when {
+                line.startsWith("data:") -> {
+                    if (data.isNotEmpty()) data.append(LF)
+                    data.append(line.removePrefix("data:").trim())
+                }
+                line.isEmpty() && data.isNotEmpty() -> {
+                    check(data.toString())?.let { return it }
+                    data.clear()
+                }
+            }
+        }
+        val tail = data.toString()
+        if (tail.isNotEmpty()) check(tail)?.let { return it }
+        // Nothing that looks like a result yet (only notifications so far) — keep reading.
+        return null
     }
 
     /** True when [text] is one complete JSON object (brace depth returns to zero outside strings). */
