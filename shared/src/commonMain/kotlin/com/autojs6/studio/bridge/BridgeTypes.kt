@@ -58,3 +58,8 @@ data class DeviceInfo(
 
 /** Current-foreground-window summary, used to detect screen changes before writing a selector. */
 data class WindowInfo(val packageName: String = "", val activityName: String = "")
+
+/** 目标设备屏幕像素尺寸；坐标手势按它换算，避免写死分辨率。 */
+data class ScreenSize(val width: Int = 0, val height: Int = 0) {
+    val usable: Boolean get() = width > 0 && height > 0
+}

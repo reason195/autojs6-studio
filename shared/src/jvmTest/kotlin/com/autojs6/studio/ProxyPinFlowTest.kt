@@ -132,6 +132,26 @@ class ProxyPinFlowTest {
     }
 
     @Test
+    fun `status uses the gateway and current ProxyPin schema`() = runBlocking {
+        val http = HttpClient(CIO)
+        try {
+            val bridge = ProxyPinBridge(http)
+            bridge.configure("http://127.0.0.1:9127/mcp")
+            val status = bridge.getProxyStatus(transport = McpTransport.LOCAL_BRIDGE, devMode = true)
+            assertTrue(status.ok)
+            assertTrue(status.isSynthetic)
+            val payload = status.data.jsonObject
+            assertEquals("true", payload["recording"].toString())
+            assertEquals("true", payload["sslInterception"].toString())
+            assertEquals("9099", payload["proxyPort"].toString())
+            assertEquals("1.0.0", (payload["mcpVersion"] as JsonPrimitive).content)
+            assertFalse(payload.containsKey("sslProxying"), "本地桥接应使用真实 MCP 字段名")
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test
     fun `gateway keeps long detail body when ProxyPin redaction override is used`() {
         val body = buildString {
             append("{\"token\":\"abc123secret\",\"data\":\"")
@@ -214,9 +234,26 @@ class ProxyPinFlowTest {
             val body = ProxyPinFlow.requestBody(detail.data)
             assertTrue(body != null && body.contains("taskId"), "合成详情请求体应可解析: $body")
 
+            // The local bridge must preserve the current mobile ProxyPin schema, so a
+            // project tested offline observes the same fields as a live capture session.
+            val status = call("get_proxy_status")
+            assertTrue(status.ok)
+            val statusPayload = status.data.jsonObject
+            assertEquals("9099", statusPayload["proxyPort"].toString())
+            assertEquals("true", statusPayload["sslInterception"].toString())
+            assertFalse(statusPayload.containsKey("sslProxying"), "不应再输出已废弃字段")
+            assertEquals("1.0.0", (statusPayload["mcpVersion"] as JsonPrimitive).content)
+
+            val sslList = call("get_ssl_proxying_list")
+            assertTrue(sslList.ok)
+            val sslPayload = sslList.data.jsonObject
+            assertEquals("true", sslPayload["sslInterception"].toString())
+            assertTrue(sslPayload["blacklist"]?.jsonObject?.containsKey("domains") == true)
+            assertTrue(sslPayload["whitelist"]?.jsonObject?.containsKey("domains") == true)
+
             listOf(
-                "get_proxy_status", "list_histories", "search_flows", "get_flow_body",
-                "get_flow_messages", "get_ssl_proxying_list", "export_flow_curl"
+                "list_histories", "search_flows", "get_flow_body", "get_flow_messages",
+                "export_flow_curl"
             ).forEach { tool ->
                 val args = when (tool) {
                     "get_flow_body", "export_flow_curl" -> buildJsonObject { put("id", "flow_jr_001") }

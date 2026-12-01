@@ -170,17 +170,42 @@ import kotlinx.serialization.json.put
         }
     }
 
+    private fun proxyPinStatusSummary(payload: JsonElement): String {
+        val status = payload as? JsonObject ?: return "运行状态格式异常"
+        fun enabled(name: String): String = when ((status[name] as? JsonPrimitive)?.booleanOrNull) {
+            true -> "开"
+            false -> "关"
+            null -> "未知"
+        }
+        fun value(name: String): String = (status[name] as? JsonPrimitive)?.contentOrNull ?: "未知"
+        return buildString {
+            append("录制：${enabled("recording")}｜HTTPS 解密：${enabled("sslInterception")}｜代理：${value("proxyPort")}｜缓冲：${value("bufferedFlows")}")
+            val version = (status["mcpVersion"] as? JsonPrimitive)?.contentOrNull
+            if (!version.isNullOrBlank()) append("｜MCP：$version")
+        }
+    }
+
     fun StudioState.fetchProxyPinTraffic() {
         if (aiBusy) return
         scope.launch {
             aiBusy = true
             aiStatusMsg = "正在连接 ProxyPin MCP 并拉取流量…"
+            trafficStatus = "正在读取 ProxyPin 运行状态与抓包…"
             try {
                 val effectiveTransport = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
                     McpTransport.HTTP_JSONRPC
                 } else mcpTransport
                 if (effectiveTransport == McpTransport.HTTP_JSONRPC) {
                     proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
+                }
+                // 状态诊断不应阻断抓包：服务端可能只暴露 list_flows，仍可安全读取并脱敏。
+                val statusResp = withContext(Dispatchers.Default) {
+                    proxyPin.getProxyStatus(transport = effectiveTransport, devMode = devMode)
+                }
+                val statusSummary = if (statusResp.ok) {
+                    proxyPinStatusSummary(statusResp.data)
+                } else {
+                    "运行状态暂不可读"
                 }
                 val resp = withContext(Dispatchers.Default) {
                     proxyPin.listHttpFlows(
@@ -192,15 +217,19 @@ import kotlinx.serialization.json.put
                 }
                 if (!resp.ok) {
                     // listHttpFlows 内部已处理 list_flows → list_http_flows 的老版本回退，这里不再重复请求。
+                    // 列表失败时不保留旧抓包；状态摘要仍可帮助判断是否是录制或 HTTPS 解密配置问题。
                     clearTrafficCapture()
-                    aiStatusMsg = "ProxyPin 拉取失败：${resp.errorMessage}"
+                    trafficStatus = statusSummary
+                    aiStatusMsg = "$statusSummary；ProxyPin 拉取失败：${resp.errorMessage}"
                     toast(aiStatusMsg)
                 } else {
                     val report = resp.redactionReport ?: Redaction.redactTrafficPayload(resp.data)
                     lastTrafficReport = report
                     lastTrafficIsSynthetic = resp.isSynthetic
                     val tag = if (resp.isSynthetic) "【合成数据】" else ""
-                    aiStatusMsg = "${tag}已获取并脱敏（${resp.latencyMs}ms）：屏蔽键 ${report.stats.redactedKeyCount}，掩码 ${report.stats.maskedPatternCount}"
+                    val loaded = ((resp.data as? JsonObject)?.get("flows") as? JsonArray)?.size ?: 0
+                    trafficStatus = "$statusSummary；已载入 $loaded 条流量"
+                    aiStatusMsg = "${tag}$trafficStatus 并脱敏（${resp.latencyMs}ms）：屏蔽键 ${report.stats.redactedKeyCount}，掩码 ${report.stats.maskedPatternCount}"
                     toast("${tag}ProxyPin 流量已脱敏载入")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -215,6 +244,7 @@ import kotlinx.serialization.json.put
                 } else {
                     aiStatusMsg = "ProxyPin 拉取失败：$msg"
                 }
+                trafficStatus = aiStatusMsg
                 toast(aiStatusMsg)
             } finally {
                 aiBusy = false

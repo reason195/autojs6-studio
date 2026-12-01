@@ -777,4 +777,189 @@ class P2FixesTest {
             second.dispose()
         }
     }
+
+    /**
+     * 最近任务卡片标题解析：真机 ui_find 返回的 nodes 每项都带 text，卡片 FrameLayout 的
+     * desc 即应用名。验证只取非空标题、顺序保持，并且 clickRecentTask 走 desc 选择器。
+     */
+    @Test
+    fun recentTaskTitlesParseLiveUiFindShapeAndClickUsesDescSelector() {
+        val calls = Collections.synchronizedList(mutableListOf<Pair<String, JsonObject>>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/mcp") { ex ->
+            val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+            val req = Json.parseToJsonElement(body).jsonObject
+            val method = (req["method"] as? JsonPrimitive)?.content.orEmpty()
+            val id = req["id"] ?: JsonPrimitive(1)
+            fun send(obj: JsonObject) {
+                val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.set("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            when (method) {
+                "initialize" -> send(buildJsonObject {
+                    put("jsonrpc", "2.0"); put("id", id)
+                    put("result", buildJsonObject {
+                        put("protocolVersion", "2024-11-05")
+                        put("capabilities", buildJsonObject { })
+                    })
+                })
+                "notifications/initialized" -> ex.sendResponseHeaders(202, -1)
+                "tools/call" -> {
+                    val params = req["params"]!!.jsonObject
+                    val name = (params["name"] as? JsonPrimitive)?.content.orEmpty()
+                    val args = (params["arguments"] as? JsonObject) ?: JsonObject(emptyMap())
+                    calls.add(name to args)
+                    val text = when (name) {
+                        "ui_find" -> buildJsonObject {
+                            put("selector", args["selector"] ?: JsonObject(emptyMap()))
+                            put("count", 3); put("returned", 3); put("truncated", false)
+                            put("nodes", kotlinx.serialization.json.JsonArray(listOf(
+                                buildJsonObject {
+                                    put("className", "android.widget.TextView")
+                                    put("text", "京东金融")
+                                    put("id", McpClient.RECENT_TASK_TITLE_VIEW_ID)
+                                },
+                                buildJsonObject {
+                                    put("className", "android.widget.TextView")
+                                    put("text", "")
+                                },
+                                buildJsonObject { put("text", "Edge") },
+                                buildJsonObject { put("text", "   ") },
+                                buildJsonObject { put("text", "aShell You") }
+                            )))
+                        }
+                        "ui_click" -> buildJsonObject { put("action", "click"); put("performed", true); put("via", "selector") }
+                        else -> buildJsonObject { put("ok", true) }
+                    }
+                    send(buildJsonObject {
+                        put("jsonrpc", "2.0"); put("id", id)
+                        put("result", buildJsonObject {
+                            put("content", kotlinx.serialization.json.JsonArray(listOf(
+                                buildJsonObject { put("type", "text"); put("text", text.toString()) }
+                            )))
+                        })
+                    })
+                }
+                else -> send(buildJsonObject {
+                    put("jsonrpc", "2.0"); put("id", id)
+                    put("error", buildJsonObject { put("code", -32601); put("message", "unknown method") })
+                })
+            }
+            ex.close()
+        }
+        server.start()
+        val http = HttpClient(CIO) { install(HttpTimeout) }
+        try {
+            val client = McpClient(http)
+            client.setUrl("http://127.0.0.1:${server.address.port}/mcp")
+            runBlocking {
+                client.initialize()
+                val titles = client.recentTaskTitles()
+                assertEquals(listOf("京东金融", "Edge", "aShell You"), titles)
+                client.clickRecentTask("Edge")
+            }
+            val find = calls.first { it.first == "ui_find" }.second
+            assertEquals(McpClient.RECENT_TASK_TITLE_VIEW_ID, (find["selector"] as JsonObject)["id"].let { (it as JsonPrimitive).content })
+            val click = calls.first { it.first == "ui_click" }.second
+            assertEquals("Edge", (click["selector"] as JsonObject)["desc"].let { (it as JsonPrimitive).content })
+        } finally {
+            http.close()
+            server.stop(0)
+        }
+    }
+
+    /**
+     * 纵向滚动走真实手势，而不是 ui_scroll。
+     *
+     * 真机上 ui_scroll 有两个坑：不指定节点时挑到顶部横向标签条/ViewPager，纵向指令变成
+     * 左右切标签；指定 WebView 又常常回报成功但页面不动。这里锁定手势方案：坐标来自目标
+     * 设备真实分辨率，落点在内容区中部，下滑从下往上、上滑从上往下。
+     */
+    @Test
+    fun verticalScrollUsesGestureInContentAreaWithTargetScreenSize() {
+        val calls = Collections.synchronizedList(mutableListOf<Pair<String, JsonObject>>())
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/mcp") { ex ->
+            val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+            val req = Json.parseToJsonElement(body).jsonObject
+            val method = (req["method"] as? JsonPrimitive)?.content.orEmpty()
+            val id = req["id"] ?: JsonPrimitive(1)
+            fun send(obj: JsonObject) {
+                val bytes = obj.toString().toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.set("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            when (method) {
+                "initialize" -> send(buildJsonObject {
+                    put("jsonrpc", "2.0"); put("id", id)
+                    put("result", buildJsonObject {
+                        put("protocolVersion", "2024-11-05")
+                        put("capabilities", buildJsonObject { })
+                    })
+                })
+                "notifications/initialized" -> ex.sendResponseHeaders(202, -1)
+                "tools/call" -> {
+                    val params = req["params"]!!.jsonObject
+                    val name = (params["name"] as? JsonPrimitive)?.content.orEmpty()
+                    val args = (params["arguments"] as? JsonObject) ?: JsonObject(emptyMap())
+                    calls.add(name to args)
+                    val text = when (name) {
+                        // 目标设备：1080x2400 竖屏
+                        "screen_state" -> buildJsonObject {
+                            put("screenOn", true); put("width", 1080); put("height", 2400)
+                            put("orientation", "portrait")
+                        }
+                        "ui_swipe" -> buildJsonObject { put("action", "swipe"); put("performed", true) }
+                        else -> buildJsonObject { put("ok", true) }
+                    }
+                    send(buildJsonObject {
+                        put("jsonrpc", "2.0"); put("id", id)
+                        put("result", buildJsonObject {
+                            put("content", kotlinx.serialization.json.JsonArray(listOf(
+                                buildJsonObject { put("type", "text"); put("text", text.toString()) }
+                            )))
+                        })
+                    })
+                }
+                else -> send(buildJsonObject {
+                    put("jsonrpc", "2.0"); put("id", id)
+                    put("error", buildJsonObject { put("code", -32601); put("message", "unknown method") })
+                })
+            }
+            ex.close()
+        }
+        server.start()
+        val http = HttpClient(CIO) { install(HttpTimeout) }
+        try {
+            val client = McpClient(http)
+            client.setUrl("http://127.0.0.1:${server.address.port}/mcp")
+            runBlocking {
+                client.initialize()
+                client.scrollPageVertically(scrollDown = true)
+                client.scrollPageVertically(scrollDown = false)
+            }
+            val swipes = calls.filter { it.first == "ui_swipe" }.map { it.second }
+            assertEquals(2, swipes.size, "上下滑都应走手势，不应调用 ui_scroll")
+            assertEquals(0, calls.count { it.first == "ui_scroll" }, "手势方案不应再调 ui_scroll")
+
+            fun int(o: JsonObject, k: String) = (o[k] as JsonPrimitive).content.toInt()
+            val down = swipes[0]
+            val up = swipes[1]
+            // 下滑：手指从下往上，页面内容向上走
+            assertTrue(int(down, "y1") > int(down, "y2"), "下滑应从下往上滑")
+            // 上滑：反过来
+            assertTrue(int(up, "y1") < int(up, "y2"), "上滑应从上往下滑")
+            // 横向坐标固定在屏幕中线，纵向落在内容区，不会碰到顶部标签栏
+            assertEquals(540, int(down, "x1"))
+            assertEquals(540, int(down, "x2"))
+            assertEquals((2400 * 0.32).toInt(), int(down, "y2"))
+            assertEquals((2400 * 0.72).toInt(), int(down, "y1"))
+        } finally {
+            http.close()
+            server.stop(0)
+        }
+    }
 }

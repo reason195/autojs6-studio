@@ -339,6 +339,9 @@ class StudioState(
         internal set
     var proxyPinToolSchemas by mutableStateOf<Map<String, JsonObject>>(emptyMap())
         internal set
+    /** ProxyPin 工具清单拉取失败的原因；为空表示上次拉取成功或还没拉过。 */
+    var proxyPinToolsError by mutableStateOf("")
+        internal set
     var deviceToolParamValues by mutableStateOf<Map<String, String>>(emptyMap())
     var deviceToolNameDraft by mutableStateOf("")
     var deviceToolArgsDraft by mutableStateOf("{}")
@@ -372,6 +375,29 @@ class StudioState(
     var appQuery by mutableStateOf("")
     var appsLoading by mutableStateOf(false)
         internal set
+    /** 快捷控制条的执行状态；与分步搭建分离，避免一次手势锁住脚本生成流程。 */
+    var quickControlBusy by mutableStateOf(false)
+        internal set
+    var quickControlStatus by mutableStateOf("准备就绪：连接设备后可读取前台应用并执行手势")
+        internal set
+    var quickControlForeground by mutableStateOf("")
+        internal set
+    /** 系统最近任务面板里读到的后台任务标题（应用名），供「切换 App」直接点选。 */
+    var quickRecentTasks by mutableStateOf<List<String>>(emptyList())
+        internal set
+    /** 最近任务面板是否已在目标设备上打开；关闭后清空任务列表避免点到过期卡片。 */
+    var quickRecentsOpen by mutableStateOf(false)
+        internal set
+    /**
+     * 悬浮控制条开关。宿主（Android）注入 [onFloatingBarToggle] 后才有意义：
+     * 悬浮条浮在别的 App 上面，才能在看着目标设备时继续按返回/滑动。
+     */
+    var floatingBarOn by mutableStateOf(false)
+        internal set
+    var floatingBarStatus by mutableStateOf("")
+        internal set
+    /** 宿主机注入的回调；返回 false 表示没有悬浮窗权限或平台不支持。 */
+    var onFloatingBarToggle: ((Boolean) -> Unit)? = null
     var autoBusy by mutableStateOf(false)
         internal set
     var autoStatus by mutableStateOf("")
@@ -597,6 +623,12 @@ class StudioState(
             statusHint = it
             toast(it)
         }
+
+        // 打开即探活：顶栏状态、工具清单都直接可用，不用先跑一趟「连接」页点按钮。
+        // 只在有真实桥接地址时做，避免首次安装拿占位地址空转。
+        if (bridgeUrl.isNotBlank()) connectDevice()
+        // ProxyPin 同样自动探活：抓包工具和 AutoJs6 工具并列在「工具」页，不该一个自动一个手动。
+        if (proxyPinUrl.isNotBlank()) testProxyPinConnection()
         platform.setWindowTitle("AutoJs6 Studio · ${repo.current.name}")
     }
 

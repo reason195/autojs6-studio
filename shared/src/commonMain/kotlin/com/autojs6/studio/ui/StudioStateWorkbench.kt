@@ -106,6 +106,197 @@ import kotlinx.serialization.json.put
         }
     }
 
+    /** 快捷控制：刷新当前前台窗口，仅读取包名与活动名，不抓取页面内容。 */
+    fun StudioState.refreshQuickControlForeground() {
+        if (quickControlBusy) return
+        scope.launch {
+            quickControlBusy = true
+            quickControlStatus = "正在读取当前前台应用…"
+            try {
+                applyBridgeConfig()
+                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
+                quickControlForeground = listOf(win.packageName, win.activityName)
+                    .filter { it.isNotBlank() }.joinToString("\n")
+                quickControlStatus = if (quickControlForeground.isBlank()) "未读取到前台应用，请确认无障碍服务已启用" else "已读取当前前台应用"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                quickControlStatus = "读取前台应用失败：${e.message}"
+            } finally {
+                quickControlBusy = false
+            }
+        }
+    }
+
+    /** 快捷控制条统一执行入口：系统键和滚动调用都完成后再刷新前台应用标识。 */
+    private fun StudioState.runQuickControl(label: String, action: suspend () -> Unit) {
+        if (quickControlBusy) return
+        scope.launch {
+            quickControlBusy = true
+            quickControlStatus = "正在执行：$label…"
+            try {
+                applyBridgeConfig()
+                withContext(Dispatchers.Default) { action() }
+                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
+                quickControlForeground = listOf(win.packageName, win.activityName)
+                    .filter { it.isNotBlank() }.joinToString("\n")
+                quickControlStatus = "已执行：$label"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                quickControlStatus = "$label 失败：${e.message}"
+            } finally {
+                quickControlBusy = false
+            }
+        }
+    }
+
+    fun StudioState.quickPressKey(key: String, label: String) =
+        runQuickControl(label) { bridge.uiPressKey(key) }
+
+    /**
+     * 上滑/下滑 = 纵向滚动当前页面。必须先挑纵向容器再滚：
+     * ui_scroll 不指定目标会选到顶部横向标签栏，把纵向指令变成左右切标签。
+     */
+    fun StudioState.quickScroll(scrollDown: Boolean, label: String) =
+        runQuickControl(label) { bridge.scrollPageVertically(scrollDown) }
+
+    /**
+     * 开/关悬浮控制条。悬浮条由 Android 宿主实现（需要 SYSTEM_ALERT_WINDOW），
+     * shared 只负责开关状态与人话提示；桌面端没有这个能力就明确说一句。
+     */
+    fun StudioState.setFloatingBar(on: Boolean) {
+        val cb = onFloatingBarToggle
+        if (cb == null) {
+            floatingBarStatus = "当前平台不支持悬浮控制条"
+            floatingBarOn = false
+            return
+        }
+        runCatching { cb(on) }
+            .onSuccess {
+                floatingBarOn = on
+                floatingBarStatus = if (on) "悬浮条已开启：切到别的 App 也能控制目标设备" else "悬浮条已关闭"
+            }
+            .onFailure {
+                floatingBarOn = false
+                floatingBarStatus = "悬浮条开启失败：${it.message}"
+            }
+    }
+
+    /**
+     * 读最近任务标题并容忍启动器重排。打开面板或横向滚动后，ColorOS 启动器会把卡片
+     * 重新布局几百毫秒，期间 ui_find 可能返回空——不是真的没有任务，所以要重试。
+     */
+    private suspend fun com.autojs6.studio.bridge.McpClient.readRecentTitlesWithRetry(
+        attempts: Int = 6,
+        gapMs: Long = 300
+    ): List<String> {
+        repeat(attempts) {
+            val titles = recentTaskTitles()
+            if (titles.isNotEmpty()) return titles
+            delay(gapMs)
+        }
+        return emptyList()
+    }
+
+    /**
+     * 打开系统最近任务面板并读取其中的任务标题。
+     * 面板由启动器承载，过渡动画期间 ui_dump 会丢卡片，所以先等面板稳定再用 ui_find 读。
+     */
+    fun StudioState.openQuickRecents() {
+        if (quickControlBusy) return
+        scope.launch {
+            quickControlBusy = true
+            quickControlStatus = "正在打开最近任务…"
+            try {
+                applyBridgeConfig()
+                if (!quickRecentsOpen) {
+                    withContext(Dispatchers.Default) { bridge.uiPressKey("recents") }
+                    quickRecentsOpen = true
+                }
+                val titles = withContext(Dispatchers.Default) { bridge.readRecentTitlesWithRetry() }
+                quickRecentTasks = titles
+                quickControlStatus = if (titles.isEmpty()) {
+                    "最近任务面板已打开，但没读到任务卡片；可用「◀」「▶」滑动选择后点屏幕"
+                } else {
+                    "已读取 ${titles.size} 个后台任务，点名称切换"
+                }
+                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
+                quickControlForeground = listOf(win.packageName, win.activityName)
+                    .filter { it.isNotBlank() }.joinToString("\n")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                quickControlStatus = "打开最近任务失败：${e.message}"
+            } finally {
+                quickControlBusy = false
+            }
+        }
+    }
+
+    /** 在最近任务面板里左右滚动一屏；面板未打开时先打开，保证滑动作用在正确的控件上。 */
+    fun StudioState.scrollQuickRecents(direction: String) {
+        if (quickControlBusy) return
+        if (!quickRecentsOpen) { openQuickRecents(); return }
+        scope.launch {
+            quickControlBusy = true
+            quickControlStatus = "正在滑动最近任务…"
+            try {
+                applyBridgeConfig()
+                withContext(Dispatchers.Default) { bridge.uiScroll(direction) }
+                val titles = withContext(Dispatchers.Default) { bridge.readRecentTitlesWithRetry() }
+                // 读不到就保留上一次的列表，别把用户刚看到的候选清空。
+                if (titles.isNotEmpty()) quickRecentTasks = titles
+                quickControlStatus = if (titles.isEmpty()) {
+                    "已滑动；任务列表沿用上一次读取结果"
+                } else {
+                    "已滑动，共 ${titles.size} 个后台任务"
+                }
+                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
+                quickControlForeground = listOf(win.packageName, win.activityName)
+                    .filter { it.isNotBlank() }.joinToString("\n")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                quickControlStatus = "滑动最近任务失败：${e.message}"
+            } finally {
+                quickControlBusy = false
+            }
+        }
+    }
+
+    /** 点选最近任务卡片切回该应用；面板关闭后清空任务列表，避免继续点到过期卡片。 */
+    fun StudioState.pickQuickRecentTask(title: String) {
+        if (quickControlBusy) return
+        scope.launch {
+            quickControlBusy = true
+            quickControlStatus = "正在切换到 $title…"
+            try {
+                applyBridgeConfig()
+                withContext(Dispatchers.Default) { bridge.clickRecentTask(title) }
+                quickRecentsOpen = false
+                quickRecentTasks = emptyList()
+                delay(600)
+                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
+                quickControlForeground = listOf(win.packageName, win.activityName)
+                    .filter { it.isNotBlank() }.joinToString("\n")
+                quickControlStatus = "已切换到 $title"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                quickControlStatus = "切换到 $title 失败：${e.message}"
+            } finally {
+                quickControlBusy = false
+            }
+        }
+    }
+
+    /** 宿主在真正拉起悬浮条之后回写状态（例如刚拿到悬浮窗权限）。 */
+    fun StudioState.markFloatingBarRunning(on: Boolean, note: String) {
+        floatingBarOn = on
+        floatingBarStatus = note
+    }
+
     /** AI 深链直达：用 am start 拉起深链/URL 到目标 App，一步到位。 */
     fun StudioState.stepperDeepLink(url: String) {
         val link = url.trim()
@@ -409,7 +600,10 @@ import kotlinx.serialization.json.put
                 deviceToolSchemas = schemas
                 deviceToolParamValues = emptyMap()
                 if (deviceToolNameDraft.isBlank()) deviceToolNameDraft = deviceToolNames.firstOrNull().orEmpty()
-                // ProxyPin 工具（43 个）：单独取一份，供「工具」页第二个分组
+                // ProxyPin 工具（43 个）：单独取一份，供「工具」页第二个分组。
+                // 失败原因必须留下来：以前静默吞掉，界面上只显示「ProxyPin 工具（0）」，
+                // 看不出是没配置、没联网还是被网关拦了。
+                proxyPinToolsError = ""
                 runCatching {
                     val pNames = mutableListOf<String>()
                     val pDescs = LinkedHashMap<String, String>()
@@ -431,7 +625,11 @@ import kotlinx.serialization.json.put
                                 args = buildJsonObject { if (!pc.isNullOrBlank()) put("cursor", pc) }
                             )
                         )
-                        if (!pr.ok) break
+                        if (!pr.ok) {
+                            proxyPinToolsError = pr.errorMessage?.takeIf { it.isNotBlank() }
+                                ?: "ProxyPin 工具清单读取失败（${pr.errorKind?.id ?: "unknown"}）"
+                            break
+                        }
                         val po = pr.data as? JsonObject
                         (po?.get("tools") as? JsonArray)?.forEach { el ->
                             val jo = el as? JsonObject ?: return@forEach
@@ -446,7 +644,11 @@ import kotlinx.serialization.json.put
                         proxyPinToolNames = pNames
                         proxyPinToolDescriptions = pDescs
                         proxyPinToolSchemas = pSchemas
+                    } else if (proxyPinToolsError.isBlank()) {
+                        proxyPinToolsError = "ProxyPin 已连接，但没有返回工具清单"
                     }
+                }.onFailure {
+                    proxyPinToolsError = "ProxyPin 工具清单读取异常：${it.message}"
                 }
                 deviceToolsText = when {
                     lastError != null && all.isEmpty() -> "读取工具清单失败：$lastError"

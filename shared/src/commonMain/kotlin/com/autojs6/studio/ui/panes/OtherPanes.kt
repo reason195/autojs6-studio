@@ -279,11 +279,18 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
     val tab = state.deviceTab
     val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
 
+    // 进入任一子页先自动探活：连上了就直接展示内容，不再让用户先看一条「未连接」横幅。
+    // 顶栏左上角已经常驻连接状态，这里只负责「进来就能用」。
+    LaunchedEffect(tab) {
+        if (tab != "connect" && !connected) state.connectDevice()
+    }
+
     Column(modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
-        // 打开即见全部标签页，不再折叠；按使用逻辑排序：连接 → 一键上手 → 工具
+        // 按使用逻辑排序：连接 → 快捷控制 → 分步搭建 → 工具。
         SectionTabs(
             tabs = listOf(
                 "connect" to "连接",
+                "control" to "快捷控制",
                 "guide" to "分步搭建",
                 "tools" to "工具"
             ),
@@ -292,73 +299,30 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(10.dp))
 
-        // 没连真机时：工具页确实没内容，拦下来提示去连接。但「一键上手」里
-        // 有「一键自检」可以现场探活并给人话提示，所以允许进入，不整页灰掉。
-        if (tab != "connect" && tab != "guide" && !connected) {
-            Surface(
-                color = P.panelAlt,
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, P.warn)
+        // 自动探活失败才提示，且只占一行；连接状态本身由顶栏负责，这里不重复占地方。
+        if (tab != "connect" && !connected && state.deviceStatusLevel == "err") {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "还没有连接真机：先点上方「连接」标签连上 AutoJs6，这里才有内容。",
-                        fontSize = 10.5.sp, color = P.warn, modifier = Modifier.weight(1f)
-                    )
-                    SmallButton("去连接", primary = true) { state.deviceTab = "connect" }
-                }
+                Text(
+                    "真机未连上，内容不可用",
+                    fontSize = 10.sp, color = P.warn, modifier = Modifier.weight(1f)
+                )
+                SmallButton("去连接", primary = true) { state.deviceTab = "connect" }
             }
-            Spacer(Modifier.height(10.dp))
-            return@Column
         }
 
         when (tab) {
+            "control" -> DeviceQuickControlPane(state)
             "guide" -> {
         // ── 脚本工作台：选 App → 启动 → 识别节点 → 点击循环 / 插模块动作 → 生成 ──
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
-            // 1. 连接状态条：已连接 → 绿勾 + 设备名；未连接 → 引导去连接
-            if (connected) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .background(P.ok.copy(alpha = 0.10f))
-                        .border(1.dp, P.ok.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(Modifier.size(20.dp).clip(RoundedCornerShape(10.dp)).background(P.ok), contentAlignment = Alignment.Center) {
-                        Text("✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = P.onAccent)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("真机已连接", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.ok)
-                        Text(state.deviceInfo?.label?.substringBefore('(')?.trim().orEmpty().ifBlank { "AutoJs6 已就绪" },
-                            fontSize = 10.sp, color = P.ok.copy(alpha = 0.8f), maxLines = 1)
-                    }
-                }
-            } else {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .background(P.warn.copy(alpha = 0.10f))
-                        .border(1.dp, P.warn.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(Modifier.size(20.dp).clip(RoundedCornerShape(10.dp)).background(P.warn), contentAlignment = Alignment.Center) {
-                        Text("!", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = P.onAccent)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("还没连接 AutoJs6", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.warn)
-                        Text("先到「连接」页加载手机上的 MCP Server，工具就是全自动的。", fontSize = 10.sp, color = P.warn.copy(alpha = 0.85f), maxLines = 2)
-                    }
-                    SmallButton("去连接", primary = true) { state.deviceTab = "connect" }
-                }
-            }
+            // 连接状态由顶栏左上角常驻显示，这里不再重复一条横幅。
+            // 控制条留在搭建流程内：识别、点击和记录步骤时，不必离开这个页面。
+            if (connected) InlineStepControlStrip(state)
 
             // 2. 目标 App 卡：从已装应用选启动 / AI 深链直达
             Card(
@@ -640,11 +604,6 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallButton("▶ 生成脚本", primary = true) { state.stepperGenerateAndClose() }
-                    SmallButton("去运行") {
-                        state.closeOverlay()
-                        state.mobileSheet = com.autojs6.studio.ui.MobileSheet.PANE
-                        state.showPane(com.autojs6.studio.ui.Pane.RUN)
-                    }
                 }
                 Text(
                     "生成 = 自动拼成「启动 → 等节点 → 点击 → … → 结束」脚本并载入工程；没有目标 App 时会先引导识别一次。",
@@ -652,9 +611,8 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                 )
             }
 
-            // 7. 快捷入口：自动生成（快速出一版）+ 录制（保留原能力）
+            // 7. 录制（保留原能力）；「自动挑按钮生成」已移除——随机挑一个按钮拼出来的脚本没有意义。
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallButton("⚡ 自动挑按钮生成") { state.autoOneClickStart() }
                 SmallButton("🎬 录制我的操作") { state.recorderStart() }
             }
             if (state.autoStatus.isNotBlank()) {
@@ -921,6 +879,12 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             }
                 "tools" -> {
                     androidx.compose.runtime.LaunchedEffect(Unit) { state.loadToolModules() }
+                    // 已连接就自动拉工具清单：不用再点一次「工具清单」才看到列表。
+                    androidx.compose.runtime.LaunchedEffect(connected) {
+                        if (connected && state.deviceToolNames.isEmpty() && !state.deviceToolRunning) {
+                            state.listDeviceTools()
+                        }
+                    }
                     Spacer(Modifier.height(2.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         SmallButton(if (state.deviceToolRunning) "加载中…" else "工具清单", primary = state.deviceToolNames.isEmpty()) { state.listDeviceTools() }
@@ -929,6 +893,22 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                                 (if (state.proxyPinToolNames.isNotEmpty()) "、" + state.proxyPinToolNames.size + " 个 ProxyPin 工具" else ""),
                             fontSize = 9.5.sp, color = P.ok
                         )
+                    }
+                    // ProxyPin 的连接状态与失败原因直接摆在这里：抓包工具和真机工具是并列来源，
+                    // 只显示「ProxyPin 工具（0）」等于没说清到底哪一步没成。
+                    if (state.proxyPinTestStatus.isNotBlank()) {
+                        Text(
+                            "ProxyPin：${state.proxyPinTestStatus}",
+                            fontSize = 9.sp,
+                            color = when (state.proxyPinTestLevel) {
+                                "ok" -> P.ok
+                                "err" -> P.warn
+                                else -> P.textDim
+                            }
+                        )
+                    }
+                    if (state.proxyPinToolsError.isNotBlank()) {
+                        Text("ProxyPin 工具：${state.proxyPinToolsError}", fontSize = 9.sp, color = P.warn)
                     }
                     if (state.deviceToolsText.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
@@ -1016,6 +996,173 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             }
 
 
+        }
+    }
+}
+
+/** 分步搭建页内联手势条；操作不离开当前工作流。 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun InlineStepControlStrip(state: StudioState) {
+    val active = state.quickControlBusy
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = P.panelAlt),
+        border = BorderStroke(1.dp, P.info.copy(alpha = 0.38f))
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("搭建过程中直接控制", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                    Text(
+                        state.quickControlForeground.ifBlank { "手势完成后会显示当前前台 App" },
+                        fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SmallButton(if (active) "处理中…" else "刷新") {
+                    if (!active) state.refreshQuickControlForeground()
+                }
+            }
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                SmallButton("← 返回", primary = true) { if (!active) { state.quickRecentsOpen = false; state.quickPressKey("back", "返回") } }
+                SmallButton("⌂ 主页") { if (!active) { state.quickRecentsOpen = false; state.quickPressKey("home", "主页") } }
+                SmallButton(if (state.quickRecentsOpen) "▣ 最近任务 ✓" else "▣ 最近任务") {
+                    if (!active) state.openQuickRecents()
+                }
+                SmallButton("⌄ 下滑") { if (!active) state.quickScroll(true, "页面下滑") }
+                SmallButton("⌃ 上滑") { if (!active) state.quickScroll(false, "页面上滑") }
+                SmallButton("通知") { if (!active) state.quickPressKey("notifications", "打开通知栏") }
+                SmallButton(if (state.floatingBarOn) "悬浮条 ✓" else "悬浮条") {
+                    state.setFloatingBar(!state.floatingBarOn)
+                }
+            }
+            // 最近任务面板打开后：左右滑动选卡片，点名称直接切回该应用。
+            if (state.quickRecentsOpen) {
+                androidx.compose.foundation.layout.FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    SmallButton("◀ 上一屏") { if (!active) state.scrollQuickRecents("left") }
+                    SmallButton("▶ 下一屏") { if (!active) state.scrollQuickRecents("right") }
+                    state.quickRecentTasks.forEach { title ->
+                        SmallButton(title) { if (!active) state.pickQuickRecentTask(title) }
+                    }
+                }
+                if (state.quickRecentTasks.isEmpty()) {
+                    Text("没读到任务卡片：点「◀」「▶」滑动后再试，或直接在屏幕上选择。", fontSize = 8.5.sp, color = P.warn)
+                }
+            }
+            if (state.quickControlStatus.isNotBlank()) {
+                Text(state.quickControlStatus, fontSize = 8.5.sp, color = if (state.quickControlStatus.contains("失败")) P.warn else P.info)
+            }
+        }
+    }
+}
+
+/** 已连接真机的日常操作面板：所有动作均走 AutoJs6 MCP，不依赖坐标脚本。 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun DeviceQuickControlPane(state: StudioState) {
+    val active = state.quickControlBusy
+    val foreground = state.quickControlForeground
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = P.panel),
+            border = BorderStroke(1.dp, P.accent.copy(alpha = 0.35f))
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("① 当前设备", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                        Text(
+                            foreground.ifBlank { "尚未读取；点右侧刷新确认前台 App" },
+                            fontSize = 9.5.sp, color = P.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    SmallButton(if (active) "处理中…" else "刷新") {
+                        if (!active) state.refreshQuickControlForeground()
+                    }
+                }
+                Text(state.quickControlStatus, fontSize = 9.5.sp, color = if (state.quickControlStatus.contains("失败")) P.warn else P.info)
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = P.panel),
+            border = BorderStroke(1.dp, P.info.copy(alpha = 0.35f))
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("② 手势条", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                Text("常用系统键与页面滚动；执行后会自动刷新前台应用标识。", fontSize = 9.5.sp, color = P.textDim)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmallButton("← 返回", primary = true) { if (!active) state.quickPressKey("back", "返回") }
+                    SmallButton("⌂ 主页") { if (!active) state.quickPressKey("home", "主页") }
+                    SmallButton("▣ 最近任务") { if (!active) state.quickPressKey("recents", "最近任务") }
+                    SmallButton("⌄ 下滑") { if (!active) state.quickScroll(true, "页面下滑") }
+                    SmallButton("⌃ 上滑") { if (!active) state.quickScroll(false, "页面上滑") }
+                    SmallButton("通知栏") { if (!active) state.quickPressKey("notifications", "打开通知栏") }
+                    SmallButton(if (state.floatingBarOn) "悬浮条 ✓" else "悬浮条") {
+                        state.setFloatingBar(!state.floatingBarOn)
+                    }
+                }
+                Text("上下滑是真实手势，落在页面内容区，不会误触顶部横向标签栏。", fontSize = 8.5.sp, color = P.textDim)
+                if (state.floatingBarStatus.isNotBlank()) {
+                    Text(
+                        state.floatingBarStatus, fontSize = 8.5.sp,
+                        color = if (state.floatingBarStatus.contains("失败") || state.floatingBarStatus.contains("需要")) P.warn else P.info
+                    )
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = P.panel),
+            border = BorderStroke(1.dp, P.ok.copy(alpha = 0.35f))
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("③ 切换 App（只在已打开的前台/后台任务之间）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                        Text("打开系统最近任务面板，左右滑动选卡片，点名称切回对应应用。", fontSize = 9.5.sp, color = P.textDim)
+                    }
+                    SmallButton(if (active) "处理中…" else if (state.quickRecentsOpen) "重新读取" else "打开最近任务", primary = true) {
+                        if (!active) state.openQuickRecents()
+                    }
+                }
+                if (state.quickRecentsOpen) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallButton("◀ 上一屏") { if (!active) state.scrollQuickRecents("left") }
+                        SmallButton("▶ 下一屏") { if (!active) state.scrollQuickRecents("right") }
+                    }
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        state.quickRecentTasks.forEach { title ->
+                            SmallButton(title) { if (!active) state.pickQuickRecentTask(title) }
+                        }
+                    }
+                    if (state.quickRecentTasks.isEmpty()) {
+                        Text("没读到任务卡片：点「◀」「▶」滑动后再试，或直接在屏幕上选择。", fontSize = 9.5.sp, color = P.warn)
+                    }
+                } else {
+                    Text("尚未打开最近任务面板。", fontSize = 9.5.sp, color = P.textDim)
+                }
+            }
         }
     }
 }
@@ -1368,9 +1515,11 @@ private fun ToolPickerCards(state: StudioState) {
     val names = (if (tab == "proxypin") state.proxyPinToolNames else state.deviceToolNames).filter(::match)
     if (names.isEmpty()) {
         Text(
-            if (tab == "proxypin") "该来源暂无工具：确认 ProxyPin 已在「连接」页配置且可达，再点「工具清单」。"
-            else "没有匹配的工具",
-            fontSize = 9.5.sp, color = P.textDim
+            if (tab == "proxypin") {
+                if (state.proxyPinToolsError.isNotBlank()) "ProxyPin 工具没取到：${state.proxyPinToolsError}"
+                else "该来源暂无工具：确认 ProxyPin 已在「连接」页配置且可达，再点「工具清单」。"
+            } else "没有匹配的工具",
+            fontSize = 9.5.sp, color = if (tab == "proxypin" && state.proxyPinToolsError.isNotBlank()) P.warn else P.textDim
         )
         return
     }

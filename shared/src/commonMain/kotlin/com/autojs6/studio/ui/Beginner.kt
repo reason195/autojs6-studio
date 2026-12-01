@@ -388,7 +388,7 @@ fun QuickStart(state: StudioState) {
                     title = "真机引导生成",
                     tag = if (connected) "真机已连接 · 直接开始" else "需要连接 AutoJs6",
                     hint = if (connected)
-                        "我读你真机当前页 → 自动生成「打开 App → 等按钮 → 点击」的脚本并试跑。"
+                        "我读你真机当前页，你挑要点的按钮，一步步记成脚本。"
                     else
                         "连上 AutoJs6 后，我自动采集屏幕：打开 App → 等按钮出现 → 点它 → 生成脚本。",
                     actionLabel = if (connected) "开始引导生成" else "去连接真机",
@@ -397,13 +397,8 @@ fun QuickStart(state: StudioState) {
                     iconSize = iconSize, iconShape = iconShape,
                     compact = compact, hintSize = hintSize, iconPad = iconPad,
                     onClick = {
-                        if (connected) {
-                            state.openFromQuickStart { state.autoOneClickStart() }
-                        } else {
-                            // 直达「一键上手」标签：连不连都直接看到主操作（未连时页内给连接指引），
-                            // 手机端顺带切到「面板」分栏，不落在编辑画布上。
-                            state.openFromQuickStart { state.openDeviceGuide() }
-                        }
+                        // 统一进分步搭建：由用户挑按钮，不再自动随机挑一个拼脚本。
+                        state.openFromQuickStart { state.openDeviceGuide() }
                     }
                 )
                 QuickStartCard(

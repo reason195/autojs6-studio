@@ -221,8 +221,6 @@ private fun TopBar(state: StudioState) {
                 HomeRound(state)
                 QuietTextAction("撤销") { state.undo() }
                 MoreMenu(state)
-                Spacer(Modifier.width(6.dp))
-                RunButton(state)
             }
         } else {
             Row(
@@ -283,8 +281,6 @@ private fun TopBar(state: StudioState) {
                 Spacer(Modifier.width(10.dp))
                 QuietTextAction("撤销") { state.undo() }
                 MoreMenu(state)
-                Spacer(Modifier.width(8.dp))
-                RunButton(state)
             }
         }
     }
@@ -298,31 +294,9 @@ private fun BrandMark() {
     ) { Text("A6", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Palette.onAccent) }
 }
 
-/** The one primary action: run, or stop while it runs. */
-@Composable
-private fun RunButton(state: StudioState, modifier: Modifier = Modifier) {
-    val running = state.running
-    Box(
-        modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (running) Palette.err else Palette.accent)
-            .clickable { if (running) state.stopRun() else state.run() }
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            if (running) "■ 停止" else "▶ 运行",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Palette.onAccent
-        )
-    }
-}
-
 /**
  * 顶栏常驻的「一键上手主页」入口（宽屏用文字版）：回到快速开始整页。
- * 用主题色描边胶囊，和 RunButton 一主一次形成视觉对偶。
+ * 用主题色描边胶囊，和「更多」形成一主一次。
  */
 @Composable
 private fun HomeEntry(state: StudioState) {
@@ -481,6 +455,12 @@ private fun MoreMenu(state: StudioState) {
                 ) {
                     item {
                         groupTitle("常用")
+                        // 运行/停止从顶栏移到这里：顶栏不再常驻一个「随便跑跑」的按钮，
+                        // 但能力保留，脚本改完仍能一键跑。
+                        menuItem(
+                            if (state.running) "停止运行" else "运行脚本",
+                            Icons.Filled.PlayArrow
+                        ) { open = false; if (state.running) state.stopRun() else state.run() }
                         menuItem("快速开始（选一条路）", Icons.Filled.PlayArrow) { open = false; state.openQuickStart() }
                         menuItem("保存", Icons.Filled.Done) { open = false; state.saveNow() }
                         menuItem("导出 JS", Icons.Filled.Share) { open = false; state.exportJs() }

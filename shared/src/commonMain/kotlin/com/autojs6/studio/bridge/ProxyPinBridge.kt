@@ -101,6 +101,27 @@ class ProxyPinBridge(
     }
 
     /**
+     * 读取 ProxyPin 运行状态。状态用于解释抓包为空的原因，不携带抓包正文，
+     * 但仍通过统一网关以复用 URL/DNS 校验、鉴权与响应错误映射。
+     */
+    suspend fun getProxyStatus(
+        transport: McpTransport = McpTransport.HTTP_JSONRPC,
+        devMode: Boolean = false
+    ): McpGatewayResponse = gateway.call(
+        CallMcpGatewayOptions(
+            serverId = McpServerId.PROXYPIN,
+            transport = transport,
+            endpointUrl = configuredUrl,
+            method = "tools/call",
+            toolName = "get_proxy_status",
+            args = buildJsonObject { },
+            allowLocal = configuredAllowLocal,
+            authToken = configuredToken,
+            devMode = devMode
+        )
+    )
+
+    /**
      * 读取抓包列表。参数与官方 `list_flows` 对齐：
      * [host]、[method]、[statusCode]、[keyword]（URL 关键字）、[sinceMs]、[offset] 分页、
      * [historyId]（读取已保存的历史会话）。

@@ -100,7 +100,45 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         SafBridge.detach(safHost)
+        if (StudioRuntime.state === vm.state) StudioRuntime.state = null
         super.onDestroy()
+    }
+
+    /** 已请求悬浮窗权限，等用户从系统授权页回来后再真正启动。 */
+    private var pendingFloatingBar = false
+
+    /**
+     * 开关悬浮控制条。
+     *
+     * 没有「显示在其他应用上层」权限时先跳授权页，并把状态回写成关闭，
+     * 避免界面上开关是开的、实际却没有悬浮条。
+     */
+    private fun applyFloatingBar(on: Boolean) {
+        if (!on) {
+            FloatingControlService.stop(this)
+            pendingFloatingBar = false
+            return
+        }
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            pendingFloatingBar = true
+            startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:$packageName")
+                )
+            )
+            throw IllegalStateException("需要「显示在其他应用上层」权限，已打开授权页，授权后会自动开启")
+        }
+        FloatingControlService.start(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingFloatingBar && android.provider.Settings.canDrawOverlays(this)) {
+            pendingFloatingBar = false
+            FloatingControlService.start(this)
+            vm.state.markFloatingBarRunning(true, "悬浮条已开启：切到别的 App 也能控制目标设备")
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,6 +146,9 @@ class MainActivity : ComponentActivity() {
         // 必须在 snapshotFlow 之外先创建 ViewModel：其 init 会写 Compose 状态，
         // 若首次访问发生在 snapshotFlow 的只读快照内会抛 IllegalStateException 导致闪退。
         val studioState = vm.state
+        // 悬浮控制条和 Activity 共用同一份状态：登记进来，服务才能读到桥接配置。
+        StudioRuntime.state = studioState
+        studioState.onFloatingBarToggle = { on -> applyFloatingBar(on) }
         // 保活只在一处管：随 autoBusy 统一启停。忙碌总由前台操作触发，此时启动前台服务不受后台限制。
         lifecycleScope.launch {
             snapshotFlow { studioState.autoBusy }.distinctUntilChanged().collect { busy ->

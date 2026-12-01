@@ -93,6 +93,8 @@ class McpClient(
 
     companion object {
         const val DEFAULT_PROTOCOL_VERSION = "2024-11-05"
+        /** OPLUS/ColorOS 启动器最近任务卡片标题的 resource id。 */
+        const val RECENT_TASK_TITLE_VIEW_ID = "com.android.launcher:id/oplus_task_header_title_view"
         private val PROTOCOL_VERSION_RE = Regex("""^\d{4}-\d{2}-\d{2}$""")
         private val CONTROL_CHAR_RE = Regex("[\\u0000-\\u001f\\u007f]")
 
@@ -740,6 +742,87 @@ class McpClient(
 
     suspend fun uiClickByDesc(value: String, timeoutMs: Long = 15_000): McpToolResult =
         uiClick(buildJsonObject { put("desc", value) }, timeoutMs = timeoutMs)
+
+    /** 执行一个无障碍系统动作；参数必须是 AutoJs6 支持的 back/home/recents/notifications/quick_settings。 */
+    suspend fun uiPressKey(key: String, timeoutMs: Long = 10_000): McpToolResult =
+        callTool("ui_press_key", buildJsonObject { put("key", key) }, timeoutMs)
+
+    /** 对当前首个可滚动控件滚动，不依赖屏幕坐标或过期节点引用。 */
+    suspend fun uiScroll(
+        direction: String,
+        times: Int = 1,
+        timeoutMs: Long = 10_000,
+        selector: JsonObject? = null
+    ): McpToolResult = callTool("ui_scroll", buildJsonObject {
+        if (selector != null) put("selector", selector)
+        put("direction", direction)
+        put("times", times.coerceIn(1, 20))
+    }, timeoutMs)
+
+    /** 坐标滑动仅供需要手势级控制的页面使用，坐标应来自当前真机屏幕尺寸。 */
+    suspend fun uiSwipe(
+        x1: Int, y1: Int, x2: Int, y2: Int,
+        durationMs: Int = 300,
+        timeoutMs: Long = 10_000
+    ): McpToolResult = callTool("ui_swipe", buildJsonObject {
+        put("x1", x1); put("y1", y1)
+        put("x2", x2); put("y2", y2)
+        put("durationMs", durationMs.coerceIn(1, 10_000))
+    }, timeoutMs)
+
+    /**
+     * 读取系统「最近任务」面板里的任务标题。OPLUS 启动器把每个任务卡片暴露成带
+     * oplus_task_header_title_view 的 TextView；ui_dump 在过渡动画期间会丢掉卡片，
+     * 而 ui_find 按 id 查更稳。非 OPLUS 设备返回空列表，由调用方提示。
+     */
+    suspend fun recentTaskTitles(limit: Int = 20): List<String> {
+        val r = uiFind(buildJsonObject { put("id", RECENT_TASK_TITLE_VIEW_ID) }, limit = limit)
+        if (r.count == 0 || r.nodesJson == "[]") return emptyList()
+        val nodes = runCatching { json.parseToJsonElement(r.nodesJson).jsonArray }.getOrNull() ?: return emptyList()
+        return nodes.mapNotNull { n ->
+            (n as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNullSafe()?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    /** 点击最近任务面板里标题为 [title] 的卡片；卡片 FrameLayout 的 contentDescription 即应用名。 */
+    suspend fun clickRecentTask(title: String): McpToolResult =
+        uiClick(buildJsonObject { put("desc", title) }, timeoutMs = 8_000)
+
+    /**
+     * 纵向滚动目标设备的页面。
+     *
+     * 用真实手势（ui_swipe）而不是 ui_scroll：
+     *  - ui_scroll 不指定节点时取「窗口里第一个可滚动节点」，很多页面第一个是顶部横向标签条
+     *    或 ViewPager，纵向指令会变成左右切标签；
+     *  - ui_scroll 指定 WebView 这类节点时经常回报成功但页面不动（WebView 未必实现
+     *    ACTION_SCROLL_FORWARD）；
+     *  - 手势就是手指滑动，落在内容区中央，碰不到顶部标签栏，任何 App 都适用。
+     * 坐标按目标设备真实分辨率换算，不写死。
+     */
+    suspend fun scrollPageVertically(scrollDown: Boolean, timeoutMs: Long = 15_000): McpToolResult {
+        val size = screenSize()
+        val w = if (size.usable) size.width else 1080
+        val h = if (size.usable) size.height else 2400
+        val x = w / 2
+        // 内容区 32%~72%：避开顶部标签栏和底部手势条/导航栏。
+        val top = (h * 0.32).toInt()
+        val bottom = (h * 0.72).toInt()
+        return if (scrollDown) {
+            uiSwipe(x, bottom, x, top, durationMs = 320, timeoutMs = timeoutMs)
+        } else {
+            uiSwipe(x, top, x, bottom, durationMs = 320, timeoutMs = timeoutMs)
+        }
+    }
+
+    /** 目标设备屏幕像素尺寸；screen_state 不需要截屏权限，也不占截屏配额。 */
+    suspend fun screenSize(): ScreenSize {
+        val r = callTool("screen_state", buildJsonObject { }, 6_000)
+        val o = runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull() ?: return ScreenSize()
+        return ScreenSize(
+            width = o["width"]?.jsonPrimitive?.intOrNull ?: 0,
+            height = o["height"]?.jsonPrimitive?.intOrNull ?: 0
+        )
+    }
 
     suspend fun filesRead(path: String): String? {
         val r = callTool("files_read", buildJsonObject {

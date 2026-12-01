@@ -711,8 +711,13 @@ class DualMcpGateway(
                 }
                 "get_proxy_status" -> buildJsonObject {
                     put("recording", true)
-                    put("proxyPort", 7890)
-                    put("sslProxying", true)
+                    // Keep the local bridge wire-compatible with the current ProxyPin MCP
+                    // response. The Android service reports `sslInterception`, not the
+                    // historical `sslProxying` spelling used by an early desktop fixture.
+                    put("proxyPort", 9099)
+                    put("sslInterception", true)
+                    put("mcpVersion", "1.0.0")
+                    put("protocolVersion", "2024-11-05")
                     put("bufferedFlows", SYNTHETIC_PROXYPIN_FLOWS.size)
                     put("synthetic", true)
                 }
@@ -740,9 +745,20 @@ class DualMcpGateway(
                     put("messages", buildJsonArray { })
                 }
                 "get_ssl_proxying_list" -> buildJsonObject {
-                    put("enabled", true)
-                    put("includes", buildJsonArray { add(JsonPrimitive("ms.jr.jd.com")) })
-                    put("excludes", buildJsonArray { })
+                    // Match ProxyPin's mobile MCP contract: interception is global while
+                    // blacklist/whitelist have their own enabled flag and domain arrays.
+                    put("sslInterception", true)
+                    put("blacklist", buildJsonObject {
+                        put("enabled", true)
+                        put("domains", buildJsonArray {
+                            add(JsonPrimitive(".*.apple.com"))
+                            add(JsonPrimitive(".*.icloud.com"))
+                        })
+                    })
+                    put("whitelist", buildJsonObject {
+                        put("enabled", false)
+                        put("domains", buildJsonArray { })
+                    })
                 }
                 "export_flow_curl" -> {
                     val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull.orEmpty()
