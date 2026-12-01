@@ -37,6 +37,28 @@ jobs:
         shell: pwsh
         run: ./tools/ci-android-sdk.ps1 -Required
 
+      # 正式签名只在发版（推 tag）时还原：私钥与口令放在仓库 Secrets 里，不进代码库。
+      # 非 tag 构建（push / PR）拿不到 secret，就只产出 debug 包。
+      - name: Restore release keystore
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:KEYSTORE_B64) { throw "缺少 RELEASE_KEYSTORE_BASE64 secret" }
+          [IO.File]::WriteAllBytes("$PWD/release.keystore", [Convert]::FromBase64String($env:KEYSTORE_B64))
+          # 必须写成 ASCII：build.gradle.kts 用 Properties 读取，BOM 会让 storeFile 多出不可见字符
+          $props = @(
+            "storeFile=release.keystore"
+            "storePassword=$env:STORE_PASSWORD"
+            "keyAlias=$env:KEY_ALIAS"
+            "keyPassword=$env:KEY_PASSWORD"
+          )
+          [IO.File]::WriteAllLines("$PWD/keystore.properties", $props, [Text.Encoding]::ASCII)
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Unit tests
@@ -44,6 +66,11 @@ jobs:
 
       - name: Android debug APK
         run: ./gradlew :androidApp:assembleDebug --console=plain
+
+      # 有 keystore.properties 才会签名；上面的还原步骤保证了 tag 构建一定签得上。
+      - name: Android release APK (signed)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: ./gradlew :androidApp:assembleRelease --console=plain
 
       # jpackage needs WiX 3.x; the Compose plugin downloads 3.11.2 into build/wix311 and puts
       # it on jpackage's PATH, so no separate WiX step is required.
@@ -66,6 +93,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "desktop/build/compose/binaries/main/msi/AutoJs6 Studio-$version.msi" "dist/AutoJs6Studio-$version-windows-x64.msi"
           Copy-Item "androidApp/build/outputs/apk/debug/androidApp-debug.apk" "dist/AutoJs6Studio-$version-debug.apk"
+          $relApk = "androidApp/build/outputs/apk/release/androidApp-release.apk"
+          if (-not (Test-Path $relApk)) { throw "缺少正式签名包：tag 构建应产出 $relApk" }
+          Copy-Item $relApk "dist/AutoJs6Studio-$version-release.apk"
           # 用脚本打包，不用 Compress-Archive（后者写反斜杠分隔符，跨平台解压会出错）
           python tools/make-zip.py --out "dist/AutoJs6Studio-$version-windows-x64.zip"
           Get-ChildItem dist | Format-Table Name, Length
