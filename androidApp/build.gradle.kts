@@ -27,7 +27,7 @@ android {
         minSdk = 26
         targetSdk = 35
         // versionCode 必须随 versionName 一起涨，否则覆盖安装会被系统当成同一版。
-        versionCode = 5
+        versionCode = 6
         versionName = providers.gradleProperty("a6studio.version").get()
     }
 
