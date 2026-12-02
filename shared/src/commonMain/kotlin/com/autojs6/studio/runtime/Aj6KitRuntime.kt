@@ -533,6 +533,24 @@ var Kit = (function () {
 
         /** 按 sel.pick 排序（first=上→下、center=最靠近屏幕中线、lowest=最靠下） */
         function sortPick(list, sel) {
+            // contains 命中多个节点时，文案「完全相等」的优先于「只是包含」的：
+            // 真机实测 textContains('推荐') 同时命中「特价推荐」(top=488) 与「推荐」(top=386)，
+            // 只按 top 排序会把坐标点到别的入口上。eq 优先后，分步搭建录下来的
+            // 「点『推荐』」无论页面上还有多少个带「推荐」的长文案，都点在准确的那一个上。
+            if (sel.match === 'contains' && list.length > 1) {
+                var eqs = [];
+                var rests = [];
+                for (var ei = 0; ei < list.length; ei++) {
+                    var eit = list[ei];
+                    var exact = sel.by === 'desc' ? (eit.d === sel.value)
+                        : sel.by === 'text' ? (eit.t === sel.value)
+                        // desc-or-text / 未指定 by：任一字段完全相等即可
+                        : (eit.t === sel.value || eit.d === sel.value);
+                    if (exact) eqs.push(eit); else rests.push(eit);
+                }
+                if (eqs.length) list = eqs;
+                else if (rests.length) list = rests;
+            }
             if (sel.pick === 'center') {
                 list.sort(function (a, b) {
                     return Math.abs(a.cy - H / 2) - Math.abs(b.cy - H / 2);
@@ -1050,6 +1068,42 @@ var Kit = (function () {
             var wanted = [];
             if (isArr(kws)) wanted = kws; else if (kws) wanted = [String(kws)];
 
+            /**
+             * 容器内第一个可点小格子的中心。
+             *
+             * 为什么要它：真机实测（OnePlus 12 / 2026-12-02）桌面组件
+             * 9.9包邮 容器 [540,1008][1032,1548]，内部是 4 列 x 4 行小格子
+             * （列分界 x = 567/677/786/896/1005）。容器的几何中心 (786,1278)
+             * **正好压在两列的分界线 x=786 上**，点下去落空 —— 和原脚本点
+             * (540,1224) 踩左边界是同一类错误。点格子中心 (622,1091) 才能进京东。
+             */
+            function innerClickablePoint(rect) {
+                var arrs = ['android.widget.FrameLayout', 'android.view.ViewGroup'];
+                for (var ai = 0; ai < arrs.length; ai++) {
+                    var arr = null;
+                    try { arr = PRIM.className(arrs[ai]).find(); } catch (e) { arr = null; }
+                    if (!arr) continue;
+                    var n = 0;
+                    try { n = arr.size(); } catch (e) { continue; }
+                    for (var i = 0; i < n; i++) {
+                        var it = null, b = null, ck = false;
+                        try { it = arr.get(i); } catch (e) { continue; }
+                        try { b = it.bounds(); } catch (e) { continue; }
+                        try { ck = it.clickable(); } catch (e) { ck = false; }
+                        if (!ck || !b) continue;
+                        if (b.right <= b.left || b.bottom <= b.top) continue;
+                        if (b.left < rect.left || b.right > rect.right + 2) continue;
+                        if (b.top < rect.top || b.bottom > rect.bottom + 2) continue;
+                        if (b.bottom - b.top < 40) continue;      // 排除太小的图标
+                        return {
+                            x: Math.round((b.left + b.right) / 2),
+                            y: Math.round((b.top + b.bottom) / 2)
+                        };
+                    }
+                }
+                return null;
+            }
+
             function scanOnce() {
                 var arr = null;
                 try { arr = PRIM.className(CLS).find(); } catch (e) { kitRethrowStop(e); return null; }
@@ -1065,7 +1119,12 @@ var Kit = (function () {
                     if (b.right <= b.left) continue;     // 宽度为负（被裁）
                     for (var k = 0; k < wanted.length; k++) {
                         if (d.indexOf(wanted[k]) >= 0) {
-                            return { x: Math.round((b.left + b.right) / 2), y: Math.round((b.top + b.bottom) / 2), label: d, rect: b };
+                            // 优先点容器内部的可点小格子；找不到才退回容器中心
+                            var inner = innerClickablePoint(b);
+                            var px = inner ? inner.x : Math.round((b.left + b.right) / 2);
+                            var py = inner ? inner.y : Math.round((b.top + b.bottom) / 2);
+                            if (inner) log('  · 组件「' + d + '」点内部格子 (' + px + ',' + py + ')');
+                            return { x: px, y: py, label: d, rect: b, viaInner: !!inner };
                         }
                     }
                 }
@@ -1086,13 +1145,291 @@ var Kit = (function () {
             return null;
         }
 
+        /**
+         * taskLoop —— 通用「做任务」循环：扫面板 → 先领「领取」再做「去完成」→ 等倒计时 / 返回 → 重扫，
+         * 直到面板上没有可做的为止。
+         *
+         * 这是把 jd_家电家居.js / jd_秒杀.js 等**跑通脚本**的核心 doTask + pickNext 收进运行时：
+         *   1. 用 probe 扫出面板上所有「去完成」行，rowBind 绑出标题 / 副标题 / 进度；
+         *   2. 先处理「领取」（做满未领的），再做「去完成」；
+         *   3. 点「去完成」后：有「立即返回」就等它出来再点；没有就等倒计时归零；都没有按 dwellMs 停留；
+         *   4. 回面板（findReturnButton → back → 兜底 launch），重扫，进度没动的记 stuck 不再点；
+         *   5. 面板空了 / 连续 idle 轮没进展 / 达到 maxRounds 就收工。
+         *
+         * 跑通脚本的两个关键经验，原样保留：
+         *   · 同一行连点 maxClickSame 次没反应就拉黑（stuckTitles），否则会卡在一行上死循环；
+         *   · 「领取」优先于「去完成」——领完的行会被移除，后面的任务顶上来。
+         *
+         * @param o { doLabel, claimLabels[], skipKeywords[], maxRounds, maxClickSame, idleRounds,
+         *            rowBind, dwellMs, noCountdownMs, returnLabels[] }
+         */
+        function taskLoop(o) {
+            o = o || {};
+            var doLabel = o.doLabel || '去完成';
+            var claimLabels = o.claimLabels || ['领取', '点击领取', '立即领取', '去领取'];
+            var skipKwsT = o.skipKeywords || ['分享', '助力', '邀请', '下单', '实名', '开卡', '绑卡', '支付', '买药', '开通'];
+            var maxRounds = o.maxRounds || 30;
+            var maxClickSame = o.maxClickSame || 3;
+            var idleLimit = o.idleRounds || 2;
+            var noCdMs = o.noCountdownMs || 16000;
+            var defaultDwell = o.dwellMs || 12000;
+            var returnLabels = o.returnLabels || ['立即返回', '点击立即返回'];
+            var rb = o.rowBind || { titleDy: [-25, 20], subDy: [20, 110], xTolerance: 12 };
+
+            var clicked = {};        // sig → 次数
+            var stuck = {};          // 标题 → true
+            var done = [], claimed = [], skipped = [], failed = [];
+            var idle = 0;
+
+            function isClaim(l) { l = l || ''; for (var i = 0; i < claimLabels.length; i++) if (l === claimLabels[i] || /领取$/.test(l)) return true; return false; }
+            function isDone(l) { return /已完成|已领取|明日再来|今日已完成的/.test(l || ''); }
+            function skipByKw(title) {
+                for (var i = 0; i < skipKwsT.length; i++) if (skipKwsT[i] && (title || '').indexOf(skipKwsT[i]) >= 0) return skipKwsT[i];
+                return null;
+            }
+
+            /** 扫面板：以「去完成」「领取」按钮为锚点，绑出每一行。 */
+            function scan() {
+                var out = [];
+                var sels = [{ by: 'text', match: 'eq', value: doLabel, rowBind: rb, pick: 'all' }];
+                for (var i = 0; i < claimLabels.length; i++) sels.push({ by: 'text', match: 'eq', value: claimLabels[i], rowBind: rb, pick: 'all' });
+                for (var k = 0; k < sels.length; k++) {
+                    var rows = probe(sels[k]);
+                    for (var j = 0; j < rows.length; j++) {
+                        var r = rows[j];
+                        var label = (r.raw && (r.raw.t || r.raw.d)) || r.label;
+                        out.push({ title: r.title || r.label, sub: r.sub, prog: r.prog, dwellSec: r.dwellSec, btn: label, x: r.x, y: r.y });
+                    }
+                }
+                // 同一标题只留一条（按钮文案不同时优先「领取」）
+                var byTitle = {};
+                var uniq = [];
+                for (var u = 0; u < out.length; u++) {
+                    var t = out[u].title;
+                    if (!t) continue;
+                    if (byTitle[t] == null) { byTitle[t] = uniq.length; uniq.push(out[u]); }
+                    else if (isClaim(out[u].btn) && !isClaim(uniq[byTitle[t]].btn)) uniq[byTitle[t]] = out[u];
+                }
+                return uniq;
+            }
+
+            function pickNext(list) {
+                // 1) 待领取的优先
+                for (var i = 0; i < list.length; i++) {
+                    var t = list[i];
+                    if (skipByKw(t.title) || stuck[t.title] || !isClaim(t.btn)) continue;
+                    var k1 = 'C|' + t.title + '|' + (t.prog ? t.prog.cur + '/' + t.prog.total : '');
+                    if ((clicked[k1] || 0) >= maxClickSame) continue;
+                    return { task: t, mode: 'claim', sig: k1 };
+                }
+                // 2) 再做「去完成」
+                for (var j = 0; j < list.length; j++) {
+                    var u = list[j];
+                    if (skipByKw(u.title) || stuck[u.title] || u.btn !== doLabel) continue;
+                    if (u.prog && u.prog.total > 0 && u.prog.cur >= u.prog.total) continue;
+                    var k2 = 'D|' + u.title + '|' + (u.prog ? u.prog.cur + '/' + u.prog.total : '');
+                    if ((clicked[k2] || 0) >= maxClickSame) continue;
+                    return { task: u, mode: 'do', sig: k2 };
+                }
+                return null;
+            }
+
+            /** 等 Activity 变化，返回是否变了。 */
+            function waitActChange(before, ms) {
+                var t0 = PRIM.now();
+                while (PRIM.now() - t0 < ms) {
+                    if (signature().act !== before.act) return true;
+                    PRIM.sleepIn(300);
+                }
+                return signature().act !== before.act;
+            }
+
+            /** 点按钮 → 等倒计时 / 返回按钮 → 回面板。返回 'claimable'|'done'|'progress'|'fail'。 */
+            function doTask(task, mode) {
+                if (!guard()) return 'fail';
+                if (mode === 'claim') {
+                    log('  ★ 领取「' + task.title + '」');
+                    if (!tapPoint(task.x, task.y, '领取')) return 'fail';
+                    PRIM.sleepIn(1500);
+                    dismissDialogs();
+                    return 'done';
+                }
+                log('  ▶ ' + task.title + (task.prog ? '（' + task.prog.cur + '/' + task.prog.total + '）' : ''));
+                var before = signature();
+                if (!tapPoint(task.x, task.y, doLabel)) return 'fail';
+                // 点完先等页面真的变（Activity 变了），最多 4s
+                var moved = waitActChange(before, 4000);
+                if (!moved) {
+                    // 首次点击没反应：H5 重排后旧坐标会失效，重扫面板再点一次。
+                    // 真机实测（jd_9.9包邮 2026-12-02）「抢外卖金券」第一次点击没跳转、
+                    // 重试后才进落地页 —— 而这时必须**重新计时**，否则浏览时长会被判成早就超时，
+                    // 一进落地页就 back，任务永远做不完。
+                    log('    · 首次点击没跳转，重扫面板后重试一次');
+                    var again = scan();
+                    var row = null;
+                    for (var ri = 0; ri < again.length; ri++) {
+                        if (again[ri].title === task.title) { row = again[ri]; break; }
+                    }
+                    if (row) {
+                        tapPoint(row.x, row.y, doLabel);
+                        moved = waitActChange(before, 4000);
+                        if (moved) log('    · 重试后才跳转，浏览时长从现在开始算');
+                    }
+                }
+                if (atRisk()) { log('  ! 点击后出现验证页，停止'); return 'fail'; }
+                if (inOtherApp()) {
+                    // 跑通脚本的铁律：跨 App 一跳转就立即切回，绝不停留
+                    log('    · 落地到其它 App（' + PRIM.currentPackage() + '）→ 立即切回（不停留）');
+                    recoverForeground({ strategies: ['gestureBar', 'launch'] });
+                } else if (!isLandingPage() && exists({ by: 'text', match: 'eq', value: doLabel })) {
+                    // 页面没变：可能弹了运营弹窗盖在上面
+                    dismissDialogs();
+                    PRIM.sleepIn(1000);
+                } else {
+                    // 落地页：有「立即返回」就等它出来再点；没有就等倒计时归零；都没有按 dwell 停留
+                    var dwellMs = task.dwellSec != null ? (task.dwellSec + 2) * 1000 : defaultDwell;
+                    var st = PRIM.now(), sawCd = false;
+                    while (true) {
+                        var rb2 = findReturnButton();
+                        if (rb2) { log('    · 点「立即返回」'); tapPoint(rb2.cx, rb2.cy, '立即返回'); break; }
+                        var cdTxt = (function () { try { return kitCountdownText(); } catch (e) { return ''; } })();
+                        if (cdTxt) sawCd = true;
+                        var el = PRIM.now() - st;
+                        if (!sawCd && !rb2 && el > Math.max(dwellMs, noCdMs)) { log('    · 无倒计时，停够 ' + Math.round(el / 1000) + 's 直接走'); break; }
+                        if (el > 60000) { log('    · 等待超时'); break; }
+                        PRIM.sleepIn(800);
+                    }
+                }
+                // 回面板
+                if (!backToPanel()) { log('    ✗ 回不到任务面板'); return 'fail'; }
+                var after = null, list = scan();
+                for (var i = 0; i < list.length; i++) if (list[i].title === task.title) { after = list[i]; break; }
+                if (!after) { log('    ✓ ' + task.title + ' 已从列表消失'); push(done, task.title); return 'done'; }
+                if (isDone(after.btn)) { log('    ✓ ' + task.title + ' → ' + after.btn); push(done, task.title); return 'done'; }
+                if (isClaim(after.btn)) { log('    ✓ ' + task.title + ' 进度已满，按钮变「' + after.btn + '」'); return 'claimable'; }
+                if (after.prog && task.prog && after.prog.cur > task.prog.cur) { log('    ~ ' + task.title + ' 进度 ' + task.prog.cur + '→' + after.prog.cur); return 'progress'; }
+                log('    ✗ ' + task.title + ' 进度没变'); return 'fail';
+            }
+
+            function kitCountdownText() {
+                var nodes = snap();
+                for (var i = 0; i < nodes.length; i++) {
+                    var m = /继续浏览\s*(\d+)\s*秒/.exec((nodes[i].t || '') + ' ' + (nodes[i].d || ''));
+                    if (m) return m[0];
+                }
+                return '';
+            }
+
+            /**
+             * 回面板：判据是「面板上的按钮重新出现」，而不是写死某个页面的关键词。
+             * 顺序：已在面板 → 点「立即返回」（最多 2 次）→ back（最多 2 次）→ 不在目标 App 就 launch 拉回。
+             * 每一步之后都轮询等面板出现（页面切回来要时间，不等就会像真机那样连点三次「立即返回」）。
+             */
+            function onPanel() {
+                invalidate();
+                if (!isFg()) return false;
+                // 有任务按钮 = 明确在面板上
+                if (exists({ by: 'text', match: 'eq', value: doLabel })
+                    || exists({ by: 'text', match: 'contains', value: claimLabels[0] || '领取' })) return true;
+                // 面板空了（最后一条刚做完）时上面两条都 false —— 但只要回到目标 App 的
+                // 非落地页，就说明已经不在落地页了，应当算「回到面板」，由调用方判空收工。
+                // 否则做完最后一条会卡在落地页上、报「回不到任务面板」。
+                return !isLandingPage();
+            }
+            function waitPanel(ms) {
+                var st = PRIM.now();
+                while (PRIM.now() - st < ms) {
+                    if (onPanel()) return true;
+                    PRIM.sleepIn(500);
+                }
+                return onPanel();
+            }
+            function backToPanel() {
+                if (onPanel()) return true;
+                var rb2 = findReturnButton();
+                for (var i = 0; i < 2 && rb2; i++) {
+                    tapPoint(rb2.cx, rb2.cy, '立即返回');
+                    if (waitPanel(4000)) return true;
+                    dismissDialogs();
+                    rb2 = findReturnButton();
+                }
+                // v2.25 经验（jd_9.9包邮 真机实测）：京东落地页常见 WebActivity → 中间页 → 浮层，
+                // 只 back 一次会停在中间页，浮层没回来、任务奖励领不到。逐层 back，每层都先判浮层。
+                for (var j = 0; j < 4; j++) {
+                    log('  · 回面板：back 第 ' + (j + 1) + ' 层');
+                    back();
+                    if (waitPanel(2200)) {
+                        log('  · 第 ' + (j + 1) + ' 层 back 后已回面板');
+                        return true;
+                    }
+                    dismissDialogs();
+                }
+                if (!isFg()) {
+                    log('  · [回面板] 已离开目标 App，launch 拉回');
+                    launch();
+                    if (waitPanel(6000)) return true;
+                }
+                return false;
+            }
+            function push(arr, t) { for (var i = 0; i < arr.length; i++) if (arr[i] === t) return; arr.push(t); }
+
+            var rounds = 0;
+            while (rounds < maxRounds) {
+                if (!guard()) break;
+                rounds++;
+                var list = scan();
+                if (!list.length) { log('  · 面板上没有任务了，收工'); break; }
+                var nxt = pickNext(list);
+                if (!nxt) {
+                    idle++;
+                    log('  · 暂无可做（idle=' + idle + '/' + idleLimit + '）');
+                    if (idle >= idleLimit) break;
+                    PRIM.sleepIn(1200);
+                    continue;
+                }
+                idle = 0;
+                clicked[nxt.sig] = (clicked[nxt.sig] || 0) + 1;
+                var r = doTask(nxt.task, nxt.mode);
+                if (r === 'done' && nxt.mode === 'claim') push(claimed, nxt.task.title);
+                if (r === 'fail') {
+                    if ((clicked[nxt.sig] || 0) >= maxClickSame) { stuck[nxt.task.title] = true; push(failed, nxt.task.title); log('  · 「' + nxt.task.title + '」连点 ' + maxClickSame + ' 次无进展，拉黑'); }
+                }
+            }
+            var res = { rounds: rounds, done: done, claimed: claimed, skipped: skipped, failed: Object.keys(stuck) };
+            log('  === 任务循环结束：' + rounds + ' 轮，完成 ' + done.length + '，领取 ' + claimed.length + '，卡住 ' + Object.keys(stuck).length);
+            return res;
+        }
+
         function recoverForeground(opts) {
             opts = opts || {};
             if (isFg()) return true;
             var strategies = opts.strategies || ['launch', 'gestureBar'];
             for (var i = 0; i < strategies.length; i++) {
                 var s = strategies[i];
-                if (s === 'launch') {
+                /**
+                 * desktopWidget —— 落在桌面时点桌面组件回目标 App。
+                 *
+                 * 为什么必须有这一条：jd_9.9包邮 这类脚本的组件任务会把用户带到桌面，
+                 * 而**在 launcher 上做底部手势右滑只会翻桌面页**，永远回不到京东。
+                 * 原脚本为此写了 tapDesktopWidget，实测 5 次手势全空转、直到 9 分钟超时。
+                 * 所以「在桌面」这一支必须走点组件，不能用 launch（launch 会重建任务栈、
+                 * 把刚打开的任务浮层冲掉）。
+                 */
+                if (s === 'desktopWidget') {
+                    if (!isDesktop()) continue;
+                    var kws = opts.widgetKeywords || ['包邮', '京豆', '秒杀', '天天领'];
+                    log('  · 在桌面，翻页找桌面组件（' + kws.slice(0, 3).join('/') + '…）');
+                    var w = findDesktopWidget(kws, opts.maxPages || 5);
+                    if (!w) { log('  · 桌面没找到组件'); continue; }
+                    log('  · 点桌面组件「' + w.label + '」@(' + w.x + ',' + w.y + ')');
+                    tapPoint(w.x, w.y, '桌面组件');
+                    var ws = PRIM.now();
+                    while (PRIM.now() - ws < (opts.waitMs || 10000)) {
+                        if (isFg()) { invalidate(); log('  · 组件已进入目标 App'); return true; }
+                        PRIM.sleepIn(500);
+                    }
+                    log('  · 点了组件但没进目标 App');
+                } else if (s === 'launch') {
                     log('  · 目标 App 不在前台（' + PRIM.currentPackage() + '），先 launch 拉回');
                     PRIM.launchApp(pkg);
                     var st = PRIM.now();
@@ -2079,6 +2416,7 @@ var Kit = (function () {
             ocrLines: ocrLines, ocrFind: ocrFind, ocrSnap: ocrSnap, ocrFindAll: ocrFindAll,
             ocrClick: ocrClick, ocrExists: ocrExists, ocrBrief: ocrBrief, ocrSubstrWarn: ocrSubstrWarn,
             isBeanPage: isBeanPage, backToBean: backToBean, dismissLeaveDialog: dismissLeaveDialog,
+            taskLoop: taskLoop,
             findProductCards: findProductCards, tapProducts: tapProducts,
             parseCountdown: parseCountdown, toastBurst: toastBurst,
             finish: finish, reportLeftover: reportLeftover,

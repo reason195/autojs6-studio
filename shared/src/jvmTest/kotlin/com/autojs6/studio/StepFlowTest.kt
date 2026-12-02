@@ -70,8 +70,8 @@ class StepFlowTest {
 
     @Test
     fun allTemplateActionsProduceBlocks() {
-        val ids = listOf("wait", "closeDialogs", "waitCountdown", "ensureForeground")
-        assertEquals(ids, menu.map { it.id }, "模板动作表应保持四个基础动作")
+        val ids = listOf("taskLoop", "wait", "closeDialogs", "waitCountdown", "ensureForeground")
+        assertEquals(ids, menu.map { it.id }, "模板动作表：任务循环 + 四个基础动作")
         menu.forEach { def ->
             val blocks = def.build()
             assertTrue(blocks.isNotEmpty(), "模板 ${def.id} 必须生成至少一个积木")

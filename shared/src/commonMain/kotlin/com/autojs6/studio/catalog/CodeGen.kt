@@ -16,11 +16,35 @@ import com.autojs6.studio.runtime.Aj6KitRuntime
  */
 object CodeGen {
 
-    fun code(project: Project, markers: Boolean = false): String {
+    /**
+     * [externalKitPath] 非空时不再把护栏运行时（约 127 KB）内联进来，改成从这个设备路径加载。
+     *
+     * 为什么需要：MCP 桥接单次请求体有硬上限（实测 payload 32 KB 通、48 KB 起 400），
+     * 而带运行时的脚本 JSON 编码后约 129 KB —— 真机运行必然 LIMIT_EXCEEDED，
+     * 也就是「生成的脚本根本发不到手机上」。外置后主脚本只剩几 KB。
+     *
+     * 用 `new Function` 而不是 `require`：不依赖 AutoJs6 的模块解析规则，
+     * 读文件 → 执行 → 取回 `var Kit`，绝对路径也照常工作。
+     */
+    fun code(project: Project, markers: Boolean = false, externalKitPath: String? = null): String {
         val ctx = GenContext(project, markers)
         val parts = mutableListOf(header(project))
         if (usesKit(project)) {
-            parts += Aj6KitRuntime.SOURCE
+            parts += if (externalKitPath.isNullOrBlank()) {
+                Aj6KitRuntime.SOURCE
+            } else {
+                val p = Js.quote(externalKitPath)
+                listOf(
+                    "// 护栏运行时（aj6_kit.js）已外置到设备：MCP 桥接单次请求体放不下 127 KB 的内联版本。",
+                    "// Studio 首次真机运行会自动写入该文件；手动拷脚本时也要一并拷 aj6_kit.js。",
+                    "var Kit = (function () {",
+                    "  var __p = $p;",
+                    "  var __src = files.read(__p);",
+                    "  if (!__src) throw new Error('缺少运行时文件：' + __p + '（用 Studio 运行会自动写入）');",
+                    "  return (new Function(__src + '\n; return Kit;'))();",
+                    "})();"
+                ).joinToString("\n")
+            }
         }
         val modules = modulesCode(project, ctx)
         if (modules.isNotEmpty()) parts += modules

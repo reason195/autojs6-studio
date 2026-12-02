@@ -163,6 +163,51 @@ import kotlinx.serialization.json.put
         }
     }
 
+    /**
+     * 把护栏运行时写到设备上（只做一次）。
+     *
+     * 分包原因：files_write 也受桥接请求体上限约束（~32 KB）。运行时约 127 KB，
+     * 切成 24 KB 的分片逐个写，最后用一个极小的脚本把分片拼起来并删掉分片。
+     */
+    private suspend fun StudioState.ensureKitOnDevice() {
+        val src = com.autojs6.studio.runtime.Aj6KitRuntime.SOURCE
+        val ver = "${src.length}-${src.hashCode()}"
+        val verPath = KIT_DEVICE_PATH + ".ver"
+        val existing = runCatching { bridge.filesRead(verPath) }.getOrNull()?.trim()
+        if (existing == ver) return   // 版本没变，直接用设备上那份
+        appendDevice("info", "写入运行时到设备：$KIT_DEVICE_PATH（${src.length} 字符）")
+        val chunkSize = 24 * 1024
+        val chunks = mutableListOf<String>()
+        var i = 0
+        while (i < src.length) {
+            val end = minOf(i + chunkSize, src.length)
+            chunks += src.substring(i, end)
+            i = end
+        }
+        chunks.forEachIndexed { idx, part ->
+            bridge.filesWrite("$KIT_DEVICE_PATH.p$idx", part)
+        }
+        // 合并脚本：读所有分片 → 拼接 → 写正文件 → 删分片 → 写版本号
+        val merge = buildString {
+            appendLine("var dir = ${'"'}$KIT_DEVICE_PATH${'"'};")
+            appendLine("var n = ${chunks.size};")
+            appendLine("var all = '';")
+            appendLine("for (var i = 0; i < n; i++) { all += files.read(dir + '.p' + i) || ''; }")
+            appendLine("files.write(dir, all);")
+            appendLine("for (var j = 0; j < n; j++) { try { files.remove(dir + '.p' + j); } catch (e) {} }")
+            appendLine("files.write(dir + '.ver', ${'"'}$ver${'"'});")
+            appendLine("console.log('kit written ' + all.length);")
+        }
+        bridge.runScript(merge, "write_kit")
+        appendDevice("info", "运行时已写入设备（${chunks.size} 个分片合并）")
+    }
+
+/** 桥接 payload 实测安全线：32 KB 通、48 KB 起 400，取 32 KB。 */
+private const val DEVICE_PAYLOAD_LIMIT = 32 * 1024
+
+/** 设备上的护栏运行时路径（和手写脚本放在一起，方便手动拷脚本时一并带上）。 */
+private const val KIT_DEVICE_PATH = "/storage/emulated/0/脚本/a6studio/aj6_kit.js"
+
     internal fun StudioState.runOnDevice() {
         if (hasExternalMcpChanges) {
             pendingExternalDeviceConfirm = true
@@ -177,7 +222,20 @@ import kotlinx.serialization.json.put
         scope.launch {
             try {
                 val name = (repo.current.name.ifBlank { "a6studio" }) + "_" + nowMillis()
-                val r = bridge.runScript(CodeGen.code(repo.current), name)
+                // MCP 桥接单次请求体上限很小（实测 payload 32 KB 通、48 KB 起 400），
+                // 而带护栏运行时的脚本 JSON 编码后约 129 KB —— 直接下发必然 LIMIT_EXCEEDED，
+                // 真机上根本跑不起来。所以超过阈值时把运行时外置成设备文件，主脚本只留几 KB。
+                val inline = CodeGen.code(repo.current)
+                val sizeBytes = inline.toByteArray(Charsets.UTF_8).size
+                val r = if (sizeBytes > DEVICE_PAYLOAD_LIMIT && inline.contains("aj6_kit")) {
+                    appendDevice("info", "脚本 ${sizeBytes / 1024} KB 超过桥接上限，改为外置运行时（首次会写入 aj6_kit.js）")
+                    ensureKitOnDevice()
+                    val external = CodeGen.code(repo.current, externalKitPath = KIT_DEVICE_PATH)
+                    appendDevice("info", "主脚本降到 ${external.toByteArray(Charsets.UTF_8).size / 1024} KB")
+                    bridge.runScript(external, name)
+                } else {
+                    bridge.runScript(inline, name)
+                }
                 appendDevice("sys", "真机返回：${r.take(800)}")
                 val tail = bridge.consoleTail(120)
                 val obj = runCatching { Json.parseToJsonElement(tail) as? kotlinx.serialization.json.JsonObject }.getOrNull()

@@ -845,7 +845,7 @@ fun StepperOverlay(state: StudioState) {
                         else Chip("模板", Palette.info)
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            e.label, fontSize = 10.5.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            e.label, fontSize = 10.5.sp, color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

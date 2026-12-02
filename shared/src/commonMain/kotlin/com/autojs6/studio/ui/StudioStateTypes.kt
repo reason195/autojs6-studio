@@ -8,7 +8,12 @@ data class TrafficFlow(val flowId: String, val method: String, val url: String, 
 
 data class CodeLine(val text: String, val blockId: String?, val isEmptyMarker: Boolean)
 
-internal data class AutoCand(val by: String, val value: String)
+/**
+ * 一个可点候选。[exact] = true 表示节点自身带 clickable（如 Button desc="关注"），
+ * 生成的脚本用「精确等于」匹配更稳；false 表示文案在不可点的子节点上（TextView "推荐"），
+ * 真正可点的是它的父容器，脚本按坐标点文案中心即可。
+ */
+internal data class AutoCand(val by: String, val value: String, val exact: Boolean = false)
 
 data class ToolParamField(
     val name: String,

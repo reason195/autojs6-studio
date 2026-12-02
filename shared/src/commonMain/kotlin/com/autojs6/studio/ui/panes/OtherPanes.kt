@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.autojs6.studio.step.totalBlockCount
+import com.autojs6.studio.step.stepperHint
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.diagnose.Level
 import com.autojs6.studio.store.ProjectRepo
@@ -285,7 +288,8 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         if (tab != "connect" && !connected) state.connectDevice()
     }
 
-    Column(modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
+    // 分段条与进度条固定，只有下面的内容区滚动：滚到「已录步骤」时仍能切标签、撤销、生成。
+    Column(modifier.padding(10.dp)) {
         // 按使用逻辑排序：连接 → 快捷控制 → 分步搭建 → 工具。
         SectionTabs(
             tabs = listOf(
@@ -298,6 +302,12 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             onSelect = { state.deviceTab = it }
         )
         Spacer(Modifier.height(10.dp))
+
+        // 分步搭建的进度条常驻：目标 App、已录步数、撤销与生成入口不用滚到底部去找。
+        if (tab == "guide") {
+            StepProgressStrip(state)
+            Spacer(Modifier.height(8.dp))
+        }
 
         // 自动探活失败才提示，且只占一行；连接状态本身由顶栏负责，这里不重复占地方。
         if (tab != "connect" && !connected && state.deviceStatusLevel == "err") {
@@ -314,6 +324,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             }
         }
 
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
         when (tab) {
             "control" -> DeviceQuickControlPane(state)
             "guide" -> {
@@ -321,8 +332,6 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
             // 连接状态由顶栏左上角常驻显示，这里不再重复一条横幅。
-            // 控制条留在搭建流程内：识别、点击和记录步骤时，不必离开这个页面。
-            if (connected) InlineStepControlStrip(state)
 
             // 2. 目标 App 卡：从已装应用选启动 / AI 深链直达
             Card(
@@ -403,6 +412,10 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                 }
             }
 
+            // 手势控制条放在「选 App」之后、「识别」之前：选完 App 要翻到目标页时才用得上，
+            // 排在最前面会挡住用户的第一步（真机实测：一进来先看到一排按钮，不知道该点哪）。
+            if (connected) InlineStepControlStrip(state)
+
             // 3. 识别方式卡：界面树 / OCR 兜底 / 抓 layouts
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -421,15 +434,9 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                         SmallButton("OCR 识别（无障碍不可用时）") { state.stepperOcrRecognize() }
                         SmallButton("抓取 layouts") { state.stepperFetchLayouts() }
                     }
-                    if (state.stepStatus.isNotBlank()) {
-                        Text(
-                            state.stepStatus, fontSize = 10.5.sp,
-                            color = if (state.stepStatus.startsWith("✓") || state.stepStatus.startsWith("已")) P.ok
-                            else if (state.stepStatus.contains("失败") || state.stepStatus.contains("没")) P.warn
-                            else P.info,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                    // stepStatus 已经常驻显示在顶部进度条里；这里不再重复一遍，
+                    // 否则同一句话在同一屏出现两次（真机实测 2026-12-02）。
+
                     // 可点击的 layouts：只列「可定位(text/desc) 或 可点」的节点，排在前面；纯结构容器不占屏。
                     val shownNodes = state.stepLayoutNodes
                         .filter { it.locatable || it.clickable }
@@ -502,22 +509,56 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim
                 )
                 if (state.stepCandidates.isEmpty()) {
-                    Text(
-                        if (state.stepBusy) "正在识别当前页…"
-                        else "还没有节点：点上面「② 识别当前页节点」读取当前屏幕上的按钮。",
-                        fontSize = 10.sp, color = P.textDim
-                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            if (state.stepBusy) "正在识别当前页…"
+                            else "点「② 识别」读取当前屏幕上的可点按钮。",
+                            fontSize = 10.sp, color = P.textDim, modifier = Modifier.weight(1f)
+                        )
+                        if (!state.stepBusy) SmallButton("去识别", primary = true) { state.stepperRecognize() }
+                    }
                 } else {
+                    // 全部平铺：识别到的可点节点一个不少地列出来（折叠会让用户以为识别漏了）。
+                    // 页面长时用上面的搜索框缩小范围，而不是默认藏掉一部分。
+                    val q = state.stepCandidateQuery.trim().lowercase()
+                    val filtered = state.stepCandidates.filter { q.isBlank() || it.second.lowercase().contains(q) }
+                    if (state.stepCandidates.size > 8) {
+                        InlineField(
+                            state.stepCandidateQuery, { state.stepCandidateQuery = it },
+                            placeholder = "搜按钮文字（共 ${state.stepCandidates.size} 个）",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        state.stepCandidates.forEach { (by, value) ->
+                        filtered.forEach { (by, value) ->
+                            // ● = 节点自身可点（脚本会按「精确等于」匹配，最稳）
+                            // ▸ = 文案在不可点的子节点上（按包含匹配，靠运行时兜底）
+                            // ✏️ = OCR 读出来的文字
+                            val mark = when {
+                                by == "ocr" -> "✏️"
+                                value in state.stepCandidateExact -> "●"
+                                else -> "▸"
+                            }
                             SmallButton(
-                                "${if (by == "ocr") "✏️" else "▸"} $value",
-                                primary = false
+                                "$mark $value",
+                                primary = value in state.stepCandidateExact
                             ) { state.stepperClickNode(by, value) }
                         }
+                    }
+                    if (filtered.isEmpty()) {
+                        Text(
+                            "没有匹配「${state.stepCandidateQuery.trim()}」的按钮：清掉搜索词，或重新识别。",
+                            fontSize = 9.5.sp, color = P.warn
+                        )
+                    } else if (q.isNotBlank()) {
+                        Text("匹配 ${filtered.size} / ${state.stepCandidates.size} 个", fontSize = 9.sp, color = P.textDim)
                     }
                 }
             }
@@ -545,10 +586,14 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     var secText by remember(state.stepWaitDialogOpen) { mutableStateOf(state.stepWaitSeconds.toString()) }
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = { state.stepperCloseWaitDialog() },
-                        title = { Text("等待几秒？", fontSize = 15.sp) },
+                        title = { Text(if (state.stepEditWaitId != null) "改成等几秒？" else "等待几秒？", fontSize = 15.sp) },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("插一段「原地等待」，之后脚本会先等这些秒数再继续。", fontSize = 11.sp, color = P.textDim)
+                                Text(
+                                    if (state.stepEditWaitId != null) "改的是已录的那一步，顺序不变，只换等待时长。"
+                                    else "插一段「原地等待」，之后脚本会先等这些秒数再继续。",
+                                    fontSize = 11.sp, color = P.textDim
+                                )
                                 InlineField(
                                     secText,
                                     { v -> secText = v.filter { it.isDigit() }.take(3) },
@@ -578,35 +623,75 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     if (state.stepEntries.isNotEmpty()) {
                         Text("${state.stepEntries.size} 步", fontSize = 9.5.sp, color = P.ok)
                         Spacer(Modifier.width(8.dp))
-                        SmallButton("清空") { state.stepperClear() }
+                        SmallButton(if (state.stepPreviewOpen) "收起积木" else "预览积木") {
+                            state.stepPreviewOpen = !state.stepPreviewOpen
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        SmallButton("清空") { state.stepperRequestClear() }
                     }
                 }
                 if (state.stepEntries.isEmpty()) {
-                    Text("还没录步骤：点上面的可点节点（真机翻页+记录），或插模块动作。", fontSize = 9.5.sp, color = P.textDim)
+                    Text(
+                        "还没录步骤：点上面的可点节点（真机翻页 + 记录），或插一个模块动作。",
+                        fontSize = 9.5.sp, color = P.textDim
+                    )
                 } else {
+                    Text("插错位置/点错了？每行右侧可以上移、下移、删除；「撤销上一步」在顶部进度条。", fontSize = 8.5.sp, color = P.textDim)
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         state.stepEntries.forEachIndexed { i, e ->
+                            val isNode = e is com.autojs6.studio.step.NodeTapStep
                             Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.panelAlt).padding(horizontal = 8.dp, vertical = 6.dp),
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                                    .background(if (i == state.stepEntries.lastIndex) P.accent.copy(alpha = 0.10f) else P.panelAlt)
+                                    .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text("#${i + 1}", fontSize = 9.5.sp, color = P.textDim)
                                 Text(
-                                    if (e is com.autojs6.studio.step.NodeTapStep) "点击" else "模板",
+                                    if (isNode) "点击" else "模板",
                                     fontSize = 8.5.sp, fontWeight = FontWeight.Medium,
-                                    color = if (e is com.autojs6.studio.step.NodeTapStep) P.ok else P.info
+                                    color = if (isNode) P.ok else P.info
                                 )
-                                Text(e.label, fontSize = 10.5.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                // 两步换行：行内还有上移/下移/删除三个图标，单行时
+                                // 「等 3 秒 · 检测弹窗并关闭」这类组合名会被砍掉后半句。
+                                Text(e.label, fontSize = 10.5.sp, color = P.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                // 行内编辑：改秒数（仅等待步骤）/ 上移 / 下移 / 删除
+                                if (e is com.autojs6.studio.step.TemplateStep && e.templateId == "wait") {
+                                    StepRowIcon("✎", enabled = true) { state.stepperEditWait(e.id) }
+                                }
+                                StepRowIcon("↑", enabled = i > 0) { state.stepperMoveEntry(e.id, -1) }
+                                StepRowIcon("↓", enabled = i < state.stepEntries.lastIndex) { state.stepperMoveEntry(e.id, 1) }
+                                StepRowIcon("✕", enabled = true, danger = true) { state.stepperRemoveEntry(e.id) }
                             }
+                        }
+                    }
+                    if (state.stepPreviewOpen) {
+                        val preview = remember(state.stepEntries) {
+                            state.stepEntries.mapIndexed { i, e -> "#${i + 1} ${e.label} → ${e.toBlocks().joinToString(" → ") { b -> b.type }}" }
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("生成后的积木（自上而下）", fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
+                            preview.forEach { line ->
+                                Text(line, fontSize = 9.sp, color = P.text, fontFamily = FontFamily.Monospace)
+                            }
+                            Text("另有固定骨架：autoWait → kitBoot → kitLaunch → kitGuard → … → kitFinish", fontSize = 8.5.sp, color = P.textDim)
                         }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton("▶ 生成脚本", primary = true) { state.stepperGenerateAndClose() }
+                    SmallButton("▶ 生成脚本", primary = true, enabled = state.stepEntries.isNotEmpty()) {
+                        state.stepperOpenGenerateDialog()
+                    }
+                    if (state.stepEntries.isNotEmpty()) {
+                        SmallButton("↶ 撤销上一步") { state.stepperUndoLast() }
+                    }
                 }
                 Text(
-                    "生成 = 自动拼成「启动 → 等节点 → 点击 → … → 结束」脚本并载入工程；没有目标 App 时会先引导识别一次。",
+                    "生成 = 自动拼成「启动 → 等节点 → 点击 → … → 结束」脚本并载入工程；点生成后会先确认脚本名与目标 App。",
                     fontSize = 8.5.sp, color = P.textDim
                 )
             }
@@ -620,6 +705,73 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             }
             if (state.recorderState.note.isNotBlank()) {
                 Text(state.recorderState.note, fontSize = 9.5.sp, color = P.info)
+            }
+
+            // 生成前的确认：目标 App、步数、脚本名一次看清，再决定替换当前工程。
+            if (state.stepGenerateDialogOpen) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { state.stepperCloseGenerateDialog() },
+                    title = { Text("生成脚本", fontSize = 15.sp) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("目标 App", fontSize = 10.sp, color = P.textDim)
+                            Text(
+                                state.stepTargetApp.ifBlank { state.stepTargetPkg },
+                                fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = P.text
+                            )
+                            Text(
+                                "共 ${state.stepEntries.size} 步 → ${state.stepEntries.totalBlockCount()} 个积木" +
+                                    "（另有启动/护栏/结束骨架）",
+                                fontSize = 10.5.sp, color = P.textDim
+                            )
+                            Text("脚本名（可以改）", fontSize = 10.sp, color = P.textDim)
+                            InlineField(
+                                state.stepScriptName, { state.stepScriptName = it },
+                                placeholder = "例如：签到 · 每日任务",
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                "生成会替换当前工程；原工程已存进历史，可点顶栏「撤销」找回。",
+                                fontSize = 9.sp, color = P.warn
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SmallButton("仅生成") { state.stepperGenerateAndClose() }
+                            SmallButton("生成并试跑", primary = true) { state.stepperGenerateAndRun() }
+                        }
+                    },
+                    dismissButton = {
+                        Text(
+                            "取消", fontSize = 12.sp, color = P.textDim,
+                            modifier = Modifier.clickable { state.stepperCloseGenerateDialog() }.padding(8.dp)
+                        )
+                    }
+                )
+            }
+
+            // 清空的二次确认：全部重录代价大，不接受一次误触。
+            if (state.stepClearConfirm) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { state.stepperCancelClear() },
+                    title = { Text("清空已录步骤？", fontSize = 15.sp) },
+                    text = {
+                        Text(
+                            "会删掉全部 ${state.stepEntries.size} 步，真机界面不会回退，录过的步骤也找不回来。",
+                            fontSize = 11.sp, color = P.textDim
+                        )
+                    },
+                    confirmButton = {
+                        SmallButton("清空 ${state.stepEntries.size} 步", primary = true) { state.stepperConfirmClear() }
+                    },
+                    dismissButton = {
+                        Text(
+                            "取消", fontSize = 12.sp, color = P.textDim,
+                            modifier = Modifier.clickable { state.stepperCancelClear() }.padding(8.dp)
+                        )
+                    }
+                )
             }
         }
             }
@@ -994,8 +1146,148 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             }
         }
             }
+        }
+        }
+    }
+}
 
+/**
+ * 手势条里的等宽按钮：由调用方给 Modifier.weight(1f)，文字居中、单行不换行。
+ * 不用 [SmallButton] 是因为一行里文字长短不一时要平分整行宽度：按自然宽度排会出现
+ * 「一行没铺满」或最后一个按钮被挤到下一行，而这行是录步骤时最常点的入口。
+ */
+@Composable
+private fun StripButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(
+                when {
+                    !enabled -> P.panelAlt.copy(alpha = 0.45f)
+                    primary -> P.accent
+                    else -> P.panel
+                }
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label, fontSize = 10.5.sp,
+            color = if (primary) P.onAccent else if (enabled) P.text else P.textDim.copy(alpha = 0.55f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 
+/** 已录步骤行内的小图标按钮（上移 / 下移 / 删除）：24dp 触控区，不挤占步骤文字。 */
+@Composable
+private fun StepRowIcon(label: String, enabled: Boolean, danger: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier.size(24.dp).clip(RoundedCornerShape(4.dp))
+            .background(if (!enabled) Color.Transparent else if (danger) P.err.copy(alpha = 0.10f) else P.panel)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label, fontSize = 11.sp,
+            color = when {
+                !enabled -> P.textDim.copy(alpha = 0.40f)
+                danger -> P.err
+                else -> P.text
+            }
+        )
+    }
+}
+
+/**
+ * 分步搭建的常驻进度条：目标 App、已录步数、将生成的积木数，加上「撤销 / 生成」。
+ *
+ * 固定在分段条下面而不是跟着内容滚：以前「已录步骤」和「生成」在最底部，
+ * 每点一个节点都要滚到底才能核对进度，滚上来切标签也很麻烦。
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun StepProgressStrip(state: StudioState) {
+    val n = state.stepEntries.size
+    val blocks = state.stepEntries.totalBlockCount()
+    val target = state.stepTargetApp.ifBlank { state.stepTargetPkg }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = P.panelAlt),
+        border = BorderStroke(1.dp, P.accent.copy(alpha = 0.30f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    if (target.isBlank()) "目标：未选 App（先识别一次）" else "目标：$target",
+                    fontSize = 10.sp, color = if (target.isBlank()) P.warn else P.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                )
+                Text(
+                    if (n == 0) "还没录步骤" else "$n 步 · $blocks 积木",
+                    fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                    color = if (n == 0) P.textDim else P.ok
+                )
+            }
+            // 下一步该做什么：只给一条，始终指向当前唯一的动作。
+            val connectedNow = state.deviceStatusLevel == "ok" || state.deviceInfo != null
+            Text(
+                stepperHint(
+                    busy = state.stepBusy,
+                    connected = connectedNow,
+                    hasTarget = state.stepTargetPkg.isNotBlank(),
+                    candidateCount = state.stepCandidates.size,
+                    entryCount = n,
+                    hasWaitDialog = state.stepWaitDialogOpen
+                ),
+                fontSize = 9.5.sp,
+                color = when {
+                    state.stepBusy -> P.info
+                    connectedNow -> P.text
+                    else -> P.accent
+                }
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                SmallButton("↶ 撤销上一步", enabled = n > 0) { state.stepperUndoLast() }
+                SmallButton("▶ 生成脚本", primary = true, enabled = n > 0) { state.stepperOpenGenerateDialog() }
+                if (n > 0) SmallButton("清空") { state.stepperRequestClear() }
+                if (n == 0 && state.stepLastGeneratedName.isNotBlank()) {
+                    SmallButton("去运行「${state.stepLastGeneratedName}」", primary = false) { state.run() }
+                }
+            }
+            if (n == 0 && state.stepLastGeneratedName.isNotBlank()) {
+                Text(
+                    "已生成：${state.stepLastGeneratedName} · ${state.stepLastGeneratedBlocks} 个积木（当前工程）",
+                    fontSize = 9.sp, color = P.ok
+                )
+            }
+            // 编辑/撤销/恢复的提示就近显示：这些动作发生在页面底部，反馈也要跟到顶部。
+            if (state.stepStatus.isNotBlank() && n > 0) {
+                Text(
+                    state.stepStatus, fontSize = 9.sp,
+                    color = when {
+                        state.stepStatus.startsWith("✓") || state.stepStatus.startsWith("已恢复") -> P.ok
+                        state.stepStatus.contains("失败") || state.stepStatus.contains("先") -> P.warn
+                        else -> P.info
+                    },
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1005,6 +1297,9 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
 @Composable
 private fun InlineStepControlStrip(state: StudioState) {
     val active = state.quickControlBusy
+    // 收起态：把最常用的五个动作铺满一行（返回/主页/任务/下滑/上滑）；
+    // 其余手势收进「更多手势」，需要时再展开，省掉常驻占屏。
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
@@ -1020,24 +1315,52 @@ private fun InlineStepControlStrip(state: StudioState) {
                         fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                SmallButton(if (active) "处理中…" else "刷新") {
-                    if (!active) state.refreshQuickControlForeground()
-                }
+                SmallButton(if (expanded) "收起" else "更多手势") { expanded = !expanded }
             }
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+            // 收起态也要铺满一行：五个最常用动作等宽平分，不留半行空档；
+            // 其余（翻屏/通知/悬浮条/刷新）才收进「更多手势」。
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                SmallButton("← 返回", primary = true) { if (!active) { state.quickRecentsOpen = false; state.quickPressKey("back", "返回") } }
-                SmallButton("⌂ 主页") { if (!active) { state.quickRecentsOpen = false; state.quickPressKey("home", "主页") } }
-                SmallButton(if (state.quickRecentsOpen) "▣ 最近任务 ✓" else "▣ 最近任务") {
+                StripButton("← 返回", Modifier.weight(1f), primary = true) {
+                    if (!active) { state.quickRecentsOpen = false; state.quickPressKey("back", "返回") }
+                }
+                StripButton("⌂ 主页", Modifier.weight(1f)) {
+                    if (!active) { state.quickRecentsOpen = false; state.quickPressKey("home", "主页") }
+                }
+                StripButton(if (state.quickRecentsOpen) "▣ 任务✓" else "▣ 任务", Modifier.weight(1f)) {
                     if (!active) state.openQuickRecents()
                 }
-                SmallButton("⌄ 下滑") { if (!active) state.quickScroll(true, "页面下滑") }
-                SmallButton("⌃ 上滑") { if (!active) state.quickScroll(false, "页面上滑") }
-                SmallButton("通知") { if (!active) state.quickPressKey("notifications", "打开通知栏") }
-                SmallButton(if (state.floatingBarOn) "悬浮条 ✓" else "悬浮条") {
-                    state.setFloatingBar(!state.floatingBarOn)
+                StripButton("⌄ 下滑", Modifier.weight(1f)) {
+                    if (!active) state.quickScroll(true, "页面下滑一小段")
+                }
+                StripButton("⌃ 上滑", Modifier.weight(1f)) {
+                    if (!active) state.quickScroll(false, "页面上滑一小段")
+                }
+            }
+            if (expanded) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StripButton("⌄⌄ 翻一屏", Modifier.weight(1f)) {
+                        if (!active) state.quickScroll(true, "页面下滑一屏", big = true)
+                    }
+                    StripButton("⌃⌃ 翻一屏", Modifier.weight(1f)) {
+                        if (!active) state.quickScroll(false, "页面上滑一屏", big = true)
+                    }
+                    StripButton(if (state.floatingBarOn) "悬浮条✓" else "悬浮条", Modifier.weight(1f)) {
+                        state.setFloatingBar(!state.floatingBarOn)
+                    }
+                    StripButton("通知", Modifier.weight(1f)) {
+                        if (!active) state.quickPressKey("notifications", "打开通知栏")
+                    }
+                    StripButton("刷新", Modifier.weight(1f)) {
+                        if (!active) state.refreshQuickControlForeground()
+                    }
                 }
             }
             // 最近任务面板打开后：左右滑动选卡片，点名称直接切回该应用。
@@ -1244,15 +1567,25 @@ private fun HelpItem(text: String) {
 }
 
 @Composable
-fun SmallButton(label: String, primary: Boolean = false, onClick: () -> Unit) {
+fun SmallButton(label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     Text(
         label,
         fontSize = 10.5.sp,
-        color = if (primary) P.onAccent else P.text,
+        color = when {
+            !enabled -> P.textDim.copy(alpha = 0.55f)
+            primary -> P.onAccent
+            else -> P.text
+        },
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
-            .background(if (primary) P.accent else P.panelAlt)
-            .clickable(onClick = onClick)
+            .background(
+                when {
+                    !enabled -> P.panelAlt.copy(alpha = 0.45f)
+                    primary -> P.accent
+                    else -> P.panelAlt
+                }
+            )
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     )
 }
@@ -1468,7 +1801,11 @@ private fun StepBlockPickerDialog(state: StudioState) {
                                 ) {
                                     Text(
                                         Catalog.cleanName(d), fontSize = 11.5.sp, color = P.text,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 15.sp,
+                                        // weight: 弹窗宽度有限，不给权重时 Text 只按自身宽度测量，
+                                        // 长名会被 Ellipsis 砍成「等待控件出现（文…」这种看不出意思的半句。
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                             }

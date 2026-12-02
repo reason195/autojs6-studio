@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.catalog.BlockDef
@@ -272,11 +273,15 @@ private fun PaletteItem(
         Box(Modifier.size(width = 3.dp, height = 17.dp).clip(RoundedCornerShape(2.dp)).background(c.copy(alpha = 0.85f)))
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
+            // 两行 + 省略号：积木名常有「等待控件出现（文本，超时毫秒）」这种长名，
+            // 原来 maxLines = 1 且不设 overflow，直接被裁掉半截、还看不出被裁了。
             Text(
                 Catalog.cleanName(def),
                 fontSize = 12.5.sp,
                 color = P.text,
-                maxLines = 1
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 16.sp
             )
             if (def.slots.isNotEmpty()) {
                 Text("容器", fontSize = 9.5.sp, color = c.copy(alpha = 0.9f))

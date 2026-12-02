@@ -169,9 +169,21 @@ import kotlinx.serialization.json.put
      *  - 放宽文本长度与数量上限（12 → 30，节点遍历 300 → 800），避免「识别到的节点非常少」。
      * 动作类文案排前面，底部导航排后面。
      */
-    internal fun StudioState.extractAutoCandidates(dump: JsonObject?): List<AutoCand> {
-        if (dump == null) return emptyList()
-        val out = LinkedHashMap<String, AutoCand>()
+    internal fun StudioState.extractAutoCandidates(dump: JsonObject?): List<AutoCand> =
+        extractCandidatesFromNodes(parseLayoutNodes(dump))
+
+    /**
+     * 从结构化节点里挑出可操作控件（真机 ui_dump 的扁平 nodes 数组先经 [parseLayoutNodes]）。
+     *
+     * 真机实测（京东首页）暴露的三个问题，都在这里解决：
+     *  1. 同一个按钮会出现两次：`Button clickable desc="推荐"` 和它的子节点 `TextView "推荐"`。
+     *     旧版按文案去重后谁先遍历到就留谁，可能留下「text + 不可点」的那条；现在同一文案
+     *     **自身可点的优先**，并记下 [AutoCand.exact]。
+     *  2. 文案带脏尾巴（`desc="国家补贴×超级补贴, "`）或全是分隔符（`"|"`, `">"`）要滤掉。
+     *  3. 屏幕外的节点（RecyclerView 预加载，`right = -876`）不收——点了也没用。
+     * 动作类文案排前面，底部导航排后面。
+     */
+    internal fun extractCandidatesFromNodes(nodes: List<LayoutNode>): List<AutoCand> {
         val action = Regex("^(去|立即|马上|点击|继续|领取|签到|逛|看|完成|打开|搜索|查|抢|报名|参与|做任务|浏览|查看|领|抽|兑|换|下载|安装|开启|授权|同意)")
         val taskWords = Regex("(签到|领取|去完成|做任务|浏览|逛|看视频|赚|开宝箱|抽奖|参与|报名|抢|领券|领豆|金币|奖励|打卡|任务|福利|红包|优惠)")
         val navWords = setOf(
@@ -186,41 +198,46 @@ import kotlinx.serialization.json.put
             if (action.containsMatchIn(v)) s += 2
             return s
         }
-        var seen = 0
-        fun walk(el: JsonElement?) {
-            if (seen >= 800 || out.size >= 200) return
-            when (el) {
-                is JsonObject -> {
-                    seen++
-                    val clickable = (el["clickable"] as? JsonPrimitive)?.booleanOrNull == true ||
-                        (el["clickable"] as? JsonPrimitive)?.contentOrNull == "true"
-                    val visible = (el["visibleToUser"] as? JsonPrimitive)?.booleanOrNull != false &&
-                        (el["visible"] as? JsonPrimitive)?.booleanOrNull != false
-                    if (visible) {
-                        val text = (el["text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-                        val desc = (el["desc"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-                            .ifEmpty { (el["contentDescription"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
-                            .ifEmpty { (el["description"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
-                        val label = text.ifEmpty { desc }
-                        // 有文案才收；可点或带任务/动作词的非可点节点也收（点父节点多半能触发）
-                        val worth = clickable || taskWords.containsMatchIn(label) || action.containsMatchIn(label)
-                        if (label.isNotEmpty() && label.length <= 40 && !out.containsKey(label) && worth) {
-                            out[label] = AutoCand(if (text.isNotEmpty()) "text" else "desc", label)
-                        }
-                    }
-                    el.values.forEach(::walk)
-                }
-                is JsonArray -> el.forEach(::walk)
-                else -> Unit
-            }
+        fun clean(v: String): String = v.trim().trim(',', '|', '>', '·', '-', ' ').trim()
+        // 价格（¥99 / 人民币45.30）与统计尾巴（销量1000+ / 6.4万人 / 1.2万+条评价）都不是按钮。
+        val priceOrSales = Regex(
+            "(^|\\s)(¥|￥)\\s*\\d|人民币\\s*\\d|销量\\s*\\d|已售\\s*\\d|好评率" +
+            "|\\d+(\\.\\d+)?\\s*(万|k|K)?\\s*\\+?\\s*(人|件|条|评价|次|浏览|关注|粉丝)"
+        )
+        fun offScreen(n: LayoutNode): Boolean =
+            (n.right <= n.left || n.bottom <= n.top) || n.right <= 0 || n.left >= 1080 * 3 || n.bottom <= 0
+
+        val byLabel = LinkedHashMap<String, LayoutNode>()
+        val byText = HashMap<String, Boolean>()
+        for (n in nodes) {
+            val t = clean(n.text); val d = clean(n.desc)
+            if (offScreen(n)) continue
+            if (t.isNotEmpty()) byText[t] = (byText[t] ?: false) || n.clickable
+            val label = t.ifEmpty { d }
+            if (label.isEmpty() || label.length > 40) continue
+            if (label.all { it in "|>-·,= " }) continue
+            // 商品卡片的价格/销量行、长标题：不是按钮，点了只会进商品详情，不该混进候选。
+            if (priceOrSales.containsMatchIn(label)) continue
+            if (label.any { it == '\u200b' }) continue
+            val prev = byLabel[label]
+            // 同文案：自身可点的优先；其次取文案更短（更接近按钮本身而非容器）的那个
+            if (prev == null || (n.clickable && !prev.clickable)) byLabel[label] = n
         }
-        walk(dump)
-        val ranked = out.values
-            .map { it to score(it.value, false) }
+        val out = ArrayList<AutoCand>()
+        for ((label, n) in byLabel) {
+            val by = if (n.text.isNotBlank()) "text" else "desc"
+            val clickable = n.clickable || (byText[label] == true)
+            val worth = clickable || taskWords.containsMatchIn(label) || action.containsMatchIn(label)
+            if (!worth) continue
+            if (out.size >= 200) break
+            out += AutoCand(by, label, exact = clickable)
+        }
+        val ranked = out
+            .map { it to score(it.value, it.exact) }
             .filter { it.second >= 0 }
             .sortedWith(compareByDescending<Pair<AutoCand, Int>> { it.second }.thenBy { it.first.value.length })
             .map { it.first }
-        return (if (ranked.isNotEmpty()) ranked else out.values.toList()).take(200)
+        return (if (ranked.isNotEmpty()) ranked else out).take(200)
     }
 
     /**
@@ -276,6 +293,14 @@ import kotlinx.serialization.json.put
             if (out.size >= 800) return
             when (el) {
                 is JsonObject -> {
+                    // 真机 ui_dump(json) 返回的是扁平数组：{"nodes":[{depth:0,…},{depth:1,…}]}，
+                    // 每个节点自带 depth。以前把它当嵌套树递归，所有节点的 depth 都被算成 1，
+                    // 「可点击的 layouts」的缩进全是平的，看不出层级。
+                    if (el.containsKey("nodes") && el["nodes"] is JsonArray && el.containsKey("window")) {
+                        val flat = parseFlatNodes(el["nodes"] as JsonArray)
+                        out.addAll(flat.take(800 - out.size))
+                        return
+                    }
                     val text = jsonStr(el, "text")
                     val desc = jsonStr(el, "desc", "contentDescription", "description")
                     val id = jsonStr(el, "resourceId", "id", "viewId")
@@ -301,6 +326,28 @@ import kotlinx.serialization.json.put
             }
         }
         collect(dump, 0)
+        return out
+    }
+
+    /** 真机扁平格式：节点自带 depth；只收在屏上、可见且有文案/ID 的节点。 */
+    private fun parseFlatNodes(arr: JsonArray): List<LayoutNode> {
+        val out = ArrayList<LayoutNode>()
+        for (e in arr) {
+            val el = e as? JsonObject ?: continue
+            val text = jsonStr(el, "text")
+            val desc = jsonStr(el, "desc", "contentDescription", "description")
+            val id = jsonStr(el, "resourceId", "id", "viewId")
+            if (text.isEmpty() && desc.isEmpty() && id.isEmpty()) continue
+            if (jsonBool(el, "visible").not() && el.containsKey("visible")) continue
+            val b = parseBounds(el)
+            out += LayoutNode(
+                depth = (el["depth"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0,
+                className = jsonStr(el, "className", "class"),
+                text = text, desc = desc, id = id,
+                clickable = jsonBool(el, "clickable"),
+                left = b[0], top = b[1], right = b[2], bottom = b[3]
+            )
+        }
         return out
     }
 

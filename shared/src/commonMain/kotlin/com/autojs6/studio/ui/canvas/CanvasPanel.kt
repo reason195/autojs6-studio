@@ -239,11 +239,13 @@ private fun BlockCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(width = 3.dp, height = 15.dp).clip(RoundedCornerShape(2.dp)).background(accent))
             Spacer(Modifier.width(7.dp))
+            // 名称要吃掉标题行的全部剩余宽度：以前这里同时有 weight(1f, fill=false) 和
+            // 一个 Spacer(weight(1f))，两者各分一半，长名字只能显示前几个字就被省略。
             Text(
                 Catalog.filledName(def, block.params),
                 fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.text,
-                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
             if (block.params["expr"]?.asText()?.isNotBlank() == true) {
                 Spacer(Modifier.width(6.dp))
@@ -254,7 +256,6 @@ private fun BlockCard(
                         .padding(horizontal = 4.dp, vertical = 1.dp)
                 )
             }
-            Spacer(Modifier.weight(1f))
             // 长按手柄拖动排序。28dp 触摸目标（原 20dp 太难抓），40dp 阈值避免误触。
             val dragDensity = androidx.compose.ui.platform.LocalDensity.current
             val stepPx = with(dragDensity) { 40.dp.toPx() }

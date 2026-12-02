@@ -93,6 +93,7 @@ import kotlinx.serialization.json.put
                 stepTargetApp = label.ifBlank { pkg }
                 stepEntries = emptyList()
                 stepCandidates = emptyList()
+                stepCandidateExact = emptySet()
                 stepStatus = "已启动 $label（$pkg），正在识别页面…"
                 kotlinx.coroutines.delay(1500)
                 stepperRecognizeNow()
@@ -157,9 +158,14 @@ import kotlinx.serialization.json.put
     /**
      * 上滑/下滑 = 纵向滚动当前页面。必须先挑纵向容器再滚：
      * ui_scroll 不指定目标会选到顶部横向标签栏，把纵向指令变成左右切标签。
+     *
+     * [big] = false 走小步（约 1/6 屏），点一下只挪一点，不会一下滑过头；
+     * [big] = true 才是整屏翻页，长列表里快速往下翻时用。
      */
-    fun StudioState.quickScroll(scrollDown: Boolean, label: String) =
-        runQuickControl(label) { bridge.scrollPageVertically(scrollDown) }
+    fun StudioState.quickScroll(scrollDown: Boolean, label: String, big: Boolean = false) =
+        runQuickControl(label) {
+            bridge.scrollPageVertically(scrollDown, span = if (big) 0.60 else 0.18)
+        }
 
     /**
      * 开/关悬浮控制条。悬浮条由 Android 宿主实现（需要 SYSTEM_ALERT_WINDOW），
@@ -367,6 +373,7 @@ import kotlinx.serialization.json.put
                 }
                 // 4. 识别出的文字 → 候选按钮（可点击项）
                 stepCandidates = lines.map { "ocr" to it }
+                stepCandidateExact = emptySet()
                 stepStatus = "OCR 识别到 ${stepCandidates.size} 个文字：点一个即真实点击（无障碍坐标点击）。"
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -422,11 +429,17 @@ import kotlinx.serialization.json.put
         if (!lower.startsWith("http")) return false
         val host = lower.substringAfter("://").substringBefore('/').substringBefore('?')
         val path = lower.substringAfter("://").substringAfter('/', "").substringBefore('?')
-        // 接口/静态域名整段排除（api. / gw. / static. / img. / cdn. / log. …），以及根路径即接口的
-        if (Regex("^(api|gw|ajax|rest|graphql|static|img|cdn|log|monitor|collect|upload)\\.").containsMatchIn(host)) return false
+        val query = lower.substringAfter('?', "").substringBefore('#')
+        // 真机 ProxyPin 缓冲（京东首页）里 95% 是埋点/图片/JS/DNS 探测，深链候选经常被挤空。
+        // 域名黑名单按实测补齐：mars./cactus./ex./perf./h5speed. 是监控上报，
+        // dns. 是 HTTPDNS 探测，sso. 是登录票据，storage*.360buyimg 是静态资源。
+        if (Regex("^(api|gw|ajax|rest|graphql|static|img|img\\d+|cdn|log|monitor|collect|upload|track|mars|cactus|ex|perf|h5speed|dns|sso|wq)\\.").containsMatchIn(host)) return false
+        if (Regex("^\\w*\\.?360buyimg\\.com$").containsMatchIn(host)) return false
         val firstSeg = path.substringBefore('/')
-        if (firstSeg in setOf("api", "gw", "ajax", "rest", "graphql", "upload", "log", "monitor", "collect", "wq")) return false
-        // 排除静态资源
+        if (firstSeg in setOf("api", "gw", "ajax", "rest", "graphql", "upload", "log", "monitor", "collect", "wq", "v6", "sso", "clientAction", "event")) return false
+        // 带 sign/ep/t= 这类签名参数的，一定是接口而非可直接打开的页面
+        if (Regex("(^|&)(sign|ep|hdid|cipher|functionId|appid)=", RegexOption.IGNORE_CASE).containsMatchIn(query)) return false
+        // 文档类响应才算页面：html / 自定义 scheme 由上面放行；纯 JSON 接口不收
         val badExt = listOf(".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
             ".woff", ".woff2", ".ttf", ".ico", ".mp4", ".map", ".json")
         if (badExt.any { path.endsWith(it) }) return false
@@ -513,6 +526,9 @@ import kotlinx.serialization.json.put
         var idx = 0
         while (idx < stepEntries.size && isLaunch(stepEntries[idx])) idx++
         stepEntries = stepEntries.take(idx) + step + stepEntries.drop(idx)
+        // 和其它编辑动作一样落盘：这里以前漏了，杀进程后刚插的深链会丢。
+        persistStepDraft()
+        stepStatus = "已插入深链（在启动 App 之后打开）：$short"
         stepDeepLinkStatus = "✓ 已插入深链积木（在启动 App 之后打开该页面）：$short"
     }
 
@@ -838,21 +854,23 @@ import kotlinx.serialization.json.put
         if (appsLoading) return
         scope.launch {
             appsLoading = true
-            autoStatus = "正在读取已装应用…"
+            // 反馈写到 stepStatus：它在顶部进度条上可见；autoStatus 只在页面最底部的录制区显示，
+            // 真机实测点完按钮 1~2 秒没任何反馈，用户以为没点上又点一次。
+            stepStatus = "正在读取已装应用…（首次约 1~3 秒）"
             try {
                 applyBridgeConfig()
                 installedApps = withContext(Dispatchers.Default) {
                     kotlinx.coroutines.withTimeout(20_000) { bridge.listApps() }
                 }.sortedBy { it.second.lowercase() }
-                autoStatus = if (installedApps.isEmpty()) {
-                    "没读到应用列表：确认 AutoJs6 MCP 的 app_list 工具可用（工具组已开），或改用「① 识别」"
+                if (installedApps.isEmpty()) {
+                    stepStatus = "没读到应用列表：确认 AutoJs6 MCP 的 app_list 工具可用（工具组已开），或改用「② 识别当前页节点」。"
                 } else {
-                    "读到 ${installedApps.size} 个应用，点一个就自动打开并采集"
+                    stepStatus = "读到 ${installedApps.size} 个应用：搜一个名字点开，会自动启动并识别它的页面。"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                autoStatus = "读取应用列表失败：${e.message}（可改用「① 识别」）"
+                stepStatus = "读取应用列表失败：${e.message}（可改用「② 识别当前页节点」）"
             } finally {
                 appsLoading = false
             }

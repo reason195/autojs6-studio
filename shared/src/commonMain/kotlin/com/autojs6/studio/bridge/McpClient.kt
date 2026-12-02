@@ -817,18 +817,31 @@ class McpClient(
      *  - 手势就是手指滑动，落在内容区中央，碰不到顶部标签栏，任何 App 都适用。
      * 坐标按目标设备真实分辨率换算，不写死。
      */
-    suspend fun scrollPageVertically(scrollDown: Boolean, timeoutMs: Long = 15_000): McpToolResult {
+    suspend fun scrollPageVertically(
+        scrollDown: Boolean,
+        timeoutMs: Long = 15_000,
+        /**
+         * 一次手势的滑动距离占屏高的比例。
+         *
+         * 0.40 的老默认值一次滚近半屏，在长列表/详情页里经常「一下滑过头」，
+         * 想回看上一行还得再滑回来。默认改成 0.18（约一屏的六分之一），
+         * 连续点几下就能滚到想去的位置；需要快速翻页时用 [scrollPageVertically] 的 0.6 档。
+         */
+        span: Double = 0.18
+    ): McpToolResult {
         val size = screenSize()
         val w = if (size.usable) size.width else 1080
         val h = if (size.usable) size.height else 2400
         val x = w / 2
-        // 内容区 32%~72%：避开顶部标签栏和底部手势条/导航栏。
-        val top = (h * 0.32).toInt()
-        val bottom = (h * 0.72).toInt()
+        // 以内容区中心为基准上下各取 span/2：避开顶部标签栏和底部手势条/导航栏。
+        val center = h * 0.52
+        val half = h * (span.coerceIn(0.05, 0.80) / 2.0)
+        val top = (center - half).toInt().coerceAtLeast((h * 0.10).toInt())
+        val bottom = (center + half).toInt().coerceAtMost((h * 0.90).toInt())
         return if (scrollDown) {
-            uiSwipe(x, bottom, x, top, durationMs = 320, timeoutMs = timeoutMs)
+            uiSwipe(x, bottom, x, top, durationMs = 260, timeoutMs = timeoutMs)
         } else {
-            uiSwipe(x, top, x, bottom, durationMs = 320, timeoutMs = timeoutMs)
+            uiSwipe(x, top, x, bottom, durationMs = 260, timeoutMs = timeoutMs)
         }
     }
 
@@ -870,6 +883,24 @@ class McpClient(
     }
 
     suspend fun shellExec(cmd: String): String = callTool("shell_exec", buildJsonObject { put("cmd", cmd) }).text
+
+    /** 写设备文件。注意桥接单次请求体上限很小（实测 32 KB 通、48 KB 起 400），大内容要分包。 */
+    suspend fun filesWrite(path: String, content: String, overwrite: Boolean = true): String =
+        callTool("files_write", buildJsonObject {
+            put("path", path)
+            put("content", content)
+            put("overwrite", overwrite)
+            put("createDirs", true)
+        }, timeoutMs = 30_000).text
+
+    /** 运行设备上已有的脚本文件（比 script_run 省掉传源码这一步）。 */
+    suspend fun scriptRunFile(path: String, name: String, waitForCompletion: Boolean = false): String =
+        callTool("script_run_file", buildJsonObject {
+            put("path", path)
+            put("name", name)
+            put("waitForCompletion", waitForCompletion)
+            put("captureConsole", false)
+        }, timeoutMs = 65_000).text
 }
 
 /**

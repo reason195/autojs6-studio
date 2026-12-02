@@ -414,6 +414,13 @@ class StudioState(
     /** 当前识别到的可点按钮（复用自动候选的 by/value 对）。 */
     var stepCandidates by mutableStateOf<List<Pair<String, String>>>(emptyList())
         internal set
+    /**
+     * 候选里「节点自身带 clickable」的文案集合。真机上 `Button desc="关注"` 是可点的，
+     * 而它的子节点 `TextView "关注"` 不是——两者文案相同，但只有前者能用「精确等于」稳定命中。
+     * 生成的脚本据此决定 match = eq（稳）还是 contains（需靠运行时 eq 优先兜底）。
+     */
+    var stepCandidateExact by mutableStateOf<Set<String>>(emptySet())
+        internal set
     var stepTargetApp by mutableStateOf("")
         internal set
     var stepTargetPkg by mutableStateOf("")
@@ -433,6 +440,29 @@ class StudioState(
         internal set
     /** 「插入积木」：积木库选择弹窗是否打开。 */
     var stepBlockPickerOpen by mutableStateOf(false)
+        internal set
+    /** ③ 可点节点的过滤词：节点多的页面（列表页/弹窗叠弹窗）先搜关键词再点，少翻半天。 */
+    var stepCandidateQuery by mutableStateOf("")
+        internal set
+    /** ⑤ 已录步骤：是否展开「将生成的积木」预览。 */
+    var stepPreviewOpen by mutableStateOf(false)
+        internal set
+    /** 生成前的确认弹窗：先看清目标 App、步数、脚本名，再决定覆盖当前工程。 */
+    var stepGenerateDialogOpen by mutableStateOf(false)
+        internal set
+    /** 生成脚本名（默认「交互 · App 名」，用户可改；改名后再生成）。 */
+    var stepScriptName by mutableStateOf("")
+        internal set
+    /** 「清空」的二次确认：以前点一下就全没了，误触代价太大。 */
+    var stepClearConfirm by mutableStateOf(false)
+        internal set
+    /** 正在改秒数的那一步（null = 当前弹窗是「插入新的等待」）。 */
+    var stepEditWaitId by mutableStateOf<String?>(null)
+        internal set
+    /** 上一次生成出来的脚本名与积木数：生成后进度条会变成「已生成 · 去运行」。 */
+    var stepLastGeneratedName by mutableStateOf("")
+        internal set
+    var stepLastGeneratedBlocks by mutableStateOf(0)
         internal set
     /** 抓取到的界面树（layouts）文本，供排查/给 AI 用。 */
     var stepLayoutsText by mutableStateOf("")
@@ -603,6 +633,8 @@ class StudioState(
         // 直接显示完整模式：默认不再进入简单模式（老用户仍可在「更多」里手动切换）
         beginnerMode = platform.readTextFile(BEGINNER_MARKER) == "1"
         restoreUiState()
+        // 上次没生成完的分步搭建草稿：恢复后继续录，不用重头点一遍真机。
+        runCatching { restoreStepDraft() }
         if (!seenGuide) {
             if (repo.current.root.children["body"].isNullOrEmpty() && repo.current.modules.isEmpty()) {
                 repo.setProjectDirect(com.autojs6.studio.model.Samples.emptyProject())
@@ -639,6 +671,8 @@ class StudioState(
         const val AI_CONFIG_PATH = "a6studio.ai.v1"
         const val AI_TOKENS_PATH = "a6studio.tokens.ai.v1"
         const val UI_STATE_PATH = "a6studio.ui.v1"
+        /** 「分步搭建」未生成草稿：录到一半被杀进程也能接着录。 */
+        const val STEP_DRAFT_PATH = "a6studio.steps.v1"
     }
 
     /**

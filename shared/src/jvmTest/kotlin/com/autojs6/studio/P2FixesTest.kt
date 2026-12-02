@@ -955,8 +955,19 @@ class P2FixesTest {
             // 横向坐标固定在屏幕中线，纵向落在内容区，不会碰到顶部标签栏
             assertEquals(540, int(down, "x1"))
             assertEquals(540, int(down, "x2"))
-            assertEquals((2400 * 0.32).toInt(), int(down, "y2"))
-            assertEquals((2400 * 0.72).toInt(), int(down, "y1"))
+            // 默认小步：一次手势只挪 1/6 屏（18%），以内容区中心为中点——
+            // 老版本是 32%→72%（近半屏），在长页面里点一下常常滑过头。
+            assertEquals((2400 * 0.18).toInt(), int(down, "y1") - int(down, "y2"), "一次下滑只挪约 18% 屏高")
+            assertEquals((2400 * 0.52).toInt() + (2400 * 0.18 / 2).toInt(), int(down, "y1"), "以内容区中心为中点")
+            assertEquals((2400 * 0.52).toInt() - (2400 * 0.18 / 2).toInt(), int(down, "y2"))
+            // 两端的夹紧：不会滑进顶部标签栏或底部导航条
+            assertTrue(int(down, "y2") >= (2400 * 0.10).toInt())
+            assertTrue(int(down, "y1") <= (2400 * 0.90).toInt())
+
+            // 整屏档：span = 0.6 → 一次挪 1440px
+            runBlocking { client.scrollPageVertically(scrollDown = true, span = 0.6) }
+            val big = calls.filter { it.first == "ui_swipe" }.map { it.second }.last()
+            assertEquals((2400 * 0.6).toInt(), int(big, "y1") - int(big, "y2"), "整屏档一次挪 60% 屏高")
         } finally {
             http.close()
             server.stop(0)

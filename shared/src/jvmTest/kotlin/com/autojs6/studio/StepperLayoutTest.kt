@@ -28,6 +28,41 @@ class StepperLayoutTest {
         assertTrue(isPageLikeUrl("openapp.jdmobile://virtual"))
     }
 
+    /** 真机 ProxyPin 缓冲（京东首页，465 条）里把深链候选挤空的那些 URL——必须全部拒掉。 */
+    @Test
+    fun realDeviceNoiseUrlsRejected() {
+        val noise = listOf(
+            "https://mars.jd.com/log/sdk/v2",
+            "https://perf.m.jd.com/app_monitor/v3/report",
+            "https://cactus.jd.com/behavior_report",
+            "https://ex.m.jd.com/exception_monitor/report",
+            "https://h5speed.m.jd.com/event/getRule?version=1.3.3&aid=2d47bb6d4119d950a8a44ad20dea478a",
+            "https://dns.jd.com/v6/d?ef=1&t=1796142011699&dn=api.m.jd.com",
+            "https://sso.jd.com/sso/rac?t=1796141935442&r=VdSVnZvlwP&s=xx",
+            "https://storage11.360buyimg.com/ifloors/00040033/static/js/MainIconView.763a5bf4.chunk.js",
+            "https://storage11.360buyimg.com/tower/babelnode/js/snapshot.9e5f3b54.js",
+            "https://img10.360buyimg.com/imagetools/jfs/t1/398090/6/7636/9914/69a284edF9c3a23f3/03e60720720477c4.png.webp",
+            "https://m7.360buyimg.com/mobilecms/s438x438_jfs/t1/458739/36/7257/16610/6a33e0ccFc2736f9d/08ee320320ad8dcc.jpg!q70.dpg.webp",
+            "https://api.m.jd.com/clientAction?functionId=queryTaskList&sign=abc",
+            "https://pro.m.jd.com/mall/active/x.html?sign=deadbeef&ep=%7B%22hdid%22%3A%22x%22%7D"
+        )
+        noise.forEach { assertFalse(isPageLikeUrl(it), "噪声 URL 应被拒：$it") }
+    }
+
+    /** 真机实测能用的页面深链：没有签名参数的 html / 活动页 / 自定义 scheme。 */
+    @Test
+    fun realPageDeeplinksAccepted() {
+        val pages = listOf(
+            "https://pro.m.jd.com/mall/active/VAjs3vpayA513UwxL5XC4eGBXqY/index.html",
+            "https://item.m.jd.com/product/100012043978.html",
+            "https://h5.m.jd.com/pages/foo/index",
+            "https://pro.m.jd.com/mall/active/abc123",
+            "openapp.jdmobile://virtual?params=%7B%22category%22%3A%22jump%22%7D",
+            "jdmobile://virtual?params=xx"
+        )
+        pages.forEach { assertTrue(isPageLikeUrl(it), "页面深链应收下：$it") }
+    }
+
     @Test
     fun assetAndApiUrlsRejected() {
         assertFalse(isPageLikeUrl("https://static.m.jd.com/app.js"))

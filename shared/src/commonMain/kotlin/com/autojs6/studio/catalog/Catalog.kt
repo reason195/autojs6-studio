@@ -665,14 +665,35 @@ object Catalog {
         }
 
         def(
-            "kitEnsureForeground", "kit", "检测是否跳转到其他 App 并拉回",
-            listOf(num("waitMs", "等待前台毫秒", 8000.0))
+            "kitEnsureForeground", "kit", "检测是否跳转到其他 App / 桌面并拉回（含点桌面组件）",
+            listOf(
+                num("waitMs", "等待前台毫秒", 8000.0),
+                sel(
+                    "order", "拉回顺序", "gestureBar,desktopWidget,launch",
+                    listOf(
+                        SelectOption("gestureBar,desktopWidget,launch", "手势条 → 桌面组件 → 重启 App（推荐）"),
+                        SelectOption("desktopWidget,gestureBar,launch", "桌面组件 → 手势条 → 重启 App"),
+                        SelectOption("gestureBar,launch", "只用 手势条 → 重启 App"),
+                        SelectOption("launch", "只用 重启 App（会冲掉任务浮层）")
+                    )
+                ),
+                text("widgetKeywords", "桌面组件关键词（| 分隔，留空用默认）", "")
+            )
         ) { b, c ->
             val waitMs = c.num(b, "waitMs").toLong().let { if (it <= 0) 8000L else it }
+            val order = c.str(b, "order").ifEmpty { "gestureBar,desktopWidget,launch" }
+            val arr = order.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ") { c.quote(it) }
+            val kwRaw = c.str(b, "widgetKeywords")
+            val kwPart = if (kwRaw.isBlank()) "" else {
+                val kw = kwRaw.split('|').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ") { c.quote(it) }
+                ", widgetKeywords: [" + kw + "]"
+            }
             listOf(
+                "// 落在桌面时不能只做手势：launcher 上右滑只会翻桌面页（jd_9.9包邮 实测 5 次全空转），",
+                "// 必须点桌面组件。顺序可配，默认 手势条 → 桌面组件 → launch。",
                 "if (!\$kit.isFg()) {",
-                "  \$kit.log(\"已跳转到其他 App（当前 \" + \$kit.curPkg() + \"），拉回目标 App\");",
-                "  \$kit.recoverForeground({ waitMs: $waitMs });",
+                "  \$kit.log(\"已离开目标 App（当前 \" + \$kit.curPkg() + \"），拉回\");",
+                "  \$kit.recoverForeground({ waitMs: $waitMs, strategies: [$arr]$kwPart });",
                 "}",
                 "\$kit.guard();"
             ).joinToString("\n")
@@ -746,6 +767,39 @@ object Catalog {
             ).joinToString("\n")
         }
 
+        def(
+            "kitTaskLoop", "kit", "做任务循环：扫面板 → 做「{doLabel}」→ 等倒计时 → 领取（最多 {maxRounds} 轮）",
+            listOf(
+                text("doLabel", "「去做」按钮文案", "去完成"),
+                text("claimLabel", "「领取」按钮文案（多个用 | 分隔）", "领取|点击领取|立即领取"),
+                text("skipKeywords", "跳过词（标题含这些词的任务不做，| 分隔）", "分享|助力|邀请|下单|实名|开卡|绑卡|支付|开通"),
+                num("maxRounds", "最多轮数", 30.0),
+                num("dwellSec", "无倒计时的保底停留秒数", 12.0)
+            )
+        ) { b, c ->
+            val doLabel = c.quote(c.str(b, "doLabel").ifEmpty { "去完成" })
+            val claimRaw = c.str(b, "claimLabel").ifEmpty { "领取" }
+            val claimArr = claimRaw.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+            val claimJs = claimArr.joinToString(", ") { c.quote(it) }
+            val skipRaw = c.str(b, "skipKeywords")
+            val skipJs = if (skipRaw.isBlank()) "[]" else skipRaw.split('|').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ") { c.quote(it) }
+            val maxRounds = c.num(b, "maxRounds").toLong().let { if (it <= 0) 30 else it }
+            val dwell = c.num(b, "dwellSec").toLong().let { if (it <= 0) 12 else it }
+            listOf(
+                "// 通用「做任务」循环：把 jd_家电家居.js 等跑通脚本的 doTask + pickNext 收进运行时。",
+                "// 先领「领取」再做「去完成」；点完等「立即返回」/倒计时；回面板重扫；连点 3 次没进展的行拉黑。",
+                "var _tl = \$kit.taskLoop({",
+                "  doLabel: $doLabel,",
+                "  claimLabels: [$claimJs],",
+                "  skipKeywords: [$skipJs],",
+                "  maxRounds: $maxRounds,",
+                "  dwellMs: ${dwell * 1000L}",
+                "});",
+                "\$kit.stat(\"tasks_done\", _tl.done.length);",
+                "\$kit.stat(\"tasks_claimed\", _tl.claimed.length);",
+                "\$kit.log(\"任务循环：完成 \" + _tl.done.length + \"，领取 \" + _tl.claimed.length + \"，卡住 \" + _tl.failed.length);"
+            ).joinToString("\n")
+        }
         def(
             "kitWaitCountdown", "kit", "等倒计时归零 + {graceSec}s 余量后返回",
             listOf(
