@@ -9,8 +9,11 @@ import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.StepTemplates.menu
 import com.autojs6.studio.ui.StudioState
 import io.ktor.client.engine.cio.CIO
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -102,14 +105,24 @@ class StepFlowTest {
                     StepTemplates.waitCountdown("t2")
                 )
             )
+            val originalProject = s.repo.current
             s.stepperGenerateAndClose()
 
-            // 生成后目标包名故意保留：同一 App 连续录第二条脚本时可直接复用；
-            // 下次点「识别当前页」会被新识别结果覆盖。
             assertEquals("com.jingdong.app.mall", s.stepTargetPkg)
-            assertTrue(s.stepEntries.isEmpty(), "生成后应清空已录步骤")
-            assertTrue(s.stepCandidates.isEmpty(), "生成后应清空候选按钮")
-            assertTrue("已生成交互脚本" in s.autoStatus, "应给出生成成功提示：${s.autoStatus}")
+            assertEquals(originalProject, s.repo.current, "打开预览时当前工程不能变化")
+            assertEquals(3, s.stepEntries.size, "预览阶段应保留已录步骤")
+            assertTrue(s.stepPreviewOpen)
+            assertTrue(s.stepPreviewCode.isNotBlank(), "预览应包含生成代码")
+            assertTrue(s.stepPreviewSummary.contains("3 条"), "摘要应包含步骤数")
+
+            s.stepperRequestReplaceCurrent()
+            assertTrue(s.stepReplaceConfirmOpen, "替换当前工程必须二次确认")
+            assertEquals(originalProject, s.repo.current, "确认前不能替换工程")
+            s.stepperConfirmReplaceCurrent()
+            assertEquals("com.jingdong.app.mall", s.stepTargetPkg)
+            assertTrue(s.stepEntries.isEmpty(), "确认替换后应清空已录步骤")
+            assertTrue(s.stepCandidates.isEmpty(), "确认替换后应清空候选按钮")
+            assertTrue("已替换当前工程" in s.autoStatus, "应给出生成成功提示：${s.autoStatus}")
 
             val body = s.repo.current.root.children["body"].orEmpty()
             val types = body.map { it.type }
@@ -145,9 +158,268 @@ class StepFlowTest {
             s.stepperGenerateAndClose()
 
             assertTrue(s.stepEntries.size == 1, "应保留已录步骤")
-            assertTrue("先点一次「① 识别当前页」" in s.stepStatus, "应引导先识别目标 App：${s.stepStatus}")
+            assertTrue("先识别一次目标 App" in s.stepStatus, "应引导先识别目标 App：${s.stepStatus}")
             val hasKit = s.repo.current.root.children["body"].orEmpty().any { it.type == "kitBoot" }
             assertTrue(!hasKit, "没识别目标 App 时不得写出 kitBoot")
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun wizardNavigationSupportsPreviousNextSkipAndBounds() {
+        val s = state()
+        try {
+            s.stepperGoToStage(2)
+            s.stepperPreviousStage()
+            assertEquals(1, s.stepWizardStage)
+            s.stepperSkipOptionalStage()
+            assertEquals(2, s.stepWizardStage)
+            s.stepperGoToStage(99)
+            assertEquals(4, s.stepWizardStage)
+            s.stepperSkipOptionalStage()
+            assertEquals(4, s.stepWizardStage, "审查生成阶段不能跳过")
+            s.stepperGoToStage(-1)
+            assertEquals(0, s.stepWizardStage)
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun fullscreenGuideEntryAndExitKeepTheGuideTab() {
+        val s = state()
+        try {
+            // 未连接时首页入口先落到连接页，不进入全屏。
+            s.openDeviceGuide()
+            assertEquals("connect", s.deviceTab)
+            assertFalse(s.stepFullscreen)
+
+            // 已连接（或从 SectionTabs 点「分步搭建」）进入全屏。
+            s.enterStepFullscreen()
+            assertTrue(s.stepFullscreen)
+            assertEquals("guide", s.deviceTab)
+            assertEquals(Pane.DEVICE, s.pane)
+
+            // 退出全屏后仍停在「分步搭建」子标签，而不是跳回画布。
+            s.exitStepFullscreen()
+            assertFalse(s.stepFullscreen)
+            assertEquals("guide", s.deviceTab)
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun stepEntriesCanBeUndoneRemovedAndReordered() {
+        val s = state()
+        try {
+            val first = StepTemplates.closeDialogs("first")
+            val second = StepTemplates.waitCountdown("second")
+            val third = StepTemplates.ensureForeground("third")
+            setEntries(s, listOf(first, second, third))
+
+            s.stepperMove(2, -1)
+            assertEquals(listOf(first.id, third.id, second.id), s.stepEntries.map { it.id })
+            s.stepperRemoveAt(1)
+            assertEquals(listOf(first.id, second.id), s.stepEntries.map { it.id })
+            s.stepperUndoLast()
+            assertEquals(listOf(first.id), s.stepEntries.map { it.id })
+            s.stepperUndoLast()
+            assertTrue(s.stepEntries.isEmpty())
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun clearingStepsRequiresConfirmationAndCancelPreservesThem() {
+        val s = state()
+        try {
+            val entry = StepTemplates.closeDialogs("first")
+            setEntries(s, listOf(entry))
+
+            s.stepperClear()
+            assertTrue(s.stepDiscardConfirmOpen)
+            assertEquals(listOf(entry), s.stepEntries)
+
+            s.stepperCancelDiscard()
+            assertFalse(s.stepDiscardConfirmOpen)
+            assertEquals(listOf(entry), s.stepEntries)
+
+            s.stepperClear()
+            s.stepperConfirmDiscard()
+            assertTrue(s.stepEntries.isEmpty())
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun choosingFirstTargetWithTemplateStepsRequiresDiscardConfirmation() {
+        val s = state()
+        try {
+            val entry = StepTemplates.closeDialogs("template")
+            setEntries(s, listOf(entry))
+
+            s.stepperLaunchApp("com.new.app", "New app")
+
+            assertTrue(s.stepDiscardConfirmOpen)
+            assertEquals(listOf(entry), s.stepEntries)
+            assertEquals("com.new.app", s.stepPendingAppPkg)
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun reselectingSameAppWithStepsAlsoRequiresDiscardConfirmation() {
+        val s = state()
+        try {
+            setPkg(s, "com.same.app")
+            val entry = StepTemplates.closeDialogs("first")
+            setEntries(s, listOf(entry))
+
+            // 同一个 App 再点一次也会清空步骤，必须先确认，不能静默丢弃。
+            s.stepperLaunchApp("com.same.app", "Same app")
+
+            assertTrue(s.stepDiscardConfirmOpen)
+            assertTrue(s.stepDiscardConfirmForApp)
+            assertEquals("com.same.app", s.stepPendingAppPkg)
+            assertEquals(listOf(entry), s.stepEntries)
+
+            s.stepperCancelDiscard()
+            assertEquals(listOf(entry), s.stepEntries)
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun recognizedTargetMismatchDoesNotOverwriteSelectedApp() {
+        val s = state()
+        try {
+            setPkg(s, "com.target.app")
+            val apps = listOf(
+                "com.target.app" to "目标 App",
+                "com.android.systemui" to "系统界面"
+            )
+
+            assertFalse(s.applyRecognizedTarget("com.android.systemui", apps))
+            assertEquals("com.target.app", s.stepTargetPkg, "前台不一致时不能覆盖用户已选目标")
+            assertEquals("com.android.systemui", s.stepTargetMismatchPkg)
+            assertTrue("检测到前台" in s.stepStatus, "应提示前台与目标不一致：${s.stepStatus}")
+
+            assertTrue(s.applyRecognizedTarget("com.target.app", apps))
+            assertEquals("com.target.app", s.stepTargetPkg)
+            assertEquals("", s.stepTargetMismatchPkg, "确认一致后应清掉待确认提示")
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun successfulRecognitionAdvancesFromTargetStageOnly() {
+        val s = state()
+        try {
+            assertEquals(0, s.stepWizardStage)
+            s.stepperAdvanceAfterRecognition(false)
+            assertEquals(0, s.stepWizardStage, "识别失败时不能前进")
+            s.stepperAdvanceAfterRecognition(true)
+            assertEquals(1, s.stepWizardStage, "识别成功后应自动进入「识别页面」")
+
+            s.stepperGoToStage(3)
+            s.stepperAdvanceAfterRecognition(true)
+            assertEquals(3, s.stepWizardStage, "用户已手动跳到其他阶段时不应强行拉回")
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun generateFailureSetsVisibleErrorDialog() {
+        val s = state()
+        try {
+            setEntries(s, listOf(StepTemplates.closeDialogs("t1")))
+            s.stepperGenerateAndClose()
+
+            assertTrue(s.stepErrorDialog.isNotBlank(), "生成失败必须给用户可见提示")
+            assertTrue("先识别一次目标 App" in s.stepErrorDialog)
+            s.stepperDismissError()
+            assertEquals("", s.stepErrorDialog)
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun previewSeparatesFlowCodeFromRuntimeAndCopiesFullScript() {
+        val s = state()
+        try {
+            setPkg(s, "com.example.target")
+            setEntries(s, listOf(NodeTapStep(id = "n1", by = "text", value = "签到")))
+            s.stepperGenerateAndClose()
+
+            assertTrue(s.stepPreviewOpen)
+            assertTrue(s.stepPreviewFlowCode.contains("签到"), "流程代码应包含用户步骤")
+            assertTrue(s.stepPreviewRuntimeLines > 0, "使用 kit 的脚本应报告运行时库行数")
+            assertTrue(s.stepPreviewRuntimeCode.isNotBlank())
+            assertFalse(
+                s.stepPreviewFlowCode.contains(s.stepPreviewRuntimeCode.take(120)),
+                "流程代码里不应再内嵌运行时库"
+            )
+            assertTrue(
+                s.stepPreviewCode.length > s.stepPreviewFlowCode.length,
+                "完整脚本应比流程代码长（含运行时库）"
+            )
+            assertTrue(s.stepPreviewCode.contains(s.stepPreviewRuntimeCode))
+
+            s.stepperCopyPreviewCode()
+            assertEquals(s.stepPreviewCode, platform.clipboard, "复制按钮应复制完整脚本")
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun changingTargetAppRequiresDiscardConfirmation() {
+        val s = state()
+        try {
+            setPkg(s, "com.old.app")
+            val entry = StepTemplates.closeDialogs("first")
+            setEntries(s, listOf(entry))
+
+            s.stepperLaunchApp("com.new.app", "New app")
+
+            assertTrue(s.stepDiscardConfirmOpen)
+            assertTrue(s.stepDiscardConfirmForApp)
+            assertEquals("com.new.app", s.stepPendingAppPkg)
+            assertEquals(listOf(entry), s.stepEntries)
+
+            s.stepperCancelDiscard()
+            assertEquals("com.old.app", s.stepTargetPkg)
+            assertEquals(listOf(entry), s.stepEntries)
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun defaultGenerationSavesNewJsWithoutReplacingCurrentProject() = runBlocking {
+        val s = state()
+        try {
+            setPkg(s, "com.example.app")
+            setEntries(s, listOf(StepTemplates.closeDialogs("one")))
+            val originalProject = s.repo.current
+            s.stepperGenerateAndClose()
+
+            s.stepperSaveNewScript()
+            delay(100)
+
+            assertEquals(originalProject, s.repo.current, "保存新脚本不能替换当前工程")
+            assertTrue(!platform.lastSavedText.isNullOrBlank(), "应导出生成的 JS 代码")
+            assertTrue("已保存新脚本" in s.stepStatus)
+            assertTrue(s.stepEntries.isEmpty(), "成功保存后清理已生成步骤")
         } finally {
             s.dispose()
         }
@@ -169,14 +441,19 @@ class StepFlowTest {
         override val name = "stepflow-test"
         override val supportsFileDialogs = false
         val files = mutableMapOf<String, String>()
+        var lastSavedText: String? = null
+        var clipboard: String? = null
         override fun readTextFile(path: String): String? = files[path]
         override fun writeTextFile(path: String, content: String): Boolean {
             files[path] = content
             return true
         }
-        override suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String? = null
+        override suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String? {
+            lastSavedText = content
+            return suggestedName
+        }
         override suspend fun openTextFile(extensions: List<String>): Pair<String, String>? = null
-        override fun copyToClipboard(text: String) {}
+        override fun copyToClipboard(text: String) { clipboard = text }
         override fun setWindowTitle(title: String) {}
     }
 }

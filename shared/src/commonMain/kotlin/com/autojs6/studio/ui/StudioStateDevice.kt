@@ -172,20 +172,36 @@ import kotlinx.serialization.json.put
     internal fun StudioState.extractAutoCandidates(dump: JsonObject?): List<AutoCand> {
         if (dump == null) return emptyList()
         val out = LinkedHashMap<String, AutoCand>()
+        // 记录每个候选是否可点击，供 score() 区分「弹层关闭按钮」和「底部导航栏返回」
+        val clickableFlags = HashMap<String, Boolean>()
         val action = Regex("^(去|立即|马上|点击|继续|领取|签到|逛|看|完成|打开|搜索|查|抢|报名|参与|做任务|浏览|查看|领|抽|兑|换|下载|安装|开启|授权|同意)")
         val taskWords = Regex("(签到|领取|去完成|做任务|浏览|逛|看视频|赚|开宝箱|抽奖|参与|报名|抢|领券|领豆|金币|奖励|打卡|任务|福利|红包|优惠)")
-        val navWords = setOf(
+        // 底部固定导航词：只有在「不可点」时才降权（底部导航栏的文字往往是不可点的 TextView 子节点，
+        // 真正可点的是外层 FrameLayout 没有文案；而弹层上的「关闭」「返回」是 clickable=true 的按钮，
+        // 不应该被压到 -1 分而丢弃）。
+        val navOnlyWhenNotClickable = setOf(
             "首页", "推荐", "关注", "我的", "购物车", "消息", "分类", "二手", "爱车",
             "看病买药", "国家补贴", "大牌奥莱", "秒杀", "医药健康", "家电家居", "京东宠物",
-            "直播", "更多", "返回", "关闭"
+            "直播", "更多"
         )
+        // 「返回」「关闭」在导航栏上是 not-clickable 文字节点，可以降权；
+        // 但在弹层/对话框里是 clickable 按钮，必须保留（score >= 0）。
+        val dismissWords = setOf("返回", "关闭", "取消", "暂不", "以后再说", "跳过")
         fun score(v: String, clickable: Boolean): Int {
-            if (v in navWords) return -1
+            // 纯导航词且不可点：直接丢弃（底部导航 tab 文字）
+            if (v in navOnlyWhenNotClickable && !clickable) return -1
+            // 关闭/取消类词：可点时保留（弹层操作按钮）；不可点时丢弃（装饰文字）
+            if (v in dismissWords && !clickable) return -1
             var s = if (clickable) 1 else 0
             if (taskWords.containsMatchIn(v)) s += 3
             if (action.containsMatchIn(v)) s += 2
             return s
         }
+        // dump 有两个来源：
+        //   visibleOnly=true  → 节点数通常远小于 400，DFS 顺序不会截断弹层节点
+        //   visibleOnly=false → 节点数可能达到 400（设备端硬上限），此时 DFS 靠后的弹层节点
+        //                       有被截断的风险。检测到截断标记时，优先从 clickable 节点里补全。
+        val isTruncated = (dump["truncated"] as? JsonPrimitive)?.booleanOrNull == true
         var seen = 0
         fun walk(el: JsonElement?) {
             if (seen >= 800 || out.size >= 200) return
@@ -206,6 +222,7 @@ import kotlinx.serialization.json.put
                         val worth = clickable || taskWords.containsMatchIn(label) || action.containsMatchIn(label)
                         if (label.isNotEmpty() && label.length <= 40 && !out.containsKey(label) && worth) {
                             out[label] = AutoCand(if (text.isNotEmpty()) "text" else "desc", label)
+                            clickableFlags[label] = clickable
                         }
                     }
                     el.values.forEach(::walk)
@@ -215,8 +232,43 @@ import kotlinx.serialization.json.put
             }
         }
         walk(dump)
+
+        // 截断补偿：dump 被设备端截断时（visibleOnly=false 且节点数 = 400），
+        // 节点树末尾（深层/靠后的子树）的 clickable 节点可能丢失。
+        // 此时再从 dump 的顶层 nodes 数组里做一次「宽松 DFS」：
+        // 跳过 seen 限制，只收 clickable=true 且有文案的节点，作为安全网补入 out。
+        if (isTruncated) {
+            fun walkClickable(el: JsonElement?) {
+                if (out.size >= 200) return
+                when (el) {
+                    is JsonObject -> {
+                        val clickable = (el["clickable"] as? JsonPrimitive)?.booleanOrNull == true ||
+                            (el["clickable"] as? JsonPrimitive)?.contentOrNull == "true"
+                        if (clickable) {
+                            val visible = (el["visibleToUser"] as? JsonPrimitive)?.booleanOrNull != false
+                            if (visible) {
+                                val text = (el["text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                                val desc = (el["desc"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                                    .ifEmpty { (el["contentDescription"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
+                                    .ifEmpty { (el["description"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
+                                val label = text.ifEmpty { desc }
+                                if (label.isNotEmpty() && label.length <= 40 && !out.containsKey(label)) {
+                                    out[label] = AutoCand(if (text.isNotEmpty()) "text" else "desc", label)
+                                    clickableFlags[label] = true
+                                }
+                            }
+                        }
+                        el.values.forEach(::walkClickable)
+                    }
+                    is JsonArray -> el.forEach(::walkClickable)
+                    else -> Unit
+                }
+            }
+            walkClickable(dump)
+        }
+
         val ranked = out.values
-            .map { it to score(it.value, false) }
+            .map { it to score(it.value, clickableFlags[it.value] == true) }
             .filter { it.second >= 0 }
             .sortedWith(compareByDescending<Pair<AutoCand, Int>> { it.second }.thenBy { it.first.value.length })
             .map { it.first }
@@ -267,6 +319,16 @@ import kotlinx.serialization.json.put
         }
         return intArrayOf(0, 0, 0, 0)
     }
+
+    /**
+     * 阶段 3 展示的候选：可定位节点、可点优先、按屏幕位置排序。
+     * 同一文案 + 同一位置是父子节点重复，只保留一条；同名但位置不同的按钮全部保留，
+     * 由 UI 用 #序号 区分（不能按 label 直接去重，否则会隐藏真正可点的那个）。
+     */
+    internal fun stepCandidateNodes(nodes: List<LayoutNode>): List<LayoutNode> =
+        nodes.filter { it.locatable }
+            .sortedWith(compareByDescending<LayoutNode> { it.clickable }.thenBy { it.top })
+            .distinctBy { listOf(it.text, it.desc, it.left, it.top, it.right, it.bottom) }
 
     /** 递归解析 ui_dump(json)；children/nodes 视为下一层，其余对象同层兜底。 */
     internal fun parseLayoutNodes(dump: JsonObject?): List<LayoutNode> {

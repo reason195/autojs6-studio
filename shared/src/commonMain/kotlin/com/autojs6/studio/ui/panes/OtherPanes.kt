@@ -271,6 +271,27 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
     }
 }
 
+/** 分步搭建的全局状态条：不管当前在哪个阶段，都显示最近一次操作的结果。 */
+@Composable
+internal fun StepStatusBar(state: StudioState) {
+    val text = state.stepStatus
+    if (text.isBlank() && !state.stepBusy) return
+    val shown = text.ifBlank { "正在处理…" }
+    val color = when {
+        shown.startsWith("✓") || shown.startsWith("已") -> P.ok
+        shown.contains("失败") || shown.contains("没") || shown.contains("超时") || shown.contains("注意") -> P.warn
+        else -> P.info
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.panelAlt).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(Modifier.width(6.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(color))
+        Text(shown, fontSize = 10.sp, color = color, modifier = Modifier.weight(1f))
+    }
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
@@ -285,7 +306,14 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         if (tab != "connect" && !connected) state.connectDevice()
     }
 
-    Column(modifier.verticalScroll(rememberScrollState()).padding(10.dp)) {
+    // 分步搭建在嵌入模式下也用 LazyColumn 承载长列表，因此不能再套一层 verticalScroll
+    // （嵌套滚动会让 LazyColumn 拿到无限高度）。其余子页保持原有滚动容器。
+    val scrollState = rememberScrollState()
+    Column(
+        modifier
+            .then(if (tab == "guide") Modifier else Modifier.verticalScroll(scrollState))
+            .padding(10.dp)
+    ) {
         // 按使用逻辑排序：连接 → 快捷控制 → 分步搭建 → 工具。
         SectionTabs(
             tabs = listOf(
@@ -295,7 +323,10 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                 "tools" to "工具"
             ),
             selected = tab,
-            onSelect = { state.deviceTab = it }
+            onSelect = { id ->
+                // 「分步搭建」进入独立全屏页；其余子页保持原布局。
+                if (id == "guide") state.enterStepFullscreen() else state.deviceTab = id
+            }
         )
         Spacer(Modifier.height(10.dp))
 
@@ -317,311 +348,8 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         when (tab) {
             "control" -> DeviceQuickControlPane(state)
             "guide" -> {
-        // ── 脚本工作台：选 App → 启动 → 识别节点 → 点击循环 / 插模块动作 → 生成 ──
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-
-            // 连接状态由顶栏左上角常驻显示，这里不再重复一条横幅。
-            // 控制条留在搭建流程内：识别、点击和记录步骤时，不必离开这个页面。
-            if (connected) InlineStepControlStrip(state)
-
-            // 2. 目标 App 卡：从已装应用选启动 / AI 深链直达
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = P.panel),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, P.accent.copy(alpha = 0.35f))
-            ) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("① 目标 App：从已装应用启动，或 AI 深链直达", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                    // 当前目标
-                    if (state.stepTargetApp.isNotBlank() || state.stepTargetPkg.isNotBlank()) {
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("当前：", fontSize = 10.sp, color = P.textDim)
-                            Text(state.stepTargetApp.ifBlank { state.stepTargetPkg }, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text(state.stepTargetPkg, fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    // 从已装应用选
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallButton("从已装应用选", primary = true) { state.loadInstalledApps() }
-                        if (state.appsLoading) Text("读取中…", fontSize = 9.5.sp, color = P.textDim)
-                    }
-                    if (state.installedApps.isNotEmpty()) {
-                        InlineField(
-                            state.appQuery,
-                            { state.appQuery = it },
-                            placeholder = "搜索应用名（不用输包名）",
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        val q = state.appQuery.trim().lowercase()
-                        androidx.compose.foundation.layout.FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            state.installedApps
-                                .filter { q.isBlank() || it.second.lowercase().contains(q) || it.first.lowercase().contains(q) }
-                                .take(12)
-                                .forEach { (pkg, label) ->
-                                    SmallButton(label.ifBlank { pkg }) { state.stepperLaunchApp(pkg, label) }
-                                }
-                        }
-                        if (state.installedApps.size > 12) {
-                            Text("（还有 ${state.installedApps.size - 12} 个，搜关键词过滤）", fontSize = 8.5.sp, color = P.textDim)
-                        }
-                    }
-                    // AI 深链：深链来自 ProxyPin 抓到的「当前页面」，点一个即插入脚本（不是输入框）
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton(if (state.stepDeepLinkBusy) "抓取中…" else "从 ProxyPin 抓当前页深链", primary = true) {
-                            state.stepperFetchDeepLinksFromProxyPin()
-                        }
-                    }
-                    if (state.stepDeepLinkStatus.isNotBlank()) {
-                        Text(
-                            state.stepDeepLinkStatus, fontSize = 9.sp,
-                            color = if (state.stepDeepLinkStatus.startsWith("✓")) P.ok else P.info
-                        )
-                    }
-                    if (state.stepDeepLinks.isNotEmpty()) {
-                        Text("抓到候选（点一下 = 作为「打开深链」积木插入脚本，生成时先直达该页）：", fontSize = 9.sp, color = P.textDim)
-                        androidx.compose.foundation.layout.FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            state.stepDeepLinks.take(6).forEach { link ->
-                                val short = if (link.length > 34) link.take(32) + "…" else link
-                                SmallButton("插入：$short") { state.stepperInsertDeepLink(link) }
-                            }
-                        }
-                    } else if (state.stepDeepLinkStatus.isBlank()) {
-                        Text("先在手机打开目标页、让 ProxyPin 抓到它，再点上面按钮——深链会自动从抓包筛出并作为一步插入脚本。", fontSize = 8.5.sp, color = P.textDim)
-                    }
-                }
-            }
-
-            // 3. 识别方式卡：界面树 / OCR 兜底 / 抓 layouts
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = P.panel),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp, pressedElevation = 0.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, P.info.copy(alpha = 0.35f))
-            ) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("② 识别当前页节点（三种方式）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SmallButton(if (state.stepBusy) "识别中…" else "界面树识别", primary = true) { state.stepperRecognize() }
-                        SmallButton("OCR 识别（无障碍不可用时）") { state.stepperOcrRecognize() }
-                        SmallButton("抓取 layouts") { state.stepperFetchLayouts() }
-                    }
-                    if (state.stepStatus.isNotBlank()) {
-                        Text(
-                            state.stepStatus, fontSize = 10.5.sp,
-                            color = if (state.stepStatus.startsWith("✓") || state.stepStatus.startsWith("已")) P.ok
-                            else if (state.stepStatus.contains("失败") || state.stepStatus.contains("没")) P.warn
-                            else P.info,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    // 可点击的 layouts：只列「可定位(text/desc) 或 可点」的节点，排在前面；纯结构容器不占屏。
-                    val shownNodes = state.stepLayoutNodes
-                        .filter { it.locatable || it.clickable }
-                        .sortedWith(compareByDescending<LayoutNode> { it.locatable }.thenByDescending { it.clickable })
-                    if (shownNodes.isNotEmpty()) {
-                        Text(
-                            "可点击的 layouts（${shownNodes.size}/${state.stepLayoutNodes.size} 个可操作节点，点一行 = 真机点击 + 记一步；● = 可点）：",
-                            fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = P.textDim
-                        )
-                        Column(
-                            Modifier.fillMaxWidth().heightIn(max = 360.dp)
-                                .clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(6.dp)
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            shownNodes.take(400).forEach { node ->
-                                val indent = (node.depth.coerceAtMost(12) * 8).dp
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
-                                        .clickable(enabled = node.locatable && !state.stepBusy) { state.stepperClickLayoutNode(node) }
-                                        .background(if (node.locatable) P.panelAlt else Color.Transparent)
-                                        .padding(start = indent + 4.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(node.shortClass, fontSize = 8.sp, color = P.textDim)
-                                    if (node.clickable) Text("●", fontSize = 8.sp, color = P.ok)
-                                    Column(Modifier.weight(1f)) {
-                                        if (node.text.isNotBlank()) {
-                                            Text(node.text, fontSize = 10.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        if (node.desc.isNotBlank()) {
-                                            Text("desc: ${node.desc}", fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        if (node.text.isBlank() && node.desc.isBlank()) {
-                                            Text(node.id.substringAfterLast('/').ifBlank { node.shortClass }, fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // 原始界面树（折叠）
-                    if (state.stepLayoutsText.isNotBlank()) {
-                        var layoutsOpen by remember { mutableStateOf(false) }
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg)
-                                .clickable { layoutsOpen = !layoutsOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("界面树（${state.stepLayoutsText.lines().size} 行）", fontSize = 10.sp, color = P.textDim, modifier = Modifier.weight(1f))
-                            Text(if (layoutsOpen) "▴ 收起" else "▾ 展开", fontSize = 9.sp, color = P.accent)
-                        }
-                        if (layoutsOpen) {
-                            Text(
-                                state.stepLayoutsText.take(6000),
-                                fontSize = 8.sp, color = P.textDim, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                maxLines = 300, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(8.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 4. 识别到的可点节点：点一下 = 真机点击 + 记一步 + 自动识别下一屏
-            // ③ 常驻显示（没节点也给引导），否则编号从 ② 直接跳 ④，用户以为漏了步骤。
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    "③ 可点节点（点 = 真机点击 → 记一步 → 自动识别下一屏）",
-                    fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim
-                )
-                if (state.stepCandidates.isEmpty()) {
-                    Text(
-                        if (state.stepBusy) "正在识别当前页…"
-                        else "还没有节点：点上面「② 识别当前页节点」读取当前屏幕上的按钮。",
-                        fontSize = 10.sp, color = P.textDim
-                    )
-                } else {
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        state.stepCandidates.forEach { (by, value) ->
-                            SmallButton(
-                                "${if (by == "ocr") "✏️" else "▸"} $value",
-                                primary = false
-                            ) { state.stepperClickNode(by, value) }
-                        }
-                    }
-                }
-            }
-
-            // 5. 插入模块动作：可扩展模板表 + 等待秒数弹窗
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("④ 插入模块动作（带参数）", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
-                androidx.compose.foundation.layout.FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    com.autojs6.studio.step.StepTemplates.menu.forEach { action ->
-                        SmallButton(if (action.id == "wait") "${action.title}（选秒数）" else action.title) {
-                            state.stepperInsertTemplate(action)
-                        }
-                    }
-                    SmallButton("插入积木（从积木库选）", primary = true) { state.openStepBlockPicker() }
-                }
-                // 「插入积木」：像三点菜单展开的积木页面，选一个积木即插入已录步骤并关闭
-                if (state.stepBlockPickerOpen) {
-                    StepBlockPickerDialog(state)
-                }
-                // 等待秒数弹窗
-                if (state.stepWaitDialogOpen) {
-                    var secText by remember(state.stepWaitDialogOpen) { mutableStateOf(state.stepWaitSeconds.toString()) }
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { state.stepperCloseWaitDialog() },
-                        title = { Text("等待几秒？", fontSize = 15.sp) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("插一段「原地等待」，之后脚本会先等这些秒数再继续。", fontSize = 11.sp, color = P.textDim)
-                                InlineField(
-                                    secText,
-                                    { v -> secText = v.filter { it.isDigit() }.take(3) },
-                                    placeholder = "秒数（1-600）",
-                                    mono = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        },
-                        confirmButton = {
-                            (SmallButton("插入") { state.confirmInsertWait(secText.toIntOrNull() ?: 3) })
-                        },
-                        dismissButton = {
-                            (Text(
-                                "取消", fontSize = 12.sp, color = P.textDim,
-                                modifier = Modifier.clickable { state.stepperCloseWaitDialog() }.padding(8.dp)
-                            ))
-                        }
-                    )
-                }
-            }
-
-            // 6. 已录步骤 + 生成
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("⑤ 已录步骤（自上而下执行）", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim, modifier = Modifier.weight(1f))
-                    if (state.stepEntries.isNotEmpty()) {
-                        Text("${state.stepEntries.size} 步", fontSize = 9.5.sp, color = P.ok)
-                        Spacer(Modifier.width(8.dp))
-                        SmallButton("清空") { state.stepperClear() }
-                    }
-                }
-                if (state.stepEntries.isEmpty()) {
-                    Text("还没录步骤：点上面的可点节点（真机翻页+记录），或插模块动作。", fontSize = 9.5.sp, color = P.textDim)
-                } else {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        state.stepEntries.forEachIndexed { i, e ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.panelAlt).padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("#${i + 1}", fontSize = 9.5.sp, color = P.textDim)
-                                Text(
-                                    if (e is com.autojs6.studio.step.NodeTapStep) "点击" else "模板",
-                                    fontSize = 8.5.sp, fontWeight = FontWeight.Medium,
-                                    color = if (e is com.autojs6.studio.step.NodeTapStep) P.ok else P.info
-                                )
-                                Text(e.label, fontSize = 10.5.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton("▶ 生成脚本", primary = true) { state.stepperGenerateAndClose() }
-                }
-                Text(
-                    "生成 = 自动拼成「启动 → 等节点 → 点击 → … → 结束」脚本并载入工程；没有目标 App 时会先引导识别一次。",
-                    fontSize = 8.5.sp, color = P.textDim
-                )
-            }
-
-            // 7. 录制（保留原能力）；「自动挑按钮生成」已移除——随机挑一个按钮拼出来的脚本没有意义。
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallButton("🎬 录制我的操作") { state.recorderStart() }
-            }
-            if (state.autoStatus.isNotBlank()) {
-                Text(state.autoStatus, fontSize = 9.5.sp, color = P.info)
-            }
-            if (state.recorderState.note.isNotBlank()) {
-                Text(state.recorderState.note, fontSize = 9.5.sp, color = P.info)
-            }
-        }
+                StepStageContent(state, connected, Modifier.weight(1f))
+                StepGuideFooter(state)
             }
             "connect" -> {
             Spacer(Modifier.height(2.dp))
@@ -1003,7 +731,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
 /** 分步搭建页内联手势条；操作不离开当前工作流。 */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun InlineStepControlStrip(state: StudioState) {
+internal fun InlineStepControlStrip(state: StudioState) {
     val active = state.quickControlBusy
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1244,15 +972,19 @@ private fun HelpItem(text: String) {
 }
 
 @Composable
-fun SmallButton(label: String, primary: Boolean = false, onClick: () -> Unit) {
+fun SmallButton(label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     Text(
         label,
         fontSize = 10.5.sp,
-        color = if (primary) P.onAccent else P.text,
+        color = when {
+            !enabled -> P.textDim.copy(alpha = 0.7f)
+            primary -> P.onAccent
+            else -> P.text
+        },
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
-            .background(if (primary) P.accent else P.panelAlt)
-            .clickable(onClick = onClick)
+            .background(if (primary) P.accent.copy(alpha = if (enabled) 1f else 0.45f) else P.panelAlt)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp)
     )
 }
@@ -1438,7 +1170,7 @@ internal fun toolGroupLabel(group: String): String = when (group) {
  * 点一个积木即 `stepperInsertBlock` 插入到「已录步骤」并自动关闭。
  */
 @Composable
-private fun StepBlockPickerDialog(state: StudioState) {
+internal fun StepBlockPickerDialog(state: StudioState) {
     var q by remember { mutableStateOf("") }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { state.closeStepBlockPicker() },

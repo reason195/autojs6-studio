@@ -39,6 +39,26 @@ class StepperLayoutTest {
         assertFalse(isPageLikeUrl(""))
     }
 
+    // ---- stepCandidateNodes -----------------------------------------------
+
+    @Test
+    fun candidateNodesKeepSameLabelAtDifferentPositions() {
+        val nodes = listOf(
+            LayoutNode(0, "android.widget.TextView", "确定", "", "", true, 0, 0, 100, 50),
+            // 父子节点重复：文案与 bounds 完全相同，只留一条
+            LayoutNode(0, "android.widget.TextView", "确定", "", "", false, 0, 0, 100, 50),
+            // 真正同名但位置不同的第二个按钮，必须保留
+            LayoutNode(0, "android.widget.TextView", "确定", "", "", true, 0, 200, 100, 250),
+            // 无 text/desc 的纯结构节点不进入候选
+            LayoutNode(0, "android.widget.FrameLayout", "", "", "id/x", true, 0, 0, 10, 10)
+        )
+
+        val out = stepCandidateNodes(nodes)
+        assertEquals(2, out.size, "同名不同位置应保留两条，同位置父子节点应合并")
+        assertEquals(listOf(0, 200), out.map { it.top })
+        assertTrue(out.all { it.text == "确定" })
+    }
+
     // ---- parseLayoutNodes -------------------------------------------------
 
     private fun dump(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
@@ -93,6 +113,13 @@ class StepperLayoutTest {
         assertTrue(out.contains("立即领取"))
         assertTrue(out.contains("去签到"))
         assertFalse(out.contains("12:30"))
+    }
+
+    @Test
+    fun ocrTextIsNeverAcceptedAsClickSelector() {
+        assertFalse(isSupportedStepSelector("ocr"))
+        assertTrue(isSupportedStepSelector("text"))
+        assertTrue(isSupportedStepSelector("desc"))
     }
 
     @Test

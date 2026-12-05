@@ -78,7 +78,7 @@ import kotlinx.serialization.json.put
 
 enum class Pane { CODE, RUN, TEST, DIAG, DEVICE, AI, HELP }
 
-enum class Overlay { NONE, PICKER, AUDIT, RECORDER, TEMPLATES, GUIDE, STEPPER }
+enum class Overlay { NONE, PICKER, AUDIT, RECORDER, TEMPLATES, GUIDE }
 
 /** Narrow-screen navigation: which of the three columns is visible. */
 enum class MobileSheet { CANVAS, PALETTE, PANE, DEVICE }
@@ -396,7 +396,10 @@ class StudioState(
         internal set
     var floatingBarStatus by mutableStateOf("")
         internal set
-    /** 宿主机注入的回调；返回 false 表示没有悬浮窗权限或平台不支持。 */
+    /**
+     * 宿主机注入的回调。同步失败直接抛异常（缺权限、系统拒绝启动）；
+     * 异步结果由宿主在服务创建成功/失败后调用 `markFloatingBarRunning` 回写。
+     */
     var onFloatingBarToggle: ((Boolean) -> Unit)? = null
     var autoBusy by mutableStateOf(false)
         internal set
@@ -418,12 +421,56 @@ class StudioState(
         internal set
     var stepTargetPkg by mutableStateOf("")
         internal set
+    /** 识别时前台包名与已选目标不一致：不覆盖目标，先让用户确认「切换 / 重新识别」。 */
+    var stepTargetMismatchPkg by mutableStateOf("")
+        internal set
+    var stepTargetMismatchLabel by mutableStateOf("")
+        internal set
+    /** 丢弃已录步骤的二次确认，以及确认后待启动的目标 App。 */
+    var stepDiscardConfirmOpen by mutableStateOf(false)
+        internal set
+    internal var stepPendingAppPkg by mutableStateOf("")
+    internal var stepPendingAppLabel by mutableStateOf("")
+    internal var stepDiscardConfirmForApp by mutableStateOf(false)
+    /** 生成预览和覆盖确认；预览生成期间项目保持不变。 */
+    var stepPreviewOpen by mutableStateOf(false)
+        internal set
+    var stepReplaceConfirmOpen by mutableStateOf(false)
+        internal set
+    var stepPreviewSummary by mutableStateOf("")
+        internal set
+    /** 完整脚本（含运行时库），保存/复制都以它为准。 */
+    var stepPreviewCode by mutableStateOf("")
+        internal set
+    /** 只含用户步骤的流程代码，预览默认展示这一段。 */
+    var stepPreviewFlowCode by mutableStateOf("")
+        internal set
+    /** 运行时库源码；预览里折叠成一行，展开才显示。 */
+    var stepPreviewRuntimeCode by mutableStateOf("")
+        internal set
+    var stepPreviewRuntimeLines by mutableStateOf(0)
+        internal set
+    /** 生成前校验失败等必须让用户看到的错误（弹窗展示，不依赖当前滚动位置）。 */
+    var stepErrorDialog by mutableStateOf("")
+        internal set
+    internal var stepPreviewProject: Project? = null
     var stepBusy by mutableStateOf(false)
         internal set
-    var stepStatus by mutableStateOf("")
+    var stepWizardStage by mutableStateOf(0)
         internal set
-    /** 是否处于「点一下 → 真实点击 → 自动识别下一屏」的步进模式（开着时点候选即联动）。 */
-    var stepModeActive by mutableStateOf(false)
+    /** 分步搭建全屏页：隐藏 TopBar/标签栏/画布，只保留悬浮退出按钮和固定头尾。 */
+    var stepFullscreen by mutableStateOf(false)
+        internal set
+    var stepWaitInProgress by mutableStateOf(false)
+        internal set
+    var stepWaitAttempt by mutableStateOf(0)
+        internal set
+    var stepWaitMaxAttempts by mutableStateOf(6)
+        internal set
+    var stepWaitNeedsRetry by mutableStateOf(false)
+        internal set
+    internal var stepLastClickedSelector: Pair<String, String>? = null
+    var stepStatus by mutableStateOf("")
         internal set
     /** 「插入等待」模板的秒数输入：点「等待 N 秒」时先弹输入框填秒数，再插入。 */
     var stepWaitSeconds by mutableStateOf(3)
@@ -701,15 +748,32 @@ class StudioState(
         mobileSheet = MobileSheet.DEVICE
     }
 
-    /** 快速开始 → 「去连接真机」的直达落地：未连接时用户要的是连接页。
+    /** 快速开始 → 真机入口：已连接直接进「分步搭建」，未连接才落到连接页。
      *  手机端落在「引导生成」独立分栏（PANE 分栏已不含真机页签）；宽屏落在右侧真机面板。 */
     fun openDeviceGuide() {
         if (beginnerMode) changeBeginnerMode(false)
         pane = Pane.DEVICE
-        deviceTab = "connect"
+        // 首页按钮在已连接时写的是「开始引导生成」，落到连接页会让用户以为没生效。
+        deviceTab = if (deviceInfo != null || deviceStatusLevel == "ok") "guide" else "connect"
         // 手机端：直接切「引导生成」分栏（DevicePane），不再走「面板」分栏——
         // 「面板」页签里没有真机项，pane 停在 DEVICE 会让内容与页签脱节（旧残留）。
         mobileSheet = MobileSheet.DEVICE
+        // 已连接时直接进入全屏搭建；未连接仍先落到连接页，连上后再点「分步搭建」进入。
+        stepFullscreen = deviceTab == "guide"
+    }
+
+    /** 进入分步搭建全屏页：隐藏应用导航，只保留搭建流程。 */
+    fun enterStepFullscreen() {
+        if (beginnerMode) changeBeginnerMode(false)
+        pane = Pane.DEVICE
+        mobileSheet = MobileSheet.DEVICE
+        deviceTab = "guide"
+        stepFullscreen = true
+    }
+
+    /** 退出全屏，回到正常布局的「分步搭建」子标签。 */
+    fun exitStepFullscreen() {
+        stepFullscreen = false
     }
 
     fun openTemplates() { showTemplatePicker = true }
@@ -742,6 +806,8 @@ class StudioState(
     }
 
     fun showPane(pane: Pane) {
+        // 离开真机页时一并退出分步搭建全屏，避免全屏页盖住用户主动切到的面板。
+        if (pane != Pane.DEVICE) stepFullscreen = false
         this.pane = pane
         if (pane == Pane.DIAG) recomputeDiag()
     }

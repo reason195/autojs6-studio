@@ -80,22 +80,39 @@ import kotlinx.serialization.json.put
 
     // ---- 工作台增强：选 App 启动 / AI 深链 / OCR / layouts ----
 
-    /** 从已安装应用里挑一个启动：设目标 App → 真机 app_launch → 自动识别当前页。 */
+    /** 从已安装应用里挑一个启动；只要已有步骤就先确认（重复选同一个 App 也会清空步骤）。 */
     fun StudioState.stepperLaunchApp(pkg: String, label: String) {
+        if (pkg.isBlank() || stepBusy) return
+        if (stepEntries.isNotEmpty()) {
+            stepPendingAppPkg = pkg
+            stepPendingAppLabel = label
+            stepDiscardConfirmForApp = true
+            stepDiscardConfirmOpen = true
+            return
+        }
+        stepperLaunchAppAfterDiscard(pkg, label)
+    }
+
+    internal fun StudioState.stepperLaunchAppAfterDiscard(pkg: String, label: String) {
         if (pkg.isBlank() || stepBusy) return
         launchStepper {
             stepBusy = true
             stepStatus = "正在启动 $label…"
             try {
                 applyBridgeConfig()
-                val r = withContext(Dispatchers.Default) { bridge.launchApp(pkg) }
+                // launchApp 失败会抛异常，直接走 catch；此时不会改写目标或清空步骤。
+                withContext(Dispatchers.Default) { bridge.launchApp(pkg) }
                 stepTargetPkg = pkg
                 stepTargetApp = label.ifBlank { pkg }
+                stepTargetMismatchPkg = ""
+                stepTargetMismatchLabel = ""
                 stepEntries = emptyList()
                 stepCandidates = emptyList()
+                stepLayoutNodes = emptyList()
                 stepStatus = "已启动 $label（$pkg），正在识别页面…"
                 kotlinx.coroutines.delay(1500)
-                stepperRecognizeNow()
+                // 识别成功且用户还停在阶段 1 时，直接进入「识别页面」，少点一次「下一步」。
+                stepperAdvanceAfterRecognition(stepperRecognizeNow())
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -164,6 +181,10 @@ import kotlinx.serialization.json.put
     /**
      * 开/关悬浮控制条。悬浮条由 Android 宿主实现（需要 SYSTEM_ALERT_WINDOW），
      * shared 只负责开关状态与人话提示；桌面端没有这个能力就明确说一句。
+     *
+     * 开启不做乐观更新：系统接受启动请求不等于悬浮条真的加上去了（缺权限、
+     * WindowManager 拒绝 addView、前台服务限制都可能让服务立刻退出）。真实状态由
+     * 宿主在服务创建成功/失败后调用 [markFloatingBarRunning] 回写。
      */
     fun StudioState.setFloatingBar(on: Boolean) {
         val cb = onFloatingBarToggle
@@ -172,14 +193,23 @@ import kotlinx.serialization.json.put
             floatingBarOn = false
             return
         }
+        if (on) floatingBarStatus = "正在开启悬浮条…"
         runCatching { cb(on) }
             .onSuccess {
-                floatingBarOn = on
-                floatingBarStatus = if (on) "悬浮条已开启：切到别的 App 也能控制目标设备" else "悬浮条已关闭"
+                if (!on) {
+                    floatingBarOn = false
+                    floatingBarStatus = "悬浮条已关闭"
+                }
+                // on=true 时保持「正在开启…」，等服务回调再置为开启。
             }
             .onFailure {
-                floatingBarOn = false
-                floatingBarStatus = "悬浮条开启失败：${it.message}"
+                if (on) {
+                    floatingBarOn = false
+                    floatingBarStatus = "悬浮条开启失败：${it.message}"
+                } else {
+                    // 关闭失败时服务可能还在运行，不要把开关误标成关闭。
+                    floatingBarStatus = "悬浮条关闭失败：${it.message}"
+                }
             }
     }
 
@@ -338,13 +368,18 @@ import kotlinx.serialization.json.put
             stepStatus = "正在用 OCR 识别屏幕文字…"
             try {
                 applyBridgeConfig()
-                // 1. 先拿当前窗口确定目标 App
+                // 1. 先拿当前窗口确定目标 App；与已选目标不一致时只提示，不覆盖。
                 val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
                 val pkg = win.packageName
                 if (pkg.isNotBlank() && pkg != "com.autojs6.studio") {
-                    stepTargetPkg = pkg
-                    stepTargetApp = try { bridge.listApps() } catch (e2: kotlinx.coroutines.CancellationException) { throw e2 } catch (e2: Exception) { emptyList() }
-                        .firstOrNull { it.first == pkg }?.second?.ifBlank { pkg }.orEmpty()
+                    val apps = try {
+                        bridge.listApps()
+                    } catch (e2: kotlinx.coroutines.CancellationException) {
+                        throw e2
+                    } catch (e2: Exception) {
+                        emptyList()
+                    }
+                    if (!applyRecognizedTarget(pkg, apps)) return@launchStepper
                 }
                 // 2. 直接让 AutoJs6 识别当前屏幕。
                 //    ocr_recognize 的 image 只接受 "screen" 或「AutoJs6 工作目录内的图片路径」，
@@ -361,13 +396,13 @@ import kotlinx.serialization.json.put
                     return@launchStepper
                 }
                 val lines = parseOcrLines(ocrOut)
+                stepCandidates = emptyList()
                 if (lines.isEmpty()) {
                     stepStatus = "没识别到文字：确认屏幕有文字内容、OCR 工具组已开，再试一次。"
                     return@launchStepper
                 }
-                // 4. 识别出的文字 → 候选按钮（可点击项）
-                stepCandidates = lines.map { "ocr" to it }
-                stepStatus = "OCR 识别到 ${stepCandidates.size} 个文字：点一个即真实点击（无障碍坐标点击）。"
+                // OCR 文本暂不当作点击目标：坐标点击的缩放/偏移还未在真机逐机型校验，避免点错位置。
+                stepStatus = "OCR 识别到 ${lines.size} 段文字。本轮仍只用它辅助确认页面内容；点击请改用「界面树识别」选择可定位节点。"
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -379,19 +414,25 @@ import kotlinx.serialization.json.put
     }
 
     /**
-     * 抓取目标页面 layouts：一次 ui_dump 取**全部**节点（visibleOnly=false、maxNodes 400 = 设备上限），
+     * 抓取目标页面 layouts：一次 ui_dump 取可见节点（visibleOnly=true、maxNodes 400 = 设备端硬上限）。
      * 解析成带层级的可点击节点列表 [stepLayoutNodes] + 文本树 [stepLayoutsText]。
+     *
+     * 参数选择说明：
+     *  - visibleOnly=true：只返回用户可见的节点，实测复杂页面约 200~300 个（远低于 400 上限），
+     *    弹层/PopupWindow 节点（depth 26-27）通常在 DFS 第 40~60 位，不会被截断。
+     *  - visibleOnly=false 时全量节点可达 500+，超出 400 后 DFS 末尾节点被丢弃，
+     *    而「弹层关闭按钮」等深度较深的节点恰好容易落在末尾——这正是之前的截断风险所在。
      * 旧版用 uiDumpText(maxNodes=160) 会把节点截断，且 text 格式不带 desc——这正是「显示不全」的原因。
      */
     fun StudioState.stepperFetchLayouts() {
         if (stepBusy) return
         launchStepper {
             stepBusy = true
-            stepStatus = "正在抓取页面 layouts（全部节点）…"
+            stepStatus = "正在抓取页面 layouts…"
             try {
                 applyBridgeConfig()
                 val dump = withContext(Dispatchers.Default) {
-                    bridge.uiDumpJson(maxNodes = 400, maxDepth = 32, visibleOnly = false)
+                    bridge.uiDumpJson(maxNodes = 400, maxDepth = 32, visibleOnly = true)
                 }
                 stepLayoutNodes = parseLayoutNodes(dump)
                 stepLayoutsText = layoutNodesToText(stepLayoutNodes)
@@ -550,9 +591,7 @@ import kotlinx.serialization.json.put
         return out.toList().take(24)
     }
 
-    internal suspend fun StudioState.stepperRecognizeNow() {
-        stepperRecognizeInternal()
-    }
+    internal suspend fun StudioState.stepperRecognizeNow(): Boolean = stepperRecognizeInternal()
 
     fun StudioState.listDeviceTools() {
         applyBridgeConfig()

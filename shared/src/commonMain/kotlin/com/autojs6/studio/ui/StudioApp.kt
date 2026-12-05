@@ -74,6 +74,8 @@ import com.autojs6.studio.ui.panes.DiagPane
 import com.autojs6.studio.ui.panes.HelpPane
 import com.autojs6.studio.ui.panes.RunPane
 import com.autojs6.studio.ui.panes.SmallButton
+import com.autojs6.studio.ui.panes.StepGuideScreen
+import com.autojs6.studio.ui.panes.StepStatusBar
 import com.autojs6.studio.ui.panes.TestPane
 
 @Composable
@@ -92,21 +94,34 @@ private fun StudioAppContent(state: StudioState) {
     Column(
         Modifier.fillMaxSize().background(Palette.bg).systemBarPadding().studioShortcuts(state)
     ) {
+        // 分步搭建全屏页：隐藏 TopBar、标签栏、画布和积木库，只保留搭建流程。
+        if (state.stepFullscreen && state.deviceTab == "guide") {
+            StepGuideScreen(
+                state,
+                Modifier.weight(1f).fillMaxWidth(),
+                onExit = { state.exitStepFullscreen() }
+            )
+        } else {
         TopBar(state)
 
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val wide = maxWidth >= 900.dp
             if (wide) {
-                Row(Modifier.fillMaxSize()) {
-                    PaletteColumn(state, Modifier.width(228.dp).fillMaxHeight(), wideLayout = true)
-                    CanvasColumn(state, Modifier.weight(1f).fillMaxHeight(), wideLayout = true)
-                    PaneColumn(state, Modifier.width(420.dp).fillMaxHeight())
+                Column(Modifier.fillMaxSize()) {
+                    if (state.pane == Pane.DEVICE && state.deviceTab == "guide") GuideStatusBar(state)
+                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                        PaletteColumn(state, Modifier.width(228.dp).fillMaxHeight(), wideLayout = true)
+                        CanvasColumn(state, Modifier.weight(1f).fillMaxHeight(), wideLayout = true)
+                        PaneColumn(state, Modifier.width(420.dp).fillMaxHeight())
+                    }
                 }
             } else {
                 // Phone layout: the canvas is the primary view; palette and panes become
                 // switchable sheets so nothing gets squeezed off-screen.
                 Column(Modifier.fillMaxSize()) {
                     PhoneyTabs(state)
+                    // 分步搭建的状态条固定在 TopBar 下方：阶段内容/候选列表再长也不会把反馈滑走。
+                    if (state.mobileSheet == MobileSheet.DEVICE && state.deviceTab == "guide") GuideStatusBar(state)
                     when (state.mobileSheet) {
                         MobileSheet.DEVICE -> {
                             // 「引导生成」：直接展示真机/引导页（不再藏在「面板」的子标签里）
@@ -136,6 +151,7 @@ private fun StudioAppContent(state: StudioState) {
                 }
             }
         }
+        }
     }
 
     // ---- overlays ----
@@ -145,7 +161,6 @@ private fun StudioAppContent(state: StudioState) {
         Overlay.RECORDER -> RecorderOverlay(state)
         Overlay.TEMPLATES -> TemplateOverlay(state)
         Overlay.GUIDE -> QuickStart(state)
-        Overlay.STEPPER -> StepperOverlay(state)
         Overlay.NONE -> Unit
     }
 
@@ -154,6 +169,10 @@ private fun StudioAppContent(state: StudioState) {
     if (state.showTemplatePicker) TemplateOverlay(state)
     if (state.showGuide) GuideOverlay(state)
     if (state.showNewProjectConfirm) NewProjectConfirm(state)
+    if (state.stepDiscardConfirmOpen) StepDiscardConfirm(state)
+    if (state.stepPreviewOpen) StepPreviewDialog(state)
+    if (state.stepReplaceConfirmOpen) StepReplaceConfirm(state)
+    if (state.stepErrorDialog.isNotBlank()) StepErrorDialog(state)
 
     DragGhost(state)
     ToastHost(state)
@@ -179,6 +198,14 @@ private fun DragGhost(state: StudioState) {
             .border(1.dp, if (ok) Palette.accent else Palette.border, RoundedCornerShape(7.dp))
             .padding(horizontal = 10.dp, vertical = 5.dp)
     )
+}
+
+/** 分步搭建的常驻状态条：固定在 TopBar 下方，不随阶段内容滚动。 */
+@Composable
+private fun GuideStatusBar(state: StudioState) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+        StepStatusBar(state)
+    }
 }
 
 @Composable
@@ -745,6 +772,161 @@ private fun PhoneyTabs(state: StudioState) {
             }
         }
     }
+}
+
+/** 生成结果的摘要与代码预览；新脚本导出为默认操作。 */
+@Composable
+private fun StepPreviewDialog(state: StudioState) {
+    var runtimeOpen by remember(state.stepPreviewOpen) { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.stepperCancelPreview() },
+        title = { Text("脚本预览", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                Text(state.stepPreviewSummary, fontSize = 11.sp, color = Palette.textDim)
+
+                // 先给用户看自己录了什么，再看生成代码；运行时库放最后并默认折叠。
+                if (state.stepEntries.isNotEmpty()) {
+                    Text("步骤清单", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        state.stepEntries.forEachIndexed { index, entry ->
+                            val kind = if (entry is com.autojs6.studio.step.NodeTapStep) "点击" else "模板"
+                            Text(
+                                "#${index + 1} [$kind] ${entry.label}",
+                                fontSize = 9.5.sp, color = Palette.textDim
+                            )
+                        }
+                    }
+                }
+
+                Text("生成的流程代码", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                val flowCode = state.stepPreviewFlowCode
+                Text(
+                    flowCode.take(8000) + if (flowCode.length > 8000) "\n…（流程代码已截断，保存时会写完整脚本）" else "",
+                    fontSize = 9.sp, color = Palette.text, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth().background(Palette.codeBg).padding(8.dp)
+                )
+
+                if (state.stepPreviewRuntimeLines > 0) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Palette.codeBg)
+                            .clickable { runtimeOpen = !runtimeOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "运行时库（${state.stepPreviewRuntimeLines} 行，已折叠）",
+                            fontSize = 10.sp, color = Palette.textDim, modifier = Modifier.weight(1f)
+                        )
+                        Text(if (runtimeOpen) "▴ 收起" else "▾ 展开", fontSize = 9.sp, color = Palette.accent)
+                    }
+                    if (runtimeOpen) {
+                        val runtime = state.stepPreviewRuntimeCode
+                        Text(
+                            runtime.take(20000) + if (runtime.length > 20000) "\n…（运行时库预览已截断）" else "",
+                            fontSize = 8.sp, color = Palette.textDim,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            modifier = Modifier.fillMaxWidth().background(Palette.codeBg).padding(8.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Text("保存为新 JS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent,
+                modifier = Modifier.clickable { state.stepperSaveNewScript() }.padding(8.dp))
+        },
+        dismissButton = {
+            Row {
+                Text("复制代码", fontSize = 12.sp, color = Palette.accent,
+                    modifier = Modifier.clickable { state.stepperCopyPreviewCode() }.padding(8.dp))
+                Text("替换当前工程…", fontSize = 12.sp, color = Palette.warn,
+                    modifier = Modifier.clickable { state.stepperRequestReplaceCurrent() }.padding(8.dp))
+                Text("取消", fontSize = 12.sp, color = Palette.textDim,
+                    modifier = Modifier.clickable { state.stepperCancelPreview() }.padding(8.dp))
+            }
+        },
+        containerColor = Palette.card
+    )
+}
+
+/** 生成失败等必须可见的错误：独立弹窗，不受当前滚动位置影响。 */
+@Composable
+private fun StepErrorDialog(state: StudioState) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.stepperDismissError() },
+        title = { Text("还不能生成脚本", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = { Text(state.stepErrorDialog, fontSize = 12.sp, color = Palette.textDim) },
+        confirmButton = {
+            Text("知道了", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent,
+                modifier = Modifier.clickable { state.stepperDismissError() }.padding(8.dp))
+        },
+        containerColor = Palette.card
+    )
+}
+
+@Composable
+private fun StepReplaceConfirm(state: StudioState) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.stepReplaceConfirmOpen = false },
+        title = { Text("替换当前工程？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = { Text("当前工程将被交互脚本替换。替换后可使用撤销恢复。", fontSize = 12.sp, color = Palette.textDim) },
+        confirmButton = {
+            Text("确认替换", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.warn,
+                modifier = Modifier.clickable { state.stepperConfirmReplaceCurrent() }.padding(8.dp))
+        },
+        dismissButton = {
+            Text("返回预览", fontSize = 13.sp, color = Palette.textDim,
+                modifier = Modifier.clickable { state.stepReplaceConfirmOpen = false }.padding(8.dp))
+        },
+        containerColor = Palette.card
+    )
+}
+
+/** 丢弃分步搭建中的步骤前显式确认。 */
+@Composable
+private fun StepDiscardConfirm(state: StudioState) {
+    val switchingApp = state.stepDiscardConfirmForApp
+    // 重复选同一个 App 也会清空步骤：文案要说清是「重新启动」而不是「切换」。
+    val sameApp = switchingApp && state.stepPendingAppPkg == state.stepTargetPkg
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.stepperCancelDiscard() },
+        title = {
+            Text(
+                when {
+                    !switchingApp -> "清空已录步骤？"
+                    sameApp -> "重新启动并清空步骤？"
+                    else -> "切换目标 App？"
+                },
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text
+            )
+        },
+        text = {
+            Text(
+                when {
+                    !switchingApp -> "这会删除当前 ${state.stepEntries.size} 个步骤，无法从此流程恢复。"
+                    sameApp -> "重新启动 ${state.stepPendingAppLabel.ifBlank { state.stepPendingAppPkg }} 会丢弃当前 ${state.stepEntries.size} 步。"
+                    else -> "切换到 ${state.stepPendingAppLabel.ifBlank { state.stepPendingAppPkg }} 会丢弃当前 ${state.stepEntries.size} 步。"
+                },
+                fontSize = 12.sp, color = Palette.textDim
+            )
+        },
+        confirmButton = {
+            Text(
+                when {
+                    !switchingApp -> "清空"
+                    sameApp -> "丢弃并重新启动"
+                    else -> "丢弃并切换"
+                },
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent,
+                modifier = Modifier.clickable { state.stepperConfirmDiscard() }.padding(8.dp)
+            )
+        },
+        dismissButton = {
+            Text("保留步骤", fontSize = 13.sp, color = Palette.textDim,
+                modifier = Modifier.clickable { state.stepperCancelDiscard() }.padding(8.dp))
+        },
+        containerColor = Palette.card
+    )
 }
 
 /** 「新建项目」确认：清空画布前显式确认，防误触丢工作。 */
