@@ -1,0 +1,17 @@
+{
+  "name": "a6studio-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "AutoJs6 Studio 桌面壳（Windows / macOS）",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/picker-unit.mjs && node tests/legacy-regression.mjs && node tests/electron-smoke.mjs",
+    "pack:win": "electron-packager . AutoJs6Studio --platform=win32 --arch=x64 --overwrite --out=dist --ignore=node_modules --ignore=dist --ignore=mobile --ignore=tests --ignore=bridge --ignore=.mimosa",
+    "pack:mac": "electron-packager . AutoJs6Studio --platform=darwin --arch=x64 --overwrite --out=dist --ignore=node_modules --ignore=dist --ignore=mobile --ignore=tests --ignore=bridge --ignore=.mimosa"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-packager": "^17.1.2"
+  }
+}

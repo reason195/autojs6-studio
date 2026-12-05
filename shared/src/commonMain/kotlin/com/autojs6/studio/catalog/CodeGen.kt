@@ -16,10 +16,10 @@ import com.autojs6.studio.runtime.Aj6KitRuntime
  */
 object CodeGen {
 
-    fun code(project: Project, markers: Boolean = false): String {
+    fun code(project: Project, markers: Boolean = false, includeKit: Boolean = true): String {
         val ctx = GenContext(project, markers)
         val parts = mutableListOf(header(project))
-        if (usesKit(project)) {
+        if (includeKit && usesKit(project)) {
             parts += Aj6KitRuntime.SOURCE
         }
         val modules = modulesCode(project, ctx)
@@ -29,6 +29,9 @@ object CodeGen {
         parts += if (main.isNotEmpty()) main else "// 主程序为空：从积木栏加入积木开始"
         return parts.joinToString("\n\n") + "\n"
     }
+
+    /** 预览用：只返回本项目实际会内嵌的运行时库源码；不用 kit 时为空串。 */
+    fun runtimeSource(project: Project): String = if (usesKit(project)) Aj6KitRuntime.SOURCE else ""
 
     fun blockCode(block: Block, project: Project): String = generateBlock(block, project, GenContext(project))
 

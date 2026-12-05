@@ -110,13 +110,16 @@ class MainActivity : ComponentActivity() {
     /**
      * 开关悬浮控制条。
      *
-     * 没有「显示在其他应用上层」权限时先跳授权页，并把状态回写成关闭，
-     * 避免界面上开关是开的、实际却没有悬浮条。
+     * 没有「显示在其他应用上层」权限时先跳授权页，并抛错让共享状态回写成关闭，
+     * 避免界面上开关是开的、实际却没有悬浮条。服务真正创建成功/失败由
+     * [FloatingControlService] 通过 `markFloatingBarRunning` 异步回写，这里不做乐观更新。
      */
     private fun applyFloatingBar(on: Boolean) {
         if (!on) {
-            FloatingControlService.stop(this)
             pendingFloatingBar = false
+            if (!FloatingControlService.stop(this)) {
+                throw IllegalStateException("系统拒绝停止悬浮条服务")
+            }
             return
         }
         if (!android.provider.Settings.canDrawOverlays(this)) {
@@ -129,15 +132,25 @@ class MainActivity : ComponentActivity() {
             )
             throw IllegalStateException("需要「显示在其他应用上层」权限，已打开授权页，授权后会自动开启")
         }
-        FloatingControlService.start(this)
+        if (!FloatingControlService.start(this)) {
+            throw IllegalStateException("系统拒绝启动悬浮条前台服务")
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        if (pendingFloatingBar && android.provider.Settings.canDrawOverlays(this)) {
+        val canOverlay = android.provider.Settings.canDrawOverlays(this)
+        if (pendingFloatingBar && canOverlay) {
             pendingFloatingBar = false
-            FloatingControlService.start(this)
-            vm.state.markFloatingBarRunning(true, "悬浮条已开启：切到别的 App 也能控制目标设备")
+            // 启动结果由服务回报，成功才显示开启；系统当场拒绝则明确写回失败。
+            if (!FloatingControlService.start(this)) {
+                vm.state.markFloatingBarRunning(false, "悬浮条开启失败：系统拒绝启动前台服务")
+            }
+        } else if (FloatingControlService.running && !canOverlay) {
+            // 用户可能在系统设置里撤销了悬浮窗权限：系统只会隐藏已有悬浮窗，
+            // 不会销毁服务，running 仍是 true。回到前台时主动收口，避免 UI 一直显示开启。
+            FloatingControlService.stop(this)
+            vm.state.markFloatingBarRunning(false, "悬浮条已关闭：悬浮窗权限已被撤销")
         }
     }
 
@@ -149,6 +162,11 @@ class MainActivity : ComponentActivity() {
         // 悬浮控制条和 Activity 共用同一份状态：登记进来，服务才能读到桥接配置。
         StudioRuntime.state = studioState
         studioState.onFloatingBarToggle = { on -> applyFloatingBar(on) }
+        // Activity 重建（配置变更或从后台回来）时以服务实际存活状态为准：
+        // 服务还在就把开关恢复成开启，避免 UI 显示关闭但悬浮条实际还在。
+        if (FloatingControlService.running) {
+            studioState.markFloatingBarRunning(true, "悬浮条已开启：切到别的 App 也能控制目标设备")
+        }
         // 保活只在一处管：随 autoBusy 统一启停。忙碌总由前台操作触发，此时启动前台服务不受后台限制。
         lifecycleScope.launch {
             snapshotFlow { studioState.autoBusy }.distinctUntilChanged().collect { busy ->

@@ -307,8 +307,6 @@ import kotlinx.serialization.json.put
     }
 
     fun StudioState.closeOverlay() {
-        // Esc / ✕ 关闭交互式单步覆盖层时，退出步进模式（打开的识别循环停手）。
-        if (overlay == Overlay.STEPPER) stepModeActive = false
         overlay = Overlay.NONE
         // Closing must actually stop the phone calls, not just hide the panel.
         pickerJob?.cancel()

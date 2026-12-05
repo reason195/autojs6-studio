@@ -93,10 +93,11 @@ class ProjectRepo(private val storage: ProjectStorage) {
         } catch (e: Exception) {
             _projectState = Samples.exampleProject()
             val backup = runCatching { storage.backupBroken(raw) }.getOrNull()
+            saveBlockedReason = "项目文件 JSON 无法解析，已载入示例项目；为防止覆盖原文件，自动保存已暂停。"
             return if (backup != null) {
-                "上次的项目文件读不出来，已载入示例项目；原内容备份在 $backup"
+                "$saveBlockedReason 原内容备份在 $backup"
             } else {
-                "上次的项目文件读不出来，已载入示例项目（原内容无法备份）"
+                "$saveBlockedReason 原内容无法备份。请先导出当前项目或修复原文件。"
             }
         }
         if (parsed.root.type.isEmpty()) {

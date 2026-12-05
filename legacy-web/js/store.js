@@ -131,13 +131,67 @@
     undoLabel: ''
   };
 
+  /**
+   * 校验并规范化项目结构。导入文件和 localStorage 恢复共用同一套规则：
+   * 结构不完整时抛错，调用方必须先验证、再替换当前项目。
+   */
+  function validateProject(p) {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('不是有效 JSON 对象');
+    if (!p.root || typeof p.root !== 'object' || Array.isArray(p.root)) {
+      throw new Error('缺少 root 字段，不是有效项目文件');
+    }
+    if (!p.root.children || typeof p.root.children !== 'object' || Array.isArray(p.root.children) ||
+        !Array.isArray(p.root.children.body)) {
+      throw new Error('root.children.body 缺失或不是数组，项目结构不完整');
+    }
+    if (p.modules != null && !Array.isArray(p.modules)) throw new Error('modules 字段不是数组');
+    if (p.tests != null && !Array.isArray(p.tests)) throw new Error('tests 字段不是数组');
+
+    function checkBlocks(list, where, depth) {
+      if (!Array.isArray(list)) throw new Error(where + ' 不是积木数组');
+      if (depth > 200) throw new Error(where + ' 嵌套过深，疑似损坏文件');
+      list.forEach((b, i) => {
+        if (!b || typeof b !== 'object' || Array.isArray(b)) {
+          throw new Error(where + ' 第 ' + (i + 1) + ' 个积木不是对象');
+        }
+        if (b.children != null) {
+          if (typeof b.children !== 'object' || Array.isArray(b.children)) {
+            throw new Error(where + ' 第 ' + (i + 1) + ' 个积木的 children 不是对象');
+          }
+          Object.keys(b.children).forEach(k => checkBlocks(b.children[k], where + '.' + k, depth + 1));
+        }
+      });
+    }
+
+    checkBlocks(p.root.children.body, 'root.children.body', 0);
+    (p.modules || []).forEach((m, i) => {
+      if (!m || typeof m !== 'object' || Array.isArray(m)) throw new Error('模块 #' + (i + 1) + ' 不是对象');
+      if (!m.children || typeof m.children !== 'object' || Array.isArray(m.children) ||
+          !Array.isArray(m.children.body)) {
+        throw new Error('模块「' + (m.name || ('#' + (i + 1))) + '」缺少 children.body 数组');
+      }
+      checkBlocks(m.children.body, 'modules[' + i + '].children.body', 0);
+    });
+    (p.tests || []).forEach((t, i) => {
+      if (!t || typeof t !== 'object' || Array.isArray(t)) throw new Error('测试 #' + (i + 1) + ' 不是对象');
+    });
+
+    p.modules = p.modules || []; p.tests = p.tests || [];
+    return p;
+  }
+
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
       if (!raw) { state.project = exampleProject(); return; }
-      const p = JSON.parse(raw);
-      if (!p || !p.root) throw new Error('bad project');
-      p.modules = p.modules || []; p.tests = p.tests || [];
+      let p;
+      try {
+        p = validateProject(JSON.parse(raw));
+      } catch (e) {
+        // 结构损坏时保留原文，避免下一次保存把唯一副本覆盖掉。
+        try { localStorage.setItem(KEY + '.broken', raw); } catch (_) { }
+        throw e;
+      }
       walk([p.root], () => { });
       p.modules.forEach(m => walk(m.children.body, () => { }));
       state.project = p;
@@ -187,7 +241,7 @@
 
   A6.store = {
     state, nid, mkBlock, clone, walk, findIn, removeFrom, cloneBlock, count,
-    emptyProject, exampleProject, load, save, snapshot, undo, scopeList, currentModule, blockById,
+    emptyProject, exampleProject, validateProject, load, save, snapshot, undo, scopeList, currentModule, blockById,
     scopeLabel() {
       const m = currentModule();
       return m ? '模块：' + m.name : '主程序';

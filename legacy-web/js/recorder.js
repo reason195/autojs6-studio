@@ -104,6 +104,7 @@
   let st = {
     running: false,
     executionId: null,
+    stopRequestedDuringStart: false,
     events: [],
     inserted: 0,
     note: '',
@@ -329,6 +330,10 @@
   async function start() {
     if (st.running) return;
     st.running = true; st.events = []; st.lines = 0; st.inserted = 0; st.note = ''; st.fails = 0;
+    st.stopRequestedDuringStart = false; // 记录：start 完成前是否收到了 stop 请求
+    // 上一轮的 executionId 不能留到这里：否则启动期间点「停止」会去停旧脚本，
+    // 新脚本返回后又没有补发 stop，设备侧会继续常驻。
+    st.executionId = null;
     renderList(); renderMeta();
     $('recFoot').textContent = '正在把监听脚本推到手机…';
     try {
@@ -338,6 +343,17 @@
         arguments: { out: OUT_PATH, max: 300 }
       });
       st.executionId = (r && (r.executionId != null ? r.executionId : r.id)) || null;
+      // 若在等待 scriptRun 返回期间用户已点了停止，立即补发 stop
+      if (st.stopRequestedDuringStart) {
+        st.running = false;
+        if (st.executionId != null) {
+          try { await A6.bridge.scriptStop(st.executionId, 4000); } catch (_) { }
+        }
+        renderMeta();
+        const foot = $('recFoot');
+        if (foot) foot.textContent = '已通知手机停止脚本（启动期间收到停止请求）。';
+        return;
+      }
       $('recFoot').textContent = '已开始（executionId=' + st.executionId + '）。现在在手机上操作；录制期间不与手机通信，操作完在手机上停止脚本，再点「读取并生成」。';
       A6.ui.toast('开始录制，请在手机上操作');
       /* 不轮询：脚本常驻触摸监听时 AutoJs6 的 MCP 服务不会应答（实测三次），录制期间任何 files_read 只会超时；等停止后一次读回即可。 */
@@ -353,6 +369,11 @@
   }
 
   async function stop() {
+    // 若 start() 还在等 scriptRun 返回，标记"启动期间的停止请求"；
+    // start() 拿到 executionId 后会检查这个标记并补发 stop。
+    if (st.running && st.executionId == null) {
+      st.stopRequestedDuringStart = true;
+    }
     st.running = false;
     if (st.timer) { clearTimeout(st.timer); st.timer = null; }
     let stopped = false;

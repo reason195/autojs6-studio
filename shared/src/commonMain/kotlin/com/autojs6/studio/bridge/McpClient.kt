@@ -88,6 +88,9 @@ class McpClient(
         url = u
         ready = false
         sessionId = ""
+        // M-RACE: 旧地址的在途响应不得把 session 写回新地址。epoch 必须在这里前移，
+        // 否则 readResponse 里 `epochAtSend == epoch` 仍成立，保护形同虚设。
+        epoch++
         // 换服务端要重新协商：上一台协商出的版本不能直接当成这一台的能力
         protocolVersion = DEFAULT_PROTOCOL_VERSION
         authHeader = authByUrl[url]
@@ -124,6 +127,7 @@ class McpClient(
         authHeader = newHeader
         ready = false
         sessionId = ""
+        epoch++
     }
 
     fun setAuthFor(addr: String, token: String) {
@@ -138,6 +142,7 @@ class McpClient(
             if (changed) {
                 ready = false
                 sessionId = ""
+                epoch++
             }
         }
     }
@@ -160,6 +165,7 @@ class McpClient(
         if (next != authHeader) {
             ready = false
             sessionId = ""
+            epoch++
         }
         authHeader = next
     }
@@ -167,6 +173,7 @@ class McpClient(
     fun resetPendingState() {
         ready = false
         sessionId = ""
+        epoch++
         protocolVersion = DEFAULT_PROTOCOL_VERSION
     }
 
@@ -200,6 +207,10 @@ class McpClient(
         // Session handling, status checks and body reading all happen inside execute { }:
         // the streamed body is only readable there.
         val raw: Pair<Int, String> = try {
+            // M-RACE: snapshot the epoch *before* sending. If setUrl() fires while this request
+            // is in flight, epoch increments and the response from the old address must not
+            // overwrite the new device's session id.
+            val epochAtSend = epoch
             http.preparePost(target) {
                 contentType(ContentType.Application.Json)
                 headers.forEach { (k, v) -> header(k, v) }
@@ -210,7 +221,7 @@ class McpClient(
                     socketTimeoutMillis = timeoutMs
                 }
             }.execute { response ->
-                readResponse(response, target, timeoutMs, extraHeaders)
+                readResponse(response, target, timeoutMs, extraHeaders, epochAtSend)
             }
         } catch (e: BridgeException) {
             throw e
@@ -260,6 +271,7 @@ class McpClient(
             authHeader?.let { put("Authorization", it) }
             if (sessionId.isNotEmpty()) put("mcp-session-id", sessionId)
         }
+        val epochAtSend = epoch
         try {
             http.preparePost(target) {
                 contentType(ContentType.Application.Json)
@@ -271,8 +283,9 @@ class McpClient(
                     socketTimeoutMillis = timeoutMs
                 }
             }.execute { response ->
-                // 通知失败（如 401）不能覆盖当前会话；只有成功响应才采纳新的 session
-                if (response.status.value in 200..299) {
+                // 通知失败（如 401）不能覆盖当前会话；只有成功响应才采纳新的 session。
+                // 同时校验 epoch：切换设备后旧通知的响应不能覆盖新设备的 session id。
+                if (response.status.value in 200..299 && epochAtSend == epoch) {
                     response.headers["mcp-session-id"]?.let { sessionId = it }
                 }
             }
@@ -285,7 +298,8 @@ class McpClient(
 
     /** Runs inside execute { }: checks the status, records the session and reads the body. */
     private suspend fun readResponse(
-        response: HttpResponse, target: String, timeoutMs: Long, extraHeaders: Map<String, String>
+        response: HttpResponse, target: String, timeoutMs: Long, extraHeaders: Map<String, String>,
+        epochAtSend: Long = -1L
     ): Pair<Int, String> {
         if (response.status.value == 404 && extraHeaders["x-a6-had-session"] == "1") {
             // M10: per the MCP spec an expired session answers 404. That is not a wrong
@@ -317,8 +331,15 @@ class McpClient(
             throw BridgeException("$label 返回 HTTP $code（${redactUrl(target)}）。若持续出现，请重启 $label 的 MCP Server。", "HTTP_ERROR")
         }
 
-        // 只有成功响应才允许建立/替换会话，避免失败响应把有效 session 覆盖成脏值
-        response.headers["mcp-session-id"]?.let { sessionId = it }
+        // 只有成功响应才允许建立/替换会话，避免失败响应把有效 session 覆盖成脏值。
+        // 同时校验 epoch：若请求在途期间 setUrl() 已经切换到新设备（epoch 递增），
+        // 旧设备的响应头里的 session id 绝不能覆盖新设备的会话。
+        response.headers["mcp-session-id"]?.let { newSessionId ->
+            if (epochAtSend < 0L || epochAtSend == epoch) {
+                sessionId = newSessionId
+            }
+            // epoch 不匹配时静默丢弃：旧设备的响应已经过时，不更新也不抛错（请求本身已完成）
+        }
 
         val contentType = response.headers["content-type"] ?: ""
         val isSse = contentType.contains("text/event-stream", ignoreCase = true)
@@ -449,6 +470,9 @@ class McpClient(
                 if (epoch == sentEpoch) {
                     ready = false
                     sessionId = ""
+                    // 先作废旧会话代数，再重新握手；否则同一会话的其它在途响应
+                    // 仍可能在 initialize 前后把过期 session 写回来。
+                    epoch++
                     initializeLocked()
                 }
             }
@@ -662,8 +686,18 @@ class McpClient(
         timeoutMs: Long = 15_000,
         visibleOnly: Boolean = true
     ): JsonObject {
-        // ui_dump 的设备端上限：maxNodes ≤ 400、maxDepth ≤ 32。传超会被判 INVALID_ARGUMENTS，
-        // 所以这里统一夹住，调用方多传也不会踩坑。
+        // 设备端硬上限（实测 AutoJs6 MCP 1.3.1 / Android 16）：
+        //   maxNodes > 400 → INVALID_ARGUMENTS "ui_dump: maxNodes must be at most 400"
+        //   maxDepth > 32  → 同上
+        // 传超立即报错，所以统一夹住，调用方多传也不会踩坑。
+        //
+        // visibleOnly 参数对截断行为影响显著：
+        //   visibleOnly=true  → 只返回用户可见节点，复杂页面约 200~300 个（节点树 500+ 时仍安全），
+        //                        弹层/PopupWindow 节点通常位于 DFS 第 40~60 位，不会被截断。
+        //   visibleOnly=false → 返回全量节点，复杂页面可达 522+，超出 400 后 DFS 末尾节点丢失；
+        //                        返回的 JSON 中 truncated=true 时 extractAutoCandidates 会启动
+        //                        clickable 节点补偿扫描，但 parseLayoutNodes 不做此补偿。
+        // 推荐：识别候选（extractAutoCandidates）和 layouts 视图均用 visibleOnly=true。
         val safeNodes = maxNodes.coerceIn(1, 400)
         val safeDepth = maxDepth.coerceIn(1, 32)
         val r = callTool("ui_dump", buildJsonObject {

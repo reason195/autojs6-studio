@@ -60,7 +60,26 @@
   }
 
   function moduleName(m) {
-    return 'mod_' + String(m.name).replace(/[^\w\u4e00-\u9fa5]/g, '_');
+    return 'mod_' + String(m.name == null ? '' : m.name).replace(/[^\w\u4e00-\u9fa5]/g, '_');
+  }
+
+  /**
+   * 检查一组模块是否存在规范化后函数名冲突：
+   * `Foo-Bar` 与 `Foo Bar` 都生成 `mod_Foo_Bar`，后者会静默覆盖前者。
+   * 同名模块（或都为空名）同样会生成同一个函数，也必须拦截。
+   * 返回第一对冲突的原始名称（[nameA, nameB]），或 null 表示无冲突。
+   */
+  function detectModuleNameCollision(modules) {
+    const seen = {};
+    for (const m of modules || []) {
+      const normalized = moduleName(m);
+      const original = String(m.name == null ? '' : m.name);
+      if (Object.prototype.hasOwnProperty.call(seen, normalized)) {
+        return [seen[normalized], original];
+      }
+      seen[normalized] = original;
+    }
+    return null;
   }
 
   /* 形参列表是自由文本：只保留普通的非保留字标识符。
@@ -147,6 +166,11 @@
   A6.gen = {
     code(project, opts) {
       const p = project || A6.store.state.project;
+      // 规范化后函数名碰撞检查：先于代码生成，避免静默覆盖
+      const collision = detectModuleNameCollision(p.modules);
+      if (collision) {
+        throw new Error('模块名冲突：「' + collision[0] + '」与「' + collision[1] + '」规范化后生成相同函数名，请修改其中一个再生成代码');
+      }
       const ctx = makeCtx(p, opts || {});
       const parts = [header(p)];
       const mc = modulesCode(p, ctx);
@@ -156,6 +180,7 @@
       return parts.join('\n\n') + '\n';
     },
     block(b, project) { return genBlock(b, project || A6.store.state.project); },
-    moduleName
+    moduleName,
+    detectModuleNameCollision
   };
 })();

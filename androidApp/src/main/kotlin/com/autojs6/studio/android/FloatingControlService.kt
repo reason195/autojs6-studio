@@ -1,5 +1,6 @@
 package com.autojs6.studio.android
 
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -19,6 +20,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.autojs6.studio.ui.markFloatingBarRunning
 import com.autojs6.studio.ui.quickPressKey
 import com.autojs6.studio.ui.quickScroll
 import com.autojs6.studio.ui.StudioState
@@ -47,17 +49,48 @@ class FloatingControlService : Service() {
     private var scope: CoroutineScope? = null
     private var statusJob: Job? = null
 
+    /**
+     * 本实例的代号。快速 stop→start 时旧实例的 onDestroy 可能晚于新实例的 onCreate，
+     * 只有仍为当前代号的实例才能回写 UI 状态，避免旧实例把新悬浮条标成「已关闭」。
+     */
+    private var myToken = 0L
+    private var appOps: AppOpsManager? = null
+
+    /**
+     * 系统设置里撤销悬浮窗权限时，Android 只把窗口设为不可见，不会回调 onDestroy。
+     * 监听 appops 变化，撤销瞬间就停掉服务并回写状态，避免 UI 一直显示「已开启」。
+     */
+    private val overlayOpListener = object : AppOpsManager.OnOpChangedListener {
+        override fun onOpChanged(op: String?, packageName: String?) {
+            if (op != AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW) return
+            if (packageName != null && packageName != this@FloatingControlService.packageName) return
+            if (!Settings.canDrawOverlays(this@FloatingControlService)) {
+                report(false, "悬浮条已关闭：悬浮窗权限已被撤销")
+                stopSelf()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        startForeground(NOTIFICATION_ID, buildNotification())
-        if (!Settings.canDrawOverlays(this)) {
-            stopSelf()
-            return
-        }
-        wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        runCatching { showOverlay() }.onFailure {
-            Log.w(TAG, "悬浮条创建失败", it)
+        myToken = ++instanceToken
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification())
+            if (!Settings.canDrawOverlays(this)) {
+                report(false, "悬浮条开启失败：缺少「显示在其他应用上层」权限")
+                stopSelf()
+                return
+            }
+            wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            showOverlay()
+            watchOverlayPermission()
+            report(true, "悬浮条已开启：切到别的 App 也能控制目标设备")
+        } catch (e: Exception) {
+            // 前台服务启动限制、WindowManager 拒绝 addView、通知渠道异常等都在这里收口：
+            // 必须把失败回报给 UI，否则开关会停留在「已开启」。
+            Log.w(TAG, "悬浮条创建失败", e)
+            report(false, "悬浮条开启失败：${e.message ?: e.javaClass.simpleName}")
             stopSelf()
         }
     }
@@ -66,14 +99,43 @@ class FloatingControlService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun watchOverlayPermission() {
+        runCatching {
+            appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+            appOps?.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, overlayOpListener)
+        }.onFailure {
+            // 监听失败不阻止悬浮条本身；onResume 里还有一次兜底检查。
+            Log.w(TAG, "监听悬浮窗权限失败", it)
+        }
+    }
+
     override fun onDestroy() {
-        running = false
+        val wasRunning = running
+        val isCurrent = myToken != 0L && myToken == instanceToken
+        // 旧实例的 onDestroy 可能晚于新实例的 onCreate；只有当前实例能清 running，
+        // 否则会把刚启动的新悬浮条标成未运行。
+        if (isCurrent) running = false
+        runCatching { appOps?.stopWatchingMode(overlayOpListener) }
+        appOps = null
         statusJob?.cancel()
         scope?.cancel()
         root?.let { v -> runCatching { wm.removeView(v) } }
         root = null
         statusView = null
+        if (isCurrent) {
+            // 只有真正显示过悬浮条的实例才回写「已关闭」；创建失败时 running=false，
+            // 此时保留 onCreate 里写好的失败原因，不能被「已关闭」覆盖。
+            // 权限被撤销时系统只是隐藏窗口，具体原因由宿主 onResume 回写，这里不要覆盖。
+            if (wasRunning && Settings.canDrawOverlays(this)) report(false, "悬浮条已关闭")
+            instanceToken++ // 让本实例后续回调失效
+        }
         super.onDestroy()
+    }
+
+    /** 把悬浮条的真实状态回写给共享 UI 状态；已不是当前实例时丢弃。 */
+    private fun report(on: Boolean, note: String) {
+        if (myToken != 0L && myToken != instanceToken) return
+        StudioRuntime.state?.markFloatingBarRunning(on, note)
     }
 
     // ---- overlay -------------------------------------------------------------
@@ -163,11 +225,15 @@ class FloatingControlService : Service() {
             }
         })
 
-        wm.addView(container, lp)
+        // 测试注入点：真机上 addView 抛 BadTokenException / 厂商拦截无法稳定复现，
+        // instrumentation 覆盖它来验证这条失败路径确实会收口并停掉服务。
+        (overlayAdder ?: { v: View, p: WindowManager.LayoutParams -> wm.addView(v, p) })(container, lp)
         root = container
         params = lp
-        running = true
+        // 先确认状态轮询也建好，再标记 running；这样 onCreate 里任何一步抛错都不会
+        // 留下「running=true 但悬浮条不存在」的中间态。
         watchStatus()
+        running = true
     }
 
     private fun chip(label: String, accent: Boolean = false, onClick: () -> Unit): TextView =
@@ -245,15 +311,37 @@ class FloatingControlService : Service() {
         var running: Boolean = false
             internal set
 
-        fun start(ctx: Context) {
-            runCatching {
-                ctx.startForegroundService(Intent(ctx, FloatingControlService::class.java))
-            }.onFailure { Log.w(TAG, "悬浮条启动失败", it) }
+        /** 实例代号；见 [myToken]。 */
+        @Volatile
+        private var instanceToken = 0L
+
+        /** 仅测试使用；null 时走真实的 [WindowManager.addView]。 */
+        @Volatile
+        internal var overlayAdder: ((View, WindowManager.LayoutParams) -> Unit)? = null
+
+        /**
+         * 只负责把启动请求交给系统。返回 false 表示系统当场拒绝（后台启动限制、
+         * 缺少前台服务权限等），调用方必须把失败回报给 UI；服务真正创建成功/失败
+         * 由 [report] 异步回写。
+         */
+        fun start(ctx: Context): Boolean = runCatching {
+            ctx.startForegroundService(Intent(ctx, FloatingControlService::class.java))
+            true
+        }.getOrElse {
+            Log.w(TAG, "悬浮条启动失败", it)
+            false
         }
 
-        fun stop(ctx: Context) {
-            runCatching { ctx.stopService(Intent(ctx, FloatingControlService::class.java)) }
-                .onFailure { Log.w(TAG, "悬浮条停止失败", it) }
+        /**
+         * 返回 false 表示系统调用本身抛错（极少数厂商限制）；服务本来就没在运行时
+         * `stopService` 返回 false 不算失败，因此这里只把异常视为失败。
+         */
+        fun stop(ctx: Context): Boolean = runCatching {
+            ctx.stopService(Intent(ctx, FloatingControlService::class.java))
+            true
+        }.getOrElse {
+            Log.w(TAG, "悬浮条停止失败", it)
+            false
         }
     }
 }

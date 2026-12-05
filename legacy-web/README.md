@@ -15,7 +15,8 @@
 
 | 平台 | 方式 | 命令 |
 | --- | --- | --- |
-| Windows / macOS | Electron 壳 | `cd desktop/electron && npm install && npm start` |
+| Windows / macOS | Electron 壳 | `cd legacy-web && npm install && npm start` |
+| Windows / macOS | Electron 打包 | `cd legacy-web && npm run pack:win`（产物在 `legacy-web/dist`） |
 | Windows / macOS | 纯浏览器 | 直接打开 `index.html` |
 | Android | 浏览器 / PWA | 打开 `index.html` 或添加主屏幕 |
 | Android | Capacitor 原生壳 | 见 `mobile/README.md` |
@@ -124,7 +125,7 @@ js/editor.js        画布、拖拽、参数绑定
 js/app.js           装配、运行/测试/诊断、导入导出
 bridge/             MCP 转发（Node，可选）
 tests/              Mock MCP 服务 + 拾取器单测（不依赖真机）
-desktop/electron/   桌面壳
+electron/           桌面壳（打包根为本目录，见 package.json）
 mobile/             Android 打包说明
 ```
 

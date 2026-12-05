@@ -593,6 +593,40 @@ class P2FixesTest {
         }
     }
 
+    /**
+     * 锁定 OCR 坐标 schema。AutoJs6 的 `ocr.detect()` 返回 `OcrResult[]`，每项是
+     * `{ text/label, confidence, bounds: Rect{left,top,right,bottom} }`，bounds 相对
+     * **传给 detect 的那张图**（裁剪图从 0,0 开始），因此按 band 裁剪时必须把 band
+     * 起点加回 top/bottom。结构来源：AutoJs6 `OcrResult.kt`（text/label/bounds）与
+     * MCP Server 插件 `OcrTools.kt`（bounds 为图片像素，screen 为屏幕像素）。
+     */
+    @Test
+    fun ocrBoundsAreImageRelativeAndBandOffsetIsApplied() {
+        val sim = SimRuntime()
+        try {
+            val script = Aj6KitRuntime.SOURCE + "\n" + """
+                var k = Kit.boot({ id: 't', name: 't', pkg: 'com.jingdong.app.mall' });
+                images.clip = function () { return { width: 1080, height: 300 }; };
+                ocr.detect = function () {
+                    return [{
+                        label: '去签到', text: '去签到', confidence: 0.98,
+                        bounds: { left: 40, top: 30, right: 240, bottom: 90 }
+                    }];
+                };
+                var hit = k.ocrFind('去签到', [500, 800]);
+                assert(hit != null, '应命中 OCR 行');
+                assert(hit.left === 40 && hit.right === 240, 'x 不应被 band 偏移: ' + JSON.stringify(hit));
+                assert(hit.top === 530 && hit.bottom === 590, 'y 应加回 band 起点 500: ' + JSON.stringify(hit));
+                assert(hit.cy === 560, 'cy 应为屏幕坐标中心: ' + hit.cy);
+                assert(hit.w === 200 && hit.h === 60, '宽高应来自 bounds: ' + hit.w + 'x' + hit.h);
+            """.trimIndent()
+            val (status, err) = sim.execute(script)
+            assertEquals("finished", status, "OCR 坐标 schema 测试失败: $err")
+        } finally {
+            sim.close()
+        }
+    }
+
     private class MemPlatform : Platform {
         override val name = "test"
         override val supportsFileDialogs = false

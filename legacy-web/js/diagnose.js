@@ -89,6 +89,14 @@
       names[n] = true;
       if (!(m.children.body || []).length) add('info', '模块「' + n + '」是空的', '空模块可以占位，但调用它什么也不做');
     });
+    // 规范化后函数名碰撞：Foo-Bar 与 Foo Bar 都生成 mod_Foo_Bar，会静默覆盖
+    if (typeof A6 !== 'undefined' && A6.gen && A6.gen.detectModuleNameCollision) {
+      const collision = A6.gen.detectModuleNameCollision(project.modules);
+      if (collision) {
+        add('error', '模块名规范化后冲突：「' + collision[0] + '」与「' + collision[1] + '」',
+          '两个模块名中特殊字符被替换为 _ 后生成相同函数名，请修改其中一个（如改成 Foo-Bar 和 Foo_Bar2）');
+      }
+    }
 
     if (!(project.tests || []).length) add('info', '还没有测试用例', '「测试」页可以给关键流程加断言，改积木后先跑测试再上真机');
 

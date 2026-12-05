@@ -7,6 +7,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -17,8 +18,13 @@ class StorageSafetyTest {
 
     private class CountingStorage(var raw: String? = null, val failRead: Boolean = false) : ProjectStorage {
         var writes = 0
+        var brokenBackup: String? = null
         override fun loadRaw(): String? = if (failRead) throw IOException("locked") else raw
         override fun saveRaw(json: String) { writes++; raw = json }
+        override fun backupBroken(raw: String): String {
+            brokenBackup = raw
+            return "memory://project.broken.json"
+        }
     }
 
     @Test
@@ -30,6 +36,28 @@ class StorageSafetyTest {
         assertFalse(repo.save())
         assertEquals(0, storage.writes)
         assertEquals("user work", storage.raw)
+    }
+
+    @Test
+    fun `malformed project is backed up and cannot be overwritten after fallback`() {
+        val corrupt = "{ invalid project json"
+        val storage = CountingStorage(raw = corrupt)
+        val repo = ProjectRepo(storage)
+
+        val warning = repo.load()
+
+        assertNotNull(warning)
+        assertContains(warning, "自动保存已暂停")
+        assertNotNull(repo.saveBlockedReason)
+        assertEquals(corrupt, storage.brokenBackup)
+        assertEquals(corrupt, storage.raw)
+
+        // Editing the fallback project invokes save() internally; neither it nor a later manual
+        // save may replace the unreadable source file before the user has recovered it.
+        repo.addBlock("sleep")
+        assertFalse(repo.save())
+        assertEquals(0, storage.writes)
+        assertEquals(corrupt, storage.raw)
     }
 
     @Test

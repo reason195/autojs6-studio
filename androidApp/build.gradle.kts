@@ -29,6 +29,8 @@ android {
         // versionCode 必须随 versionName 一起涨，否则覆盖安装会被系统当成同一版。
         versionCode = 6
         versionName = providers.gradleProperty("a6studio.version").get()
+        // 悬浮条服务生命周期用 instrumentation 测试锁住（权限授予/撤销、addView 失败）。
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // 固定的 debug 签名。默认的 ~/.android/debug.keystore 每台机器、每个 CI runner 都是新生成的，
@@ -91,4 +93,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("io.ktor:ktor-client-okhttp:3.0.3")
+
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

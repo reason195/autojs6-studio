@@ -63,8 +63,17 @@
   }
 
   function refreshCode() {
-    const marked = A6.gen.code(S.state.project, { markers: true });
     const out = $('codeOut');
+    let marked, clean;
+    try {
+      marked = A6.gen.code(S.state.project, { markers: true });
+      clean = A6.gen.code(S.state.project);
+    } catch (e) {
+      // 代码生成被拦截（如模块名规范化后冲突）：在代码区显示原因，而不是让整个界面渲染失败。
+      out.innerHTML = '<div class="cl">// 无法生成代码：' + esc(e.message) + '</div>';
+      $('codeInfo').textContent = '生成失败';
+      return;
+    }
     const top = out.scrollTop;
     out.innerHTML = marked.split('\n').map(l => {
       const m = /^[ \t]*\/\/@([A-Za-z0-9_]+)$/.exec(l);
@@ -72,7 +81,6 @@
       return '<div class="cl">' + (l ? esc(l) : '&nbsp;') + '</div>';
     }).join('');
     out.scrollTop = top;
-    const clean = A6.gen.code(S.state.project);
     $('codeInfo').textContent = clean.split('\n').length + ' 行 · ' + new Blob([clean]).size + ' B';
     highlightCode(S.state.selected, false);
   }
@@ -177,9 +185,9 @@
   }
 
   async function runOnDevice() {
-    const code = A6.gen.code(S.state.project);
     $('deviceLog').innerHTML = '';
     try {
+      const code = A6.gen.code(S.state.project);
       applyBridgeCfg();
       const r = await A6.bridge.runScript(code, (S.state.project.name || 'a6studio') + '_' + Date.now());
       logLine($('deviceLog'), 'sys', '真机返回：' + JSON.stringify(r).slice(0, 800));
@@ -360,7 +368,13 @@
   }
 
   function exportJs() {
-    const code = A6.gen.code(S.state.project);
+    let code;
+    try {
+      code = A6.gen.code(S.state.project);
+    } catch (e) {
+      toast('无法导出：' + e.message);
+      return;
+    }
     download((S.state.project.name || 'autojs6') + '.js', code, 'text/javascript;charset=utf-8');
     toast('已导出 JS');
   }
@@ -374,15 +388,15 @@
     const fr = new FileReader();
     fr.onload = () => {
       try {
-        const p = JSON.parse(fr.result);
-        if (!p || !p.root) throw new Error('不是有效项目文件');
-        p.modules = p.modules || []; p.tests = p.tests || [];
+        // 完整结构校验：先验证再替换，导入失败不改动当前项目。
+        // 与 localStorage 恢复共用 A6.store.validateProject，避免两套规则漂移。
+        const p = S.validateProject(JSON.parse(fr.result));
         S.snapshot('导入项目');
         S.state.project = p;
         S.state.scope = { kind: 'root' }; S.state.selected = null;
         S.save(); renderAll(); refreshBridgeField();
         toast('已导入：' + (p.name || '项目'));
-      } catch (e) { toast('导入失败：' + e.message); }
+      } catch (e) { toast('导入失败：' + e.message + '（当前项目未更改）'); }
     };
     fr.readAsText(file);
   }
@@ -518,7 +532,7 @@
     $('btnClearLog').onclick = () => { $('runLog').innerHTML = ''; };
     $('btnCopyCode').onclick = async () => {
       try { await navigator.clipboard.writeText(A6.gen.code(S.state.project)); toast('代码已复制'); }
-      catch (e) { toast('复制失败，请手动选择'); }
+      catch (e) { toast('复制失败：' + (e.message || '请手动选择')); }
     };
     $('projectName').oninput = e => { S.state.project.name = e.target.value; S.save(); };
     $('paletteSearch').oninput = e => A6.editor.renderPalette(e.target.value);

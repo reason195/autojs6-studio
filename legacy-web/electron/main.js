@@ -15,7 +15,9 @@ function createWindow() {
       nodeIntegration: false
     }
   });
-  win.loadFile(path.join(__dirname, '..', '..', 'index.html'));
+  // 打包根是 legacy-web/，入口在 electron/ 下：页面在上一级。
+  // 开发模式（electron . 于 legacy-web/）与打包后（resources/app/）都成立。
+  win.loadFile(path.join(__dirname, '..', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: 'deny' };

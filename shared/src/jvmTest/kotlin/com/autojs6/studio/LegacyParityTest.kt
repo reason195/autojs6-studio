@@ -41,7 +41,11 @@ class LegacyParityTest {
         val legacyFile = fixture("legacy.js")
         val legacyMarkedFile = fixture("legacy-marked.js")
         if (legacyFile == null || legacyMarkedFile == null) {
+            // 夹具缺失时用 println 保留可见提示，同时抛出 AssumptionViolatedException
+            // 让 Gradle 把这条测试标记为「跳过」而不是「通过」（JUnit4 Assume）。
+            // 生成方式：node tools/legacy-gen.mjs（只用 Node 内置模块，无需 npm install）
             println("SKIP LegacyParityTest: run `node tools/legacy-gen.mjs` to generate the fixture")
+            org.junit.Assume.assumeTrue("legacy-gen fixture missing — run `node tools/legacy-gen.mjs`", false)
             return
         }
 
