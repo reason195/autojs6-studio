@@ -95,11 +95,25 @@ import kotlinx.serialization.json.put
     internal fun StudioState.proxyPinTokenFor(url: String): String =
         bridge.authMap()[normUrl(url)]?.removePrefix("Bearer ").orEmpty()
 
-    /** 非开发模式下 LOCAL_BRIDGE 只是演示开关，真实请求仍走 HTTP。 */
+    private val URL_BASIC_AUTH_RE = Regex("""://([^/@\s]+)@""")
+    private val URL_QUERY_SECRET_RE = Regex(
+        """([?&])(token|key|api_key|apikey|access_token|secret|password|passwd|pwd|auth|session|sid|wskey)=([^&#\s]+)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val URL_FRAGMENT_SECRET_RE = Regex(
+        """(#[^\s]*?(?:token|key|secret|password|auth)=)([^&\s]+)""",
+        RegexOption.IGNORE_CASE
+    )
 
     internal fun StudioState.redactUrlForLog(raw: String): String = raw
-        .replace(Regex("""://([^/@\s]+)@"""), "://***@")
-        .replace(Regex("""([?&])(token|key|secret|password)=([^&\s]+)""", RegexOption.IGNORE_CASE), "$1$2=***")
+        .replace(URL_BASIC_AUTH_RE, "://***@")
+        .replace(URL_QUERY_SECRET_RE, "$1$2=***")
+        .replace(URL_FRAGMENT_SECRET_RE, "$1***")
+
+    internal fun StudioState.safeErrorMessage(e: Throwable): String {
+        val raw = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName.orEmpty()
+        return com.autojs6.studio.security.Redaction.redactTextPatterns(redactUrlForLog(raw)).text
+    }
 
     /** 令牌只在 [updateBridgeToken]/[switchDevice] 等明确绑定地址时写入 authMap，这里不再按当前输入框重绑。 */
     fun StudioState.applyBridgeConfig() {
@@ -107,23 +121,31 @@ import kotlinx.serialization.json.put
     }
 
     fun StudioState.connectDevice() {
+        connectJob?.cancel()
+        val mySeq = ++connectSeq
+        val targetUrl = bridgeUrl
+        val targetNorm = normUrl(targetUrl)
         deviceLog = emptyList()
         deviceInfo = null
         deviceStatusText = "真机：连接中…"
         deviceStatusLevel = "run"
         applyBridgeConfig()
-        scope.launch {
+        connectJob = scope.launch {
             try {
-                val ms = bridge.ping()
+                val ms = withContext(Dispatchers.Default) { bridge.ping() }
+                if (connectSeq != mySeq || normUrl(bridgeUrl) != targetNorm) return@launch
                 appendDevice("ok", "MCP 握手成功（${ms}ms）")
-                val info = bridge.deviceInfo()
+                val info = withContext(Dispatchers.Default) { bridge.deviceInfo() }
+                if (connectSeq != mySeq || normUrl(bridgeUrl) != targetNorm) return@launch
                 deviceInfo = info
                 deviceStatusText = "真机：${info.label}"
                 deviceStatusLevel = "ok"
-                repo.saveDevice(bridgeUrl, info.label)
+                repo.saveDevice(targetUrl, info.label)
+                recomputeDiag()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e // M1: cancellation must propagate, or Stop/close never takes effect
             } catch (e: Exception) {
+                if (connectSeq != mySeq || normUrl(bridgeUrl) != targetNorm) return@launch
                 appendDevice("error", describeBridgeFailure(e))
                 deviceStatusText = "真机：连接失败"
                 deviceStatusLevel = "err"
@@ -132,30 +154,35 @@ import kotlinx.serialization.json.put
     }
 
     fun StudioState.pingDevice() {
+        val targetNorm = normUrl(bridgeUrl)
         applyBridgeConfig()
         scope.launch {
             try {
-                val ms = bridge.ping()
+                val ms = withContext(Dispatchers.Default) { bridge.ping() }
+                if (normUrl(bridgeUrl) != targetNorm) return@launch
                 appendDevice("ok", "Ping 正常（${ms}ms）")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e // M1: cancellation must propagate, or Stop/close never takes effect
             } catch (e: Exception) {
-                appendDevice("error", "Ping 失败：${e.message}")
+                if (normUrl(bridgeUrl) != targetNorm) return@launch
+                appendDevice("error", "Ping 失败：${safeErrorMessage(e)}")
             }
         }
     }
 
     fun StudioState.dumpDeviceUi() {
+        val targetNorm = normUrl(bridgeUrl)
         applyBridgeConfig()
         scope.launch {
             try {
-                val text = bridge.uiDumpText(120, 20)
-                deviceLog = emptyList()
-                text.split('\n').take(80).forEach { appendDevice("debug", it) }
+                val text = withContext(Dispatchers.Default) { bridge.uiDumpText(120, 20) }
+                if (normUrl(bridgeUrl) != targetNorm) return@launch
+                deviceLog = text.split('\n').take(80).map { line -> LogEntry("debug", line, 0) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e // M1: cancellation must propagate, or Stop/close never takes effect
             } catch (e: Exception) {
-                appendDevice("error", "取界面树失败：${e.message}")
+                if (normUrl(bridgeUrl) != targetNorm) return@launch
+                appendDevice("error", "取界面树失败：${safeErrorMessage(e)}")
             }
         }
     }
@@ -163,126 +190,78 @@ import kotlinx.serialization.json.put
     /** 读取真机 MCP 的 tools/list，把可用工具名显示在真机页；只读，不执行任何脚本。 */
 
     /**
-     * 从 ui_dump 里挑出可操作控件。相比旧版：
-     *  - 不再强制「clickable」——很多可点区域的可点标记在父节点上，子节点只有 text/desc；
-     *  - 补齐 desc（兼容 desc / contentDescription / description 三种键）；
-     *  - 放宽文本长度与数量上限（12 → 30，节点遍历 300 → 800），避免「识别到的节点非常少」。
-     * 动作类文案排前面，底部导航排后面。
+     * 从 ui_dump（含 ui_find 补充节点）里挑出可操作控件：
+     *  - 保留原始 text/desc（不做 trim，避免吃掉如 `"国家补贴×超级补贴, "` 的尾随空格导致精确匹配失败）；
+     *  - 补齐 desc（兼容 desc / contentDescription / description）；
+     *  - 通过祖先/子孙可点击关系，把「文字在子节点、可点在父/祖父容器 (`compass("p2")`) 或子容器」的节点全部纳入；
+     *  - 放宽长度与数量上限，避免复杂电商页遗漏大量入口。
      */
     internal fun StudioState.extractAutoCandidates(dump: JsonObject?): List<AutoCand> {
         if (dump == null) return emptyList()
+        val parsed = parseLayoutNodes(dump)
         val out = LinkedHashMap<String, AutoCand>()
-        // 记录每个候选是否可点击，供 score() 区分「弹层关闭按钮」和「底部导航栏返回」
         val clickableFlags = HashMap<String, Boolean>()
         val action = Regex("^(去|立即|马上|点击|继续|领取|签到|逛|看|完成|打开|搜索|查|抢|报名|参与|做任务|浏览|查看|领|抽|兑|换|下载|安装|开启|授权|同意)")
-        val taskWords = Regex("(签到|领取|去完成|做任务|浏览|逛|看视频|赚|开宝箱|抽奖|参与|报名|抢|领券|领豆|金币|奖励|打卡|任务|福利|红包|优惠)")
-        // 底部固定导航词：只有在「不可点」时才降权（底部导航栏的文字往往是不可点的 TextView 子节点，
-        // 真正可点的是外层 FrameLayout 没有文案；而弹层上的「关闭」「返回」是 clickable=true 的按钮，
-        // 不应该被压到 -1 分而丢弃）。
-        val navOnlyWhenNotClickable = setOf(
-            "首页", "推荐", "关注", "我的", "购物车", "消息", "分类", "二手", "爱车",
-            "看病买药", "国家补贴", "大牌奥莱", "秒杀", "医药健康", "家电家居", "京东宠物",
-            "直播", "更多"
-        )
-        // 「返回」「关闭」在导航栏上是 not-clickable 文字节点，可以降权；
-        // 但在弹层/对话框里是 clickable 按钮，必须保留（score >= 0）。
+        val taskWords = Regex("(签到|领取|去完成|做任务|浏览|逛|看视频|赚|开宝箱|抽奖|参与|报名|抢|领券|领豆|金币|奖励|打卡|任务|福利|红包|优惠|补贴)")
+        // 只对纯底部固定导航词在「完全不可点（含父/子容器也不可点）」时降权；不再误杀「国家补贴」「秒杀」等活动入口
+        val navOnlyWhenNotClickable = setOf("首页", "推荐", "关注", "我的", "购物车", "消息", "分类")
         val dismissWords = setOf("返回", "关闭", "取消", "暂不", "以后再说", "跳过")
-        fun score(v: String, clickable: Boolean): Int {
-            // 纯导航词且不可点：直接丢弃（底部导航 tab 文字）
-            if (v in navOnlyWhenNotClickable && !clickable) return -1
-            // 关闭/取消类词：可点时保留（弹层操作按钮）；不可点时丢弃（装饰文字）
-            if (v in dismissWords && !clickable) return -1
-            var s = if (clickable) 1 else 0
-            if (taskWords.containsMatchIn(v)) s += 3
-            if (action.containsMatchIn(v)) s += 2
+        fun score(v: String, effClickable: Boolean, selfClickable: Boolean): Int {
+            val clean = v.trim()
+            if (clean in navOnlyWhenNotClickable && !selfClickable) return -1
+            if (clean in dismissWords && !selfClickable) return -1
+            var s = when {
+                selfClickable -> 2
+                effClickable -> 1
+                else -> 0
+            }
+            if (taskWords.containsMatchIn(clean)) s += 3
+            if (action.containsMatchIn(clean)) s += 2
             return s
         }
-        // dump 有两个来源：
-        //   visibleOnly=true  → 节点数通常远小于 400，DFS 顺序不会截断弹层节点
-        //   visibleOnly=false → 节点数可能达到 400（设备端硬上限），此时 DFS 靠后的弹层节点
-        //                       有被截断的风险。检测到截断标记时，优先从 clickable 节点里补全。
-        val isTruncated = (dump["truncated"] as? JsonPrimitive)?.booleanOrNull == true
-        var seen = 0
-        fun walk(el: JsonElement?) {
-            if (seen >= 800 || out.size >= 200) return
-            when (el) {
-                is JsonObject -> {
-                    seen++
-                    val clickable = (el["clickable"] as? JsonPrimitive)?.booleanOrNull == true ||
-                        (el["clickable"] as? JsonPrimitive)?.contentOrNull == "true"
-                    val visible = (el["visibleToUser"] as? JsonPrimitive)?.booleanOrNull != false &&
-                        (el["visible"] as? JsonPrimitive)?.booleanOrNull != false
-                    if (visible) {
-                        val text = (el["text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-                        val desc = (el["desc"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-                            .ifEmpty { (el["contentDescription"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
-                            .ifEmpty { (el["description"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
-                        val label = text.ifEmpty { desc }
-                        // 有文案才收；可点或带任务/动作词的非可点节点也收（点父节点多半能触发）
-                        val worth = clickable || taskWords.containsMatchIn(label) || action.containsMatchIn(label)
-                        if (label.isNotEmpty() && label.length <= 40 && !out.containsKey(label) && worth) {
-                            out[label] = AutoCand(if (text.isNotEmpty()) "text" else "desc", label)
-                            clickableFlags[label] = clickable
-                        }
-                    }
-                    el.values.forEach(::walk)
-                }
-                is JsonArray -> el.forEach(::walk)
-                else -> Unit
-            }
-        }
-        walk(dump)
 
-        // 截断补偿：dump 被设备端截断时（visibleOnly=false 且节点数 = 400），
-        // 节点树末尾（深层/靠后的子树）的 clickable 节点可能丢失。
-        // 此时再从 dump 的顶层 nodes 数组里做一次「宽松 DFS」：
-        // 跳过 seen 限制，只收 clickable=true 且有文案的节点，作为安全网补入 out。
-        if (isTruncated) {
-            fun walkClickable(el: JsonElement?) {
-                if (out.size >= 200) return
-                when (el) {
-                    is JsonObject -> {
-                        val clickable = (el["clickable"] as? JsonPrimitive)?.booleanOrNull == true ||
-                            (el["clickable"] as? JsonPrimitive)?.contentOrNull == "true"
-                        if (clickable) {
-                            val visible = (el["visibleToUser"] as? JsonPrimitive)?.booleanOrNull != false
-                            if (visible) {
-                                val text = (el["text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-                                val desc = (el["desc"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-                                    .ifEmpty { (el["contentDescription"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
-                                    .ifEmpty { (el["description"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty() }
-                                val label = text.ifEmpty { desc }
-                                if (label.isNotEmpty() && label.length <= 40 && !out.containsKey(label)) {
-                                    out[label] = AutoCand(if (text.isNotEmpty()) "text" else "desc", label)
-                                    clickableFlags[label] = true
-                                }
-                            }
-                        }
-                        el.values.forEach(::walkClickable)
-                    }
-                    is JsonArray -> el.forEach(::walkClickable)
-                    else -> Unit
-                }
+        for (n in parsed) {
+            if (out.size >= 200) break
+            val rawText = n.text.takeIf { it.isNotBlank() }.orEmpty()
+            val rawDesc = n.desc.takeIf { it.isNotBlank() }.orEmpty()
+            val label = rawText.ifEmpty { rawDesc }
+            if (label.isEmpty() || label.length > 60) continue
+            val clean = label.trim()
+            if (!n.clickable && (clean in navOnlyWhenNotClickable || clean in dismissWords)) continue
+            val effClick = n.effectiveClickable
+            val worth = effClick || taskWords.containsMatchIn(clean) || action.containsMatchIn(clean) || clean.length <= 24
+            if (worth && !out.containsKey(label)) {
+                out[label] = AutoCand(if (rawText.isNotEmpty()) "text" else "desc", label)
+                clickableFlags[label] = effClick
             }
-            walkClickable(dump)
         }
 
         val ranked = out.values
-            .map { it to score(it.value, clickableFlags[it.value] == true) }
+            .map { cand ->
+                val eff = clickableFlags[cand.value] == true
+                val self = parsed.any { (it.text == cand.value || it.desc == cand.value) && it.clickable }
+                cand to score(cand.value, eff, self)
+            }
             .filter { it.second >= 0 }
             .sortedWith(compareByDescending<Pair<AutoCand, Int>> { it.second }.thenBy { it.first.value.length })
             .map { it.first }
         return (if (ranked.isNotEmpty()) ranked else out.values.toList()).take(200)
     }
 
-    /**
-     * 把 ui_dump(json) 递归解析成带层级的 [LayoutNode] 列表：每行类名 + text/desc/id + bounds。
-     * 兼容多种字段名与 bounds 结构（字符串 `[l,t][r,b]` / 对象 / 数组），供「可点击的 layouts」使用。
-     */
+    /** 读取非空字符串并做 trim（仅用于数值/类名/id 等结构字段）。 */
     private fun jsonStr(el: JsonObject, vararg keys: String): String {
         for (k in keys) {
             val s = (el[k] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
             if (s.isNotEmpty()) return s
+        }
+        return ""
+    }
+
+    /** 读取原始文本/描述（不 trim 尾随空格，如 `"国家补贴×超级补贴, "`，避免精确选择器失效）。 */
+    private fun jsonRawStr(el: JsonObject, vararg keys: String): String {
+        for (k in keys) {
+            val s = (el[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            if (s.isNotBlank()) return s
         }
         return ""
     }
@@ -321,48 +300,232 @@ import kotlinx.serialization.json.put
     }
 
     /**
-     * 阶段 3 展示的候选：可定位节点、可点优先、按屏幕位置排序。
-     * 同一文案 + 同一位置是父子节点重复，只保留一条；同名但位置不同的按钮全部保留，
-     * 由 UI 用 #序号 区分（不能按 label 直接去重，否则会隐藏真正可点的那个）。
+     * 阶段 3 展示的候选：可定位节点，按「自身可点 > 父可点(pN) > 子可点 > 仅文本」再按屏幕位置排序。
+     * 同一文案 + 同一位置只保留一条；同名但位置不同的按钮全部保留，由 UI 用 #序号 区分。
      */
     internal fun stepCandidateNodes(nodes: List<LayoutNode>): List<LayoutNode> =
         nodes.filter { it.locatable }
-            .sortedWith(compareByDescending<LayoutNode> { it.clickable }.thenBy { it.top })
+            .sortedWith(
+                compareByDescending<LayoutNode> {
+                    when {
+                        it.clickable -> 3
+                        it.clickableAncestorSteps > 0 -> 2
+                        it.clickableDescendant -> 1
+                        else -> 0
+                    }
+                }.thenBy { it.top }.thenBy { it.left }
+            )
             .distinctBy { listOf(it.text, it.desc, it.left, it.top, it.right, it.bottom) }
 
-    /** 递归解析 ui_dump(json)；children/nodes 视为下一层，其余对象同层兜底。 */
-    internal fun parseLayoutNodes(dump: JsonObject?): List<LayoutNode> {
-        if (dump == null) return emptyList()
-        val out = ArrayList<LayoutNode>()
-        fun collect(el: JsonElement?, depth: Int) {
-            if (out.size >= 800) return
-            when (el) {
-                is JsonObject -> {
-                    val text = jsonStr(el, "text")
-                    val desc = jsonStr(el, "desc", "contentDescription", "description")
-                    val id = jsonStr(el, "resourceId", "id", "viewId")
-                    val cls = jsonStr(el, "className", "class")
-                    val clickable = jsonBool(el, "clickable")
-                    val bounds = parseBounds(el)
-                    if (text.isNotEmpty() || desc.isNotEmpty() || id.isNotEmpty()) {
-                        out += LayoutNode(
-                            depth = depth, className = cls, text = text, desc = desc, id = id,
-                            clickable = clickable,
-                            left = bounds[0], top = bounds[1], right = bounds[2], bottom = bounds[3]
-                        )
-                    }
-                    val kids = el["children"] ?: el["nodes"]
-                    if (kids != null) {
-                        collect(kids, depth + 1)
-                    } else {
-                        el.forEach { (k, v) -> if (k != "children" && k != "nodes") collect(v, depth) }
-                    }
-                }
-                is JsonArray -> el.forEach { collect(it, depth) }
-                else -> Unit
+    /**
+     * 解析 ui_dump(json)（兼容扁平 nodes 数组与递归 children 树），并合并 `supplementNodes`
+     *（来自 `ui_find` 补充扫描的漏网节点）：
+     *  - 保留所有中间空容器的 depth 栈，精确算出每个节点的 `clickableAncestorSteps`（即 `compass("pN")`）
+     *    与 `clickableDescendant`（子树是否含可点击容器）；
+     *  - 保留原始 `text`/`desc` 不 trim，防止丢失尾随空格。
+     */
+    internal fun parseLayoutNodes(dump: JsonObject?): List<LayoutNode> =
+        parseLayoutNodesInternal(dump, keepEmptyContainers = false)
+
+    /**
+     * 解析全量布局范围节点（保留所有带有效 bounds 的容器与叶子节点，不丢弃无文案容器），
+     * 供 AutoJs6 风格的「布局范围分析」一格一格叠加绘制与多层穿透点选。
+     */
+    internal fun parseAllBoundsNodes(dump: JsonObject?): List<LayoutNode> =
+        parseLayoutNodesInternal(dump, keepEmptyContainers = true)
+
+    /** 从节点 bounds 推算设备像素尺寸（兜底 1080×2376），用于布局范围框与截屏精确对齐。 */
+    internal fun inferScreenSize(nodes: List<LayoutNode>, fallbackW: Int = 1080, fallbackH: Int = 2376): Pair<Int, Int> {
+        var maxR = 0
+        var maxB = 0
+        // 优先取根容器（depth <= 2）的尺寸，避免横滑列表超出屏幕宽度的子项拉偏屏幕宽
+        val roots = nodes.filter { it.depth <= 2 && it.left == 0 && it.top == 0 && it.right in 320..3000 && it.bottom in 480..4000 }
+        if (roots.isNotEmpty()) {
+            maxR = roots.maxOf { it.right }
+            maxB = roots.maxOf { it.bottom }
+        } else {
+            nodes.forEach { n ->
+                if (n.right in 320..2200) maxR = maxOf(maxR, n.right)
+                if (n.bottom in 480..3600) maxB = maxOf(maxB, n.bottom)
             }
         }
-        collect(dump, 0)
+        return (if (maxR >= 320) maxR else fallbackW) to (if (maxB >= 480) maxB else fallbackH)
+    }
+
+    private fun parseLayoutNodesInternal(dump: JsonObject?, keepEmptyContainers: Boolean): List<LayoutNode> {
+        if (dump == null) return emptyList()
+        val out = ArrayList<LayoutNode>()
+
+        val flatNodes = dump["nodes"] as? JsonArray
+        val isFlatDump = flatNodes != null && flatNodes.isNotEmpty() &&
+            flatNodes.all { it is JsonObject && it["children"] == null }
+        if (isFlatDump) {
+            data class RawEntry(
+                val depth: Int,
+                val cls: String,
+                val text: String,
+                val desc: String,
+                val id: String,
+                val clickable: Boolean,
+                val bounds: IntArray,
+                var clickableAncestorSteps: Int = -1,
+                var clickableDescendant: Boolean = false
+            )
+
+            val entries = flatNodes.map { el ->
+                val obj = el as JsonObject
+                val depth = (obj["depth"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val click = jsonBool(obj, "clickable")
+                RawEntry(
+                    depth = depth,
+                    cls = jsonStr(obj, "className", "class"),
+                    text = jsonRawStr(obj, "text"),
+                    desc = jsonRawStr(obj, "desc", "contentDescription", "description"),
+                    id = jsonStr(obj, "resourceId", "id", "viewId"),
+                    clickable = click,
+                    bounds = parseBounds(obj),
+                    clickableAncestorSteps = if (click) 0 else -1
+                )
+            }
+
+            // 先序遍历利用 depth 栈回溯父链，计算向上最近 clickable 祖先步数与向下 clickable 子孙标记
+            val stack = ArrayList<Int>()
+            for (i in entries.indices) {
+                val cur = entries[i]
+                while (stack.isNotEmpty() && entries[stack.last()].depth >= cur.depth) {
+                    stack.removeAt(stack.lastIndex)
+                }
+                if (!cur.clickable) {
+                    var steps = 1
+                    for (sIdx in stack.lastIndex downTo 0) {
+                        if (entries[stack[sIdx]].clickable) {
+                            cur.clickableAncestorSteps = steps
+                            break
+                        }
+                        steps++
+                    }
+                } else {
+                    for (ancIdx in stack) {
+                        entries[ancIdx].clickableDescendant = true
+                    }
+                }
+                stack.add(i)
+            }
+
+            for (e in entries) {
+                if (out.size >= 800) break
+                val hasValidBounds = e.bounds[2] > e.bounds[0] && e.bounds[3] > e.bounds[1]
+                val hasMeta = e.text.isNotEmpty() || e.desc.isNotEmpty() || e.id.isNotEmpty()
+                if (hasMeta || (keepEmptyContainers && hasValidBounds)) {
+                    out += LayoutNode(
+                        depth = e.depth,
+                        className = e.cls,
+                        text = e.text,
+                        desc = e.desc,
+                        id = e.id,
+                        clickable = e.clickable,
+                        left = e.bounds[0],
+                        top = e.bounds[1],
+                        right = e.bounds[2],
+                        bottom = e.bounds[3],
+                        clickableAncestorSteps = e.clickableAncestorSteps,
+                        clickableDescendant = e.clickableDescendant
+                    )
+                }
+            }
+        } else {
+            fun collect(el: JsonElement?, depth: Int, ancClickable: List<Boolean>): Boolean {
+                if (out.size >= 800) return false
+                when (el) {
+                    is JsonObject -> {
+                        val text = jsonRawStr(el, "text")
+                        val desc = jsonRawStr(el, "desc", "contentDescription", "description")
+                        val id = jsonStr(el, "resourceId", "id", "viewId")
+                        val cls = jsonStr(el, "className", "class")
+                        val clickable = jsonBool(el, "clickable")
+                        val bounds = parseBounds(el)
+                        val ancSteps = if (clickable) 0 else {
+                            val idx = ancClickable.indexOfLast { it }
+                            if (idx >= 0) ancClickable.size - idx else -1
+                        }
+                        val nextAnc = ancClickable + clickable
+                        val insertPos = out.size
+                        val hasValidBounds = bounds[2] > bounds[0] && bounds[3] > bounds[1]
+                        val keep = (text.isNotEmpty() || desc.isNotEmpty() || id.isNotEmpty()) ||
+                            (keepEmptyContainers && hasValidBounds)
+                        if (keep) {
+                            out += LayoutNode(
+                                depth = depth, className = cls, text = text, desc = desc, id = id,
+                                clickable = clickable,
+                                left = bounds[0], top = bounds[1], right = bounds[2], bottom = bounds[3],
+                                clickableAncestorSteps = ancSteps,
+                                clickableDescendant = false
+                            )
+                        }
+                        var childHasClickable = false
+                        val kids = el["children"] ?: el["nodes"]
+                        if (kids != null) {
+                            childHasClickable = collect(kids, depth + 1, nextAnc)
+                        } else {
+                            el.forEach { (k, v) ->
+                                if (k != "children" && k != "nodes" && k != "supplementNodes") {
+                                    if (collect(v, depth, nextAnc)) childHasClickable = true
+                                }
+                            }
+                        }
+                        if (keep && childHasClickable && insertPos < out.size) {
+                            out[insertPos] = out[insertPos].copy(clickableDescendant = true)
+                        }
+                        return clickable || childHasClickable
+                    }
+                    is JsonArray -> {
+                        var anyClick = false
+                        el.forEach { if (collect(it, depth, ancClickable)) anyClick = true }
+                        return anyClick
+                    }
+                    else -> return false
+                }
+            }
+            collect(dump, 0, emptyList())
+        }
+
+        // 合并 ui_find 补充扫描到的漏网节点
+        val extra = dump["supplementNodes"] as? JsonArray
+        if (extra != null && extra.isNotEmpty()) {
+            val seen = HashSet<String>(out.size * 2)
+            out.forEach { n ->
+                seen += "${n.text}\u0000${n.desc}\u0000${n.left},${n.top},${n.right},${n.bottom}"
+            }
+            for (el in extra) {
+                if (out.size >= 1000) break
+                val obj = el as? JsonObject ?: continue
+                val text = jsonRawStr(obj, "text")
+                val desc = jsonRawStr(obj, "desc", "contentDescription", "description")
+                val id = jsonStr(obj, "resourceId", "id", "viewId")
+                if (text.isEmpty() && desc.isEmpty() && id.isEmpty()) continue
+                val bounds = parseBounds(obj)
+                val validBounds = bounds[2] > bounds[0] && bounds[3] > bounds[1] && bounds[2] > 0 && bounds[3] > 0
+                if (!validBounds) continue
+                val key = "$text\u0000$desc\u0000${bounds[0]},${bounds[1]},${bounds[2]},${bounds[3]}"
+                if (!seen.add(key)) continue
+                val click = jsonBool(obj, "clickable")
+                val depth = (obj["depth"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                out += LayoutNode(
+                    depth = depth,
+                    className = jsonStr(obj, "className", "class"),
+                    text = text,
+                    desc = desc,
+                    id = id,
+                    clickable = click,
+                    left = bounds[0],
+                    top = bounds[1],
+                    right = bounds[2],
+                    bottom = bounds[3],
+                    clickableAncestorSteps = if (click) 0 else -1
+                )
+            }
+        }
+
         return out
     }
 
@@ -372,7 +535,11 @@ import kotlinx.serialization.json.put
             buildString {
                 repeat(n.depth.coerceAtMost(20)) { append("  ") }
                 append(n.shortClass)
-                if (n.clickable) append(" ●")
+                when {
+                    n.clickable -> append(" ●")
+                    n.compassPath.isNotEmpty() -> append(" ↑").append(n.compassPath)
+                    n.clickableDescendant -> append(" ↓子可点")
+                }
                 if (n.text.isNotEmpty()) append(" text=\"").append(n.text).append('"')
                 if (n.desc.isNotEmpty()) append(" desc=\"").append(n.desc).append('"')
                 if (n.id.isNotEmpty()) append(" id=").append(n.id.substringAfterLast('/'))

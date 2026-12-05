@@ -1,31 +1,15 @@
 package com.autojs6.studio.ui
 
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.offset
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Icon
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,19 +17,43 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,21 +61,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.autojs6.studio.diagnose.Level
 import com.autojs6.studio.model.Scope
 import com.autojs6.studio.platform.systemBarPadding
 import com.autojs6.studio.ui.canvas.CanvasPanel
 import com.autojs6.studio.ui.components.Badge
+import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.SectionTabs
 import com.autojs6.studio.ui.components.badgeKindOf
-import com.autojs6.studio.ui.fields.InlineField
 import com.autojs6.studio.ui.fields.LocalTextFocusTracker
 import com.autojs6.studio.ui.fields.trackTextFocus
 import com.autojs6.studio.ui.palette.PalettePanel
-import com.autojs6.studio.ui.currentStudioStyle
 import com.autojs6.studio.ui.panes.CodePane
 import com.autojs6.studio.ui.panes.DevicePane
 import com.autojs6.studio.ui.panes.DiagPane
@@ -85,16 +99,27 @@ fun StudioApp(state: StudioState) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StudioAppContent(state: StudioState) {
-    val project = state.repo.current
-    val selected = state.repo.selectedId
-    val scope = state.repo.currentScope
+    var mobilePaletteSheetOpen by remember { mutableStateOf(false) }
+
+    // 兼容外部触发切换到 PALETTE（例如空画布引导卡「点下方的积木」）
+    LaunchedEffect(state.mobileSheet) {
+        if (state.mobileSheet == MobileSheet.PALETTE) {
+            mobilePaletteSheetOpen = true
+            state.mobileSheet = MobileSheet.CANVAS
+        }
+    }
 
     Column(
-        Modifier.fillMaxSize().background(Palette.bg).systemBarPadding().studioShortcuts(state)
+        Modifier
+            .fillMaxSize()
+            .background(Palette.bg)
+            .systemBarPadding()
+            .studioShortcuts(state)
     ) {
-        // 分步搭建全屏页：隐藏 TopBar、标签栏、画布和积木库，只保留搭建流程。
+        // 分步搭建全屏页：隐藏顶栏和主工作区，专注流程本身
         if (state.stepFullscreen && state.deviceTab == "guide") {
             StepGuideScreen(
                 state,
@@ -102,59 +127,121 @@ private fun StudioAppContent(state: StudioState) {
                 onExit = { state.exitStepFullscreen() }
             )
         } else {
-        TopBar(state)
+            TopBar(state)
 
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val wide = maxWidth >= 900.dp
-            if (wide) {
-                Column(Modifier.fillMaxSize()) {
-                    if (state.pane == Pane.DEVICE && state.deviceTab == "guide") GuideStatusBar(state)
-                    Row(Modifier.weight(1f).fillMaxWidth()) {
-                        PaletteColumn(state, Modifier.width(228.dp).fillMaxHeight(), wideLayout = true)
-                        CanvasColumn(state, Modifier.weight(1f).fillMaxHeight(), wideLayout = true)
-                        PaneColumn(state, Modifier.width(420.dp).fillMaxHeight())
+                val wide = maxWidth >= 900.dp
+                if (wide) {
+                    Column(Modifier.fillMaxSize()) {
+                        if (state.pane == Pane.DEVICE && state.deviceTab == "guide") {
+                            GuideStatusBar(state)
+                        }
+                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                            PaletteColumn(state, Modifier.width(248.dp).fillMaxHeight(), wideLayout = true)
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.borderSoft))
+                            CanvasColumn(state, Modifier.weight(1f).fillMaxHeight(), wideLayout = true)
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.borderSoft))
+                            PaneColumn(state, Modifier.width(412.dp).fillMaxHeight())
+                        }
                     }
-                }
-            } else {
-                // Phone layout: the canvas is the primary view; palette and panes become
-                // switchable sheets so nothing gets squeezed off-screen.
-                Column(Modifier.fillMaxSize()) {
-                    PhoneyTabs(state)
-                    // 分步搭建的状态条固定在 TopBar 下方：阶段内容/候选列表再长也不会把反馈滑走。
-                    if (state.mobileSheet == MobileSheet.DEVICE && state.deviceTab == "guide") GuideStatusBar(state)
-                    when (state.mobileSheet) {
-                        MobileSheet.DEVICE -> {
-                            // 「引导生成」：直接展示真机/引导页（不再藏在「面板」的子标签里）
-                            Box(Modifier.weight(1f)) {
-                                DevicePane(state, Modifier.fillMaxSize())
+                } else {
+                    // 手机/窄屏布局：底部导航栏单手切换；画布占满全屏，右下角悬浮「+ 积木」唤起底部抽屉。
+                    Column(Modifier.fillMaxSize()) {
+                        if (state.mobileSheet == MobileSheet.DEVICE && state.deviceTab == "guide") {
+                            GuideStatusBar(state)
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when (state.mobileSheet) {
+                                MobileSheet.DEVICE -> {
+                                    DevicePane(state, Modifier.fillMaxSize())
+                                }
+                                MobileSheet.PANE -> {
+                                    if (state.pane == Pane.DEVICE) state.showPane(Pane.RUN)
+                                    PaneColumn(state, Modifier.fillMaxSize(), showDeviceTab = false)
+                                }
+                                else -> {
+                                    CanvasColumn(
+                                        state,
+                                        Modifier.fillMaxSize(),
+                                        wideLayout = false,
+                                        onOpenPalette = { mobilePaletteSheetOpen = true }
+                                    )
+                                    // 悬浮「+ 添加积木」按钮：画布全屏呼吸，需要加积木时随手呼出
+                                    Surface(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 16.dp, bottom = 16.dp),
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Palette.accent,
+                                        shadowElevation = 6.dp
+                                    ) {
+                                        Row(
+                                            Modifier
+                                                .clickable { mobilePaletteSheetOpen = true }
+                                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Add,
+                                                contentDescription = null,
+                                                tint = Palette.onAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                "添加积木",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Palette.onAccent
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
-                        MobileSheet.PANE -> {
-                            Box(Modifier.weight(1f)) {
-                                // 手机端「面板」不再重复出现「真机」子标签（已提升为同级「引导生成」）。
-                                // 但 pane 可能仍停在 DEVICE（点过「引导生成」/「去真机页」后保留），
-                                // 此时页签无高亮、内容区却渲染出带三个子标签的 DevicePane——残留。
-                                // 进入「面板」分栏时把 pane 回落到「运行」，保持页签与内容一致。
-                                if (state.pane == Pane.DEVICE) state.showPane(Pane.RUN)
-                                PaneColumn(state, Modifier.fillMaxSize(), showDeviceTab = false)
-                            }
-                        }
-                        else -> {
-                            // 手机：画布 + 积木 上下分栏，同时可见，不再来回切
-                            Column(Modifier.weight(1f)) {
-                                CanvasColumn(state, Modifier.weight(0.55f).fillMaxWidth())
-                                Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
-                                PaletteColumn(state, Modifier.weight(0.45f).fillMaxWidth())
+                        MobileBottomBar(state)
+                    }
+
+                    if (mobilePaletteSheetOpen) {
+                        ModalBottomSheet(
+                            onDismissRequest = { mobilePaletteSheetOpen = false },
+                            containerColor = Palette.panel
+                        ) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 380.dp, max = 560.dp)
+                            ) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "添加积木",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Palette.text,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SmallButton("完成") { mobilePaletteSheetOpen = false }
+                                }
+                                PaletteColumn(
+                                    state = state,
+                                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = 44.dp),
+                                    wideLayout = false,
+                                    onBlockAdded = { state.toast("已添加积木到画布") }
+                                )
                             }
                         }
                     }
                 }
             }
         }
-        }
     }
 
-    // ---- overlays ----
+    // ---- 弹层与全局浮层 ----
     when (state.overlay) {
         Overlay.PICKER -> PickerOverlay(state)
         Overlay.AUDIT -> AuditOverlay(state)
@@ -164,8 +251,6 @@ private fun StudioAppContent(state: StudioState) {
         Overlay.NONE -> Unit
     }
 
-    // These two are driven by their own flags so they can be reopened without going through
-    // the tool overlay slot (the guide appears over everything on first run).
     if (state.showTemplatePicker) TemplateOverlay(state)
     if (state.showGuide) GuideOverlay(state)
     if (state.showNewProjectConfirm) NewProjectConfirm(state)
@@ -173,12 +258,13 @@ private fun StudioAppContent(state: StudioState) {
     if (state.stepPreviewOpen) StepPreviewDialog(state)
     if (state.stepReplaceConfirmOpen) StepReplaceConfirm(state)
     if (state.stepErrorDialog.isNotBlank()) StepErrorDialog(state)
+    if (state.deviceScriptsDialogOpen) com.autojs6.studio.ui.panes.DeviceScriptsDialog(state)
 
     DragGhost(state)
     ToastHost(state)
 }
 
-/** Chip that follows the pointer while a palette block is dragged onto the canvas. */
+/** 拖拽积木时的轻量跟随标签。 */
 @Composable
 private fun DragGhost(state: StudioState) {
     val drag = state.paletteDrag
@@ -187,128 +273,177 @@ private fun DragGhost(state: StudioState) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val p = drag.pointer
     val ok = drag.target != null
-    Text(
-        com.autojs6.studio.catalog.Catalog.cleanName(def) + if (ok) "" else "  （拖到画布上）",
-        fontSize = 11.5.sp,
-        color = if (ok) Palette.onAccent else Palette.text,
-        modifier = Modifier
-            .offset(with(density) { (p.x + 12f).toDp() }, with(density) { (p.y + 8f).toDp() })
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (ok) Palette.accent else Palette.panelAlt)
-            .border(1.dp, if (ok) Palette.accent else Palette.border, RoundedCornerShape(7.dp))
-            .padding(horizontal = 10.dp, vertical = 5.dp)
-    )
+    Surface(
+        modifier = Modifier.offset(
+            with(density) { (p.x + 12f).toDp() },
+            with(density) { (p.y + 8f).toDp() }
+        ),
+        shape = RoundedCornerShape(8.dp),
+        color = if (ok) Palette.accent else Palette.card,
+        border = BorderStroke(1.dp, if (ok) Palette.accent else Palette.border),
+        shadowElevation = 6.dp
+    ) {
+        Text(
+            com.autojs6.studio.catalog.Catalog.cleanName(def) + if (ok) "" else " · 拖到画布",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (ok) Palette.onAccent else Palette.text,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
 }
 
-/** 分步搭建的常驻状态条：固定在 TopBar 下方，不随阶段内容滚动。 */
 @Composable
 private fun GuideStatusBar(state: StudioState) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         StepStatusBar(state)
     }
 }
 
+/**
+ * 极简顶栏：
+ * - 宽屏：品牌标 + 无边框内联项目名 | 留白 | 真机状态 + 分步搭建 + 撤销/保存/更多 + 唯一主按钮「运行」
+ * - 窄屏：品牌标(带连接绿点) + 项目名 & 连接态 | 主按钮「运行」 + 撤销 + 更多
+ */
 @Composable
 private fun TopBar(state: StudioState) {
     val project = state.repo.current
     var name by remember(project.name) { mutableStateOf(project.name) }
 
-    BoxWithConstraints(
-        Modifier.fillMaxWidth()
-            .background(Palette.panel)
-            .border(width = 1.dp, color = Palette.borderSoft)
-    ) {
-        // 一屏只有一个主按钮。以前这里塞了 15 个同等权重的按钮，宽屏要横向滚动、窄屏要两行，
-        // 用户每次都得在按钮堆里找目标；其余动作全收进「更多」菜单（键盘快捷键不变）。
-        if (maxWidth < 820.dp) {
-            // 窄屏只留一行：标识（右下角小圆点表示真机状态）、项目名、撤销、更多、运行。
-            // 所有控件统一 36dp 高；撤销/更多是无边框图标按钮，不再是一排描边方块。
-            Row(
-                Modifier.fillMaxWidth().height(52.dp).padding(start = 10.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box {
-                    BrandMark()
-                    StatusDot(state.deviceStatusLevel, Modifier.align(Alignment.BottomEnd))
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    PlainNameField(name) { name = it; state.renameProject(it) }
-                    // 真机状态做成可点快捷入口：点一下直达「引导生成 → 连接」页，
-                    // 免去用户看到「未连接」后自己去翻菜单找连接入口。
-                    Text(
-                        state.deviceStatusText,
-                        fontSize = 10.sp,
-                        color = Palette.accent,
-                        maxLines = 1,
-                        modifier = Modifier.clickable { state.openDeviceConnection() }
-                            .padding(vertical = 1.dp)
-                    )
-                }
-                HomeRound(state)
-                QuietTextAction("撤销") { state.undo() }
-                MoreMenu(state)
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BrandMark()
-                Spacer(Modifier.width(9.dp))
-                Column {
-                    Text("AutoJs6 Studio", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                    Text("可视化积木脚本", fontSize = 9.5.sp, color = Palette.textDim)
-                }
-                Spacer(Modifier.width(14.dp))
-                InlineField(
-                    value = name,
-                    onValueChange = { name = it; state.renameProject(it) },
-                    placeholder = "项目名称",
-                    modifier = Modifier.width(200.dp)
-                )
-                Spacer(Modifier.width(12.dp))
-                // 一键上手主页常驻入口：icon+文字，回到快速开始整页（随时可再进，不藏进 ⋯）
-                HomeEntry(state)
-                Spacer(Modifier.width(14.dp))
-                // 宽屏：常用动作直接摆在顶栏，按「文件 | 检查 | 项目」分组，组间一条细竖线。
-                // 只在 ≥ 1200dp 时全部展开；中等宽度只放文件组，其余仍在 ⋯ 里。
-                if (this@BoxWithConstraints.maxWidth >= 1200.dp) {
-                    ToolbarGroup {
-                        ToolbarText("保存") { state.saveNow() }
-                        ToolbarText("导入") { if (state.beginnerMode) state.importProject() else state.importScript() }
-                        ToolbarText("导出 JS") { state.exportJs() }
+    Column(Modifier.fillMaxWidth().background(Palette.panel)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth < 820.dp) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box {
+                        BrandMark()
+                        StatusDot(state.deviceStatusLevel, Modifier.align(Alignment.BottomEnd))
                     }
-                    ToolbarDivider()
-                    ToolbarGroup {
-                        if (state.beginnerMode) {
-                            ToolbarText("检查问题") { state.showPane(Pane.DIAG) }
-                        } else {
-                            ToolbarText("测试") { state.runTests() }
-                            ToolbarText("诊断") { state.showPane(Pane.DIAG) }
-                            ToolbarText("体检") { state.openAudit() }
-                            ToolbarText("录制") { state.openRecorder() }
+                    Column(Modifier.weight(1f)) {
+                        PlainNameField(name) { name = it; state.renameProject(it) }
+                        Text(
+                            state.deviceStatusText,
+                            fontSize = 10.5.sp,
+                            color = when (state.deviceStatusLevel) {
+                                "ok" -> Palette.ok
+                                "err" -> Palette.err
+                                "warn", "run" -> Palette.accent
+                                else -> Palette.textDim
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable { state.openDeviceConnection() }
+                        )
+                    }
+                    RunPrimaryButton(state, compact = true)
+                    QuietTextAction("撤销") { state.undo() }
+                    MoreMenu(state)
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BrandMark()
+                    TitleNameField(
+                        value = name,
+                        onChange = { name = it; state.renameProject(it) },
+                        modifier = Modifier.widthIn(min = 140.dp, max = 260.dp)
+                    )
+                    Spacer(Modifier.weight(1f))
+
+                    // 真机状态胶囊（点击直达连接配置）
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { state.openDeviceConnection() }
+                    ) {
+                        Badge(state.deviceStatusText, badgeKindOf(state.deviceStatusLevel))
+                    }
+
+                    // 常用引导入口
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Palette.panelAlt,
+                        border = BorderStroke(1.dp, Palette.borderSoft)
+                    ) {
+                        Row(
+                            Modifier
+                                .height(34.dp)
+                                .clickable { state.openQuickStart() }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Home,
+                                contentDescription = null,
+                                tint = Palette.accent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                "快速开始",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Palette.text
+                            )
                         }
                     }
-                    ToolbarDivider()
-                    ToolbarGroup {
-                        ToolbarText("模板") { state.openTemplates() }
-                        ToolbarText("示例") { state.loadExample() }
-                    }
-                } else {
-                    ToolbarGroup {
-                        ToolbarText("保存") { state.saveNow() }
-                        ToolbarText("导出 JS") { state.exportJs() }
-                    }
+
+                    Box(Modifier.width(1.dp).height(20.dp).background(Palette.borderSoft))
+
+                    QuietTextAction("撤销") { state.undo() }
+                    QuietTextAction("保存") { state.saveNow() }
+                    MoreMenu(state)
+
+                    // 唯一视觉焦点主按钮：运行 / 停止
+                    RunPrimaryButton(state, compact = false)
                 }
-                Spacer(Modifier.weight(1f))
-                Box(Modifier.clickable { state.openDeviceConnection() }) {
-                    Badge(state.deviceStatusText, badgeKindOf(state.deviceStatusLevel))
-                }
-                Spacer(Modifier.width(10.dp))
-                QuietTextAction("撤销") { state.undo() }
-                MoreMenu(state)
             }
+        }
+        Divider()
+    }
+}
+
+@Composable
+private fun RunPrimaryButton(state: StudioState, compact: Boolean) {
+    val running = state.running
+    val bg = if (running) Palette.err else Palette.accent
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        shadowElevation = if (running) 0.dp else 2.dp
+    ) {
+        Row(
+            Modifier
+                .height(34.dp)
+                .clickable { if (running) state.stopRun() else state.run() }
+                .padding(horizontal = if (compact) 12.dp else 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = if (running) Icons.Filled.Close else Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = Palette.onAccent,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                if (running) "停止" else "运行",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.onAccent
+            )
         }
     }
 }
@@ -316,112 +451,68 @@ private fun TopBar(state: StudioState) {
 @Composable
 private fun BrandMark() {
     Box(
-        Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).background(Palette.accent),
-        contentAlignment = Alignment.Center
-    ) { Text("A6", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Palette.onAccent) }
-}
-
-/**
- * 顶栏常驻的「一键上手主页」入口（宽屏用文字版）：回到快速开始整页。
- * 用主题色描边胶囊，和「更多」形成一主一次。
- */
-@Composable
-private fun HomeEntry(state: StudioState) {
-    Box(
         Modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, Palette.accent.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
-            .clickable { state.openQuickStart() }
-            .padding(horizontal = 14.dp),
+            .size(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Palette.accent),
         contentAlignment = Alignment.Center
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("⌂", fontSize = 15.sp, color = Palette.accent)
-            Text("分步搭建", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent)
+        Text("A6", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.onAccent)
+    }
+}
+
+/** 桌面顶栏无框文档标题：平时干净如标题，聚焦时才显轻底色和细边框。 */
+@Composable
+private fun TitleNameField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(if (focused) Palette.codeBg else Color.Transparent)
+            .border(
+                width = if (focused) 1.dp else 0.dp,
+                color = if (focused) Palette.accent else Color.Transparent,
+                shape = shape
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        if (value.isEmpty()) {
+            Text("未命名项目", fontSize = 14.sp, color = Palette.textDim)
         }
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = TextStyle(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.text
+            ),
+            cursorBrush = SolidColor(Palette.accent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .trackTextFocus()
+                .onFocusChanged { focused = it.isFocused }
+        )
     }
 }
 
-/** 窄屏 / 手机的圆形主页图标按钮，同 36dp 高。 */
-@Composable
-private fun HomeRound(state: StudioState) {
-    Box(
-        Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, Palette.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-            .clickable { state.openQuickStart() },
-        contentAlignment = Alignment.Center
-    ) {
-        Text("⌂", fontSize = 18.sp, color = Palette.accent)
-    }
-}
-
-/**
- * Toolbar action in the same style as the pane tabs (代码 / 运行 / 测试 …): small rounded box with a
- * 1dp border, so every secondary button in the window reads as one family.
- */
-@Composable
-fun OutlinedChip(label: String, active: Boolean = false, large: Boolean = false, onClick: () -> Unit) {
-    Text(
-        label,
-        fontSize = if (large) 13.sp else 11.sp,
-        // The top bar is 56dp tall: there the label is darker so it stays readable at a glance.
-        color = if (active || large) Palette.text else Palette.textDim,
-        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-        modifier = Modifier
-            .clip(RoundedCornerShape(if (large) 7.dp else 5.dp))
-            .background(if (active) Palette.panelAlt else Palette.panel)
-            .border(1.dp, Palette.border, RoundedCornerShape(if (large) 7.dp else 5.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = if (large) 13.dp else 9.dp, vertical = if (large) 7.dp else 4.dp)
-    )
-}
-
-@Composable
-private fun ToolbarText(label: String, onClick: () -> Unit) = OutlinedChip(label, large = true, onClick = onClick)
-
-@Composable
-private fun ToolbarGroup(content: @Composable () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { content() }
-}
-
-@Composable
-private fun ToolbarDivider() {
-    Box(Modifier.padding(horizontal = 10.dp).width(1.dp).height(22.dp).background(Palette.border))
-}
-
-/** 顶栏的轻量文字按钮（撤销等）：不用图标，直接写中文，小白也认得出。 */
 @Composable
 private fun QuietTextAction(label: String, onClick: () -> Unit) {
     Box(
         Modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(34.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, fontSize = 13.sp, color = Palette.text)
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Palette.textDim)
     }
 }
 
-/** Borderless round icon button, same 36dp height as the run button. */
-@Composable
-private fun QuietAction(glyph: String, hint: String, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(glyph, fontSize = 17.sp, color = Palette.text)
-    }
-}
-
-/** Device connection state as a dot on the logo, instead of a separate badge row. */
 @Composable
 private fun StatusDot(level: String, modifier: Modifier = Modifier) {
     val c = when (level) {
@@ -431,90 +522,159 @@ private fun StatusDot(level: String, modifier: Modifier = Modifier) {
         else -> Palette.textDim
     }
     Box(
-        modifier.size(11.dp).clip(RoundedCornerShape(6.dp))
-            .background(Palette.panel).padding(2.dp)
-            .clip(RoundedCornerShape(4.dp)).background(c)
+        modifier
+            .size(11.dp)
+            .clip(CircleShape)
+            .background(Palette.panel)
+            .padding(2.dp)
+            .clip(CircleShape)
+            .background(c)
     )
 }
 
-/**
- * Project name that reads as a title until tapped (no box around it on the phone).
- * 改名走实时 save：实测失焦保存（onFocusChanged）在 Compose 焦点转移时不可靠，
- * 试过失焦+DisposableEffect 兜底仍丢数据；项目名很短，每字写盘的开销可忽略，可靠性优先。
- */
 @Composable
 private fun PlainNameField(value: String, onChange: (String) -> Unit) {
-    androidx.compose.foundation.text.BasicTextField(
+    BasicTextField(
         value = value,
         onValueChange = onChange,
         singleLine = true,
-        textStyle = androidx.compose.ui.text.TextStyle(
-            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text
+        textStyle = TextStyle(
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Palette.text
         ),
-        cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.accent),
+        cursorBrush = SolidColor(Palette.accent),
         modifier = Modifier.fillMaxWidth().trackTextFocus()
     )
 }
 
-/**
- * Everything that used to sit in the toolbar, grouped so the menu reads like a table of contents
- * instead of a button dump.
- *
- * 用 ModalBottomSheet 而非 DropdownMenu：DropdownMenu 是 SubcomposeLayout，内容不能加滚动容器
- * （放 LazyColumn 崩 intrinsic measurement，放 Column+verticalScroll 崩 infinity constraints，
- * 真机两次实测）。底部抽屉自带滚动区与高度约束，菜单项再多也不会被屏幕截断且能滑动。
- */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/** 兼容保留，保持公开签名不被破坏。 */
+@Composable
+fun OutlinedChip(label: String, active: Boolean = false, large: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(if (large) 8.dp else 6.dp)
+    Text(
+        label,
+        fontSize = if (large) 12.5.sp else 11.5.sp,
+        color = if (active) Palette.accent else Palette.text,
+        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+        modifier = Modifier
+            .clip(shape)
+            .background(if (active) Palette.accent.copy(alpha = 0.1f) else Palette.card)
+            .border(1.dp, if (active) Palette.accent.copy(alpha = 0.4f) else Palette.borderSoft, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (large) 12.dp else 9.dp, vertical = if (large) 6.dp else 4.dp)
+    )
+}
+
+/** 分组清晰的操作菜单抽屉（避免 DropdownMenu 在窄屏和滚动容器中崩溃）。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MoreMenu(state: StudioState) {
     var open by remember { mutableStateOf(false) }
 
-    Box {
-        QuietAction("⋯", "更多") { open = true }
-        if (open) {
-            androidx.compose.material3.ModalBottomSheet(
-                onDismissRequest = { open = false },
-                containerColor = Palette.panel
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .clickable { open = true },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Filled.MoreVert,
+            contentDescription = "更多操作",
+            tint = Palette.textDim,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+
+    if (open) {
+        ModalBottomSheet(
+            onDismissRequest = { open = false },
+            containerColor = Palette.panel
+        ) {
+            LazyColumn(
+                Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 64.dp)
             ) {
-                LazyColumn(
-                    Modifier.fillMaxWidth().padding(bottom = 24.dp),
-                    contentPadding = PaddingValues(bottom = 8.dp)
-                ) {
-                    item {
-                        groupTitle("常用")
-                        // 运行/停止从顶栏移到这里：顶栏不再常驻一个「随便跑跑」的按钮，
-                        // 但能力保留，脚本改完仍能一键跑。
-                        menuItem(
-                            if (state.running) "停止运行" else "运行脚本",
-                            Icons.Filled.PlayArrow
-                        ) { open = false; if (state.running) state.stopRun() else state.run() }
-                        menuItem("快速开始（选一条路）", Icons.Filled.PlayArrow) { open = false; state.openQuickStart() }
-                        menuItem("保存", Icons.Filled.Done) { open = false; state.saveNow() }
-                        menuItem("导出 JS", Icons.Filled.Share) { open = false; state.exportJs() }
-                        menuItem("导出项目", Icons.Filled.Share) { open = false; state.exportProject() }
-                        menuItem("载入示例", Icons.Filled.Star) { open = false; state.loadExample() }
+                item {
+                    MenuGroupTitle("常用脚本操作")
+                    MenuActionRow("保存项目", "快捷键 Ctrl+S", Icons.Filled.Done) {
+                        open = false; state.saveNow()
                     }
-                    item {
-                        groupTitle("检查")
-                        if (state.beginnerMode) {
-                            menuItem("检查问题", Icons.Filled.Warning) { open = false; state.showPane(Pane.DIAG) }
-                        } else {
-                            menuItem("跑一遍测试", Icons.Filled.Check) { open = false; state.runTests() }
-                            menuItem("诊断", Icons.Filled.Warning) { open = false; state.showPane(Pane.DIAG) }
-                            menuItem("选择器体检", Icons.Filled.Search) { open = false; state.openAudit() }
-                            menuItem("录制操作", Icons.Filled.PlayArrow) { open = false; state.openRecorder() }
+                    MenuActionRow("导出为 JS 脚本", "生成标准 AutoJs6 脚本文件（Ctrl+E）", Icons.Filled.Share) {
+                        open = false; state.exportJs()
+                    }
+                    MenuActionRow("导入 JS 脚本", "按 AST 自动转为积木与模块", Icons.Filled.Add) {
+                        open = false; state.importScript()
+                    }
+                    MenuActionRow("手机端脚本同步", "拉取手机 JS 转积木，或推送保存回手机", Icons.Filled.Share) {
+                        open = false; state.openDeviceScriptsDialog()
+                    }
+                    MenuActionRow("新建空项目", "清空当前画布重新开始", Icons.Filled.AddCircle) {
+                        open = false; state.showNewProjectConfirm = true
+                    }
+                }
+                item {
+                    Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
+                    MenuGroupTitle("真机与调试")
+                    if (state.beginnerMode) {
+                        MenuActionRow("检查问题", "诊断脚本中可能的隐患", Icons.Filled.Warning) {
+                            open = false; state.showPane(Pane.DIAG)
+                        }
+                    } else {
+                        MenuActionRow("选择器体检", "逐条核验真机控件定位（F8）", Icons.Filled.Search) {
+                            open = false; state.openAudit()
+                        }
+                        MenuActionRow("脚本诊断", "静态检查、6.8+ 插件与运行排错（F7）", Icons.Filled.Warning) {
+                            open = false; state.showPane(Pane.DIAG)
+                        }
+                        MenuActionRow("真机操作录制", "把手机点击自动转成积木（F9）", Icons.Filled.PlayArrow) {
+                            open = false; state.openRecorder()
+                        }
+                        MenuActionRow("运行全部测试", "执行内置断言用例（F6）", Icons.Filled.Check) {
+                            open = false; state.runTests()
+                        }
+                        if (state.onFloatingBarToggle != null) {
+                            MenuActionRow(
+                                if (state.floatingBarOn) "关闭悬浮控制条" else "开启悬浮控制条",
+                                "切到目标 App 时在屏幕浮窗遥控与记步",
+                                Icons.Filled.PlayArrow
+                            ) {
+                                open = false; state.setFloatingBar(!state.floatingBarOn)
+                            }
                         }
                     }
-                    item {
-                        groupTitle("视图 / 项目")
-                        menuItem(if (state.beginnerMode) "切换到完整模式" else "切换到简单模式", Icons.Filled.Settings) { open = false; state.changeBeginnerMode(!state.beginnerMode) }
-                        menuItem("模板库", Icons.AutoMirrored.Filled.List) { open = false; state.openTemplates() }
-                        menuItem("5 步图文教程", Icons.Filled.Info) { open = false; state.showGuide = true }
-                        if (!state.beginnerMode) {
-                            menuItem("导入 JS 脚本", Icons.Filled.Add) { open = false; state.importScript() }
-                            menuItem("导入项目", Icons.Filled.Add) { open = false; state.importProject() }
+                }
+                item {
+                    Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
+                    MenuGroupTitle("模板与工程文件")
+                    MenuActionRow("模板库", "套用现成脚本或示例快速上手", Icons.AutoMirrored.Filled.List) {
+                        open = false; state.openTemplates()
+                    }
+                    MenuActionRow("快速开始主页", "选模板、真机搭建或空画布", Icons.Filled.Home) {
+                        open = false; state.openQuickStart()
+                    }
+                    if (!state.beginnerMode) {
+                        MenuActionRow("导出项目 JSON", "保存为可再编辑的工程文件", Icons.Filled.Share) {
+                            open = false; state.exportProject()
                         }
-                        menuItem("新建项目", Icons.Filled.AddCircle) { open = false; state.showNewProjectConfirm = true }
+                        MenuActionRow("导入项目 JSON", "从工程文件恢复项目", Icons.Filled.Add) {
+                            open = false; state.importProject()
+                        }
+                    }
+                }
+                item {
+                    Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
+                    MenuGroupTitle("偏好与帮助")
+                    MenuActionRow(
+                        if (state.beginnerMode) "切换到完整模式" else "切换到简单模式",
+                        if (state.beginnerMode) "显示代码、测试、真机与全部积木" else "隐藏高级项，只保留入门常用功能",
+                        Icons.Filled.Settings
+                    ) {
+                        open = false; state.changeBeginnerMode(!state.beginnerMode)
+                    }
+                    MenuActionRow("使用帮助与 5 步教程", "快速了解使用技巧与离线文档", Icons.Filled.Info) {
+                        open = false; state.showGuide = true
                     }
                 }
             }
@@ -522,41 +682,136 @@ private fun MoreMenu(state: StudioState) {
     }
 }
 
-/** 底部菜单里的一个条目：图标 + 文案，触摸整行触发。 */
 @Composable
-private fun menuItem(label: String, icon: ImageVector, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(label, fontSize = 11.5.sp, color = Palette.text) },
-        leadingIcon = {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = Palette.textDim,
-                modifier = Modifier.size(14.dp)
-            )
-        },
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
+private fun MenuGroupTitle(title: String) {
+    Text(
+        title,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = Palette.textDim,
+        modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp)
     )
 }
 
-/** 底部菜单的分组小标题。 */
 @Composable
-private fun groupTitle(title: String) {
-    Text(
-        title,
-        fontSize = 9.sp,
-        color = Palette.textDim,
-        modifier = Modifier.padding(start = 18.dp, top = 8.dp, bottom = 2.dp)
-    )
+private fun MenuActionRow(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(Palette.panelAlt),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Palette.text, modifier = Modifier.size(18.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Palette.text)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, fontSize = 11.sp, color = Palette.textDim)
+            }
+        }
+    }
+}
+
+/** 手机端底部导航栏：3 个主区域，单手直达。 */
+@Composable
+private fun MobileBottomBar(state: StudioState) {
+    val issueErrors = state.issues.count { it.level == Level.ERROR }
+    val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
+    Column(Modifier.fillMaxWidth().background(Palette.panel)) {
+        Divider()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BottomNavItem(
+                label = "画布",
+                icon = Icons.Filled.Edit,
+                selected = state.mobileSheet == MobileSheet.CANVAS || state.mobileSheet == MobileSheet.PALETTE,
+                modifier = Modifier.weight(1f)
+            ) { state.mobileSheet = MobileSheet.CANVAS }
+
+            BottomNavItem(
+                label = "工作台",
+                icon = Icons.Filled.PlayArrow,
+                selected = state.mobileSheet == MobileSheet.PANE,
+                badgeDotColor = if (issueErrors > 0) Palette.err else null,
+                modifier = Modifier.weight(1f)
+            ) { state.mobileSheet = MobileSheet.PANE }
+
+            BottomNavItem(
+                label = "真机",
+                icon = Icons.Filled.Build,
+                selected = state.mobileSheet == MobileSheet.DEVICE,
+                badgeDotColor = if (connected) Palette.ok else null,
+                modifier = Modifier.weight(1f)
+            ) { state.mobileSheet = MobileSheet.DEVICE }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    badgeDotColor: Color? = null,
+    onClick: () -> Unit
+) {
+    val tint = if (selected) Palette.accent else Palette.textDim
+    Column(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Box {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) Palette.accent.copy(alpha = 0.12f) else Color.Transparent)
+                    .padding(horizontal = 14.dp, vertical = 3.dp)
+            ) {
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
+            }
+            if (badgeDotColor != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = (-8).dp, y = 2.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(badgeDotColor)
+                )
+            }
+        }
+        Text(
+            label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = tint
+        )
+    }
 }
 
 @Composable
 private fun ScopeTabs(state: StudioState) {
     val project = state.repo.current
     val scope = state.repo.currentScope
-    // 与「面板」「引导生成」分栏统一走 SectionTabs 分段样式：浅底条 + 选中卡浮起。
-    // 模块可增删、数量不固定 → fill=false 紧凑排列，外层横向滚动。
     val tabs = buildList {
         add("root" to "主程序")
         project.modules.forEach { add(it.id to it.name.ifBlank { "未命名模块" }) }
@@ -589,7 +844,6 @@ private fun ScopeTabs(state: StudioState) {
 
 @Composable
 private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
-    // Beginners get three panes with plain names; experts get the full toolbar.
     val tabs = if (state.beginnerMode) {
         listOf(
             Pane.RUN to "运行",
@@ -598,24 +852,29 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
         )
     } else {
         listOf(
-            Pane.CODE to "代码",
             Pane.RUN to "运行",
-            Pane.TEST to "测试",
-            Pane.DIAG to "诊断",
+            Pane.CODE to "代码",
             Pane.DEVICE to "真机",
+            Pane.DIAG to "诊断",
+            Pane.TEST to "测试",
             Pane.AI to "抓包",
             Pane.HELP to "帮助"
         )
     }
     val visibleTabs = if (showDeviceTab) tabs else tabs.filter { it.first != Pane.DEVICE }
-    // 统一走 SectionTabs（与「编辑」「引导生成」分栏同一套分段样式）。
-    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)) {
+    val errorCount = state.issues.count { it.level == Level.ERROR }
+    val badges = if (errorCount > 0) mapOf(Pane.DIAG.name to errorCount) else emptyMap()
+
+    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         SectionTabs(
             tabs = visibleTabs.map { (pane, label) -> pane.name to label },
             selected = state.pane.name,
             onSelect = { name ->
                 Pane.entries.firstOrNull { it.name == name }?.let { state.showPane(it) }
-            }
+            },
+            fill = visibleTabs.size <= 4,
+            scrollable = visibleTabs.size > 4,
+            badges = badges
         )
     }
 }
@@ -624,68 +883,116 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
 fun ToastHost(state: StudioState) {
     val msg = state.toastText.value ?: return
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        Text(
-            msg,
-            fontSize = 11.5.sp,
-            color = Palette.text,
-            modifier = Modifier.padding(bottom = 40.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Palette.panelAlt)
-                .border(1.dp, Palette.border, RoundedCornerShape(6.dp))
-                .padding(horizontal = 12.dp, vertical = 7.dp)
-        )
-    }
-}
-
-@Composable
-private fun PaletteColumn(state: StudioState, modifier: Modifier, wideLayout: Boolean = false) {
-    val project = state.repo.current
-    Column(modifier.border(width = 1.dp, color = Palette.borderSoft).background(Palette.panel)) {
-        PalettePanel(
-            onAdd = { state.addBlock(it) },
-            modifier = Modifier.weight(1f),
-            beginner = state.beginnerMode,
-            onSwitchToAdvanced = { state.changeBeginnerMode(false) },
-            // Drag only when palette and canvas are on screen together (wide layout). On the
-            // phone layout they are separate sheets, so there is nothing to drop onto.
-            drag = if (wideLayout) state.paletteDrag else null,
-            longPressDrag = state.platformRef.name == "android",
-            onDrop = { type, target -> state.dropBlock(type, target) },
-            searchFocusTick = state.paletteSearchTick
-        )
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Surface(
+            modifier = Modifier.padding(bottom = 72.dp, start = 20.dp, end = 20.dp),
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0xEB0F172A),
+            shadowElevation = 6.dp
         ) {
-            val totalBlocks = com.autojs6.studio.model.TreeOps.count(project.root.children["body"].orEmpty()) +
-                project.modules.sumOf { com.autojs6.studio.model.TreeOps.count(it.children["body"].orEmpty()) }
-            Text("$totalBlocks 块", fontSize = 10.sp, color = Palette.textDim)
-            Text("${project.modules.size} 模块", fontSize = 10.sp, color = Palette.textDim)
-            Text("${project.tests.size} 测试", fontSize = 10.sp, color = Palette.textDim)
+            Text(
+                msg,
+                fontSize = 12.sp,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun CanvasColumn(state: StudioState, modifier: Modifier, wideLayout: Boolean = false) {
+private fun PaletteColumn(
+    state: StudioState,
+    modifier: Modifier,
+    wideLayout: Boolean = false,
+    onBlockAdded: (() -> Unit)? = null
+) {
+    val project = state.repo.current
+    Column(modifier.background(Palette.panel)) {
+        PalettePanel(
+            onAdd = {
+                state.addBlock(it)
+                onBlockAdded?.invoke()
+            },
+            modifier = Modifier.weight(1f),
+            beginner = state.beginnerMode,
+            onSwitchToAdvanced = { state.changeBeginnerMode(false) },
+            drag = if (wideLayout) state.paletteDrag else null,
+            longPressDrag = state.platformRef.name == "android",
+            onDrop = { type, target -> state.dropBlock(type, target) },
+            searchFocusTick = state.paletteSearchTick
+        )
+        Divider()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val totalBlocks = com.autojs6.studio.model.TreeOps.count(project.root.children["body"].orEmpty()) +
+                project.modules.sumOf { com.autojs6.studio.model.TreeOps.count(it.children["body"].orEmpty()) }
+            Text("$totalBlocks 积木", fontSize = 11.sp, color = Palette.textDim)
+            Text("·", fontSize = 11.sp, color = Palette.border)
+            Text("${project.modules.size} 模块", fontSize = 11.sp, color = Palette.textDim)
+            if (project.tests.isNotEmpty()) {
+                Text("·", fontSize = 11.sp, color = Palette.border)
+                Text("${project.tests.size} 测试", fontSize = 11.sp, color = Palette.textDim)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CanvasColumn(
+    state: StudioState,
+    modifier: Modifier,
+    wideLayout: Boolean = false,
+    onOpenPalette: () -> Unit = { state.mobileSheet = MobileSheet.PALETTE }
+) {
     val project = state.repo.current
     val selected = state.repo.selectedId
     Column(modifier.background(Palette.bg)) {
+        // 顶部精简作用域条：无自定义模块时只显示一行简洁标题，避免「主程序」重复出现两次
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 标签区占剩余宽度并在内部横向滚动。以前它没有 weight，horizontalScroll 会吃掉整行宽度，
-            // 把右侧的「+ 模块」挤出屏幕，模块多一点或手机上就看不到按钮了。
-            Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ScopeTabs(state)
+            if (project.modules.isEmpty()) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "主程序",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Palette.text
+                    )
+                    Text(
+                        "自上而下依次执行",
+                        fontSize = 11.5.sp,
+                        color = Palette.textDim
+                    )
+                }
+            } else {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ScopeTabs(state)
+                }
             }
             Spacer(Modifier.width(8.dp))
             if (state.statusHint.isNotEmpty()) {
-                Text(state.statusHint, fontSize = 10.sp, color = Palette.textDim, maxLines = 1, modifier = Modifier.widthIn(max = 160.dp))
+                Text(
+                    state.statusHint,
+                    fontSize = 11.sp,
+                    color = Palette.textDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 160.dp)
+                )
                 Spacer(Modifier.width(8.dp))
             }
             SmallButton("+ 模块") {
@@ -704,7 +1011,7 @@ private fun CanvasColumn(state: StudioState, modifier: Modifier, wideLayout: Boo
                 modifier = Modifier.fillMaxSize(),
                 beginner = state.beginnerMode,
                 onTemplates = { state.openTemplates() },
-                onShowPalette = { state.mobileSheet = MobileSheet.PALETTE },
+                onShowPalette = onOpenPalette,
                 onShowGuide = { state.showGuide = true },
                 drag = if (wideLayout) state.paletteDrag else null
             )
@@ -714,8 +1021,9 @@ private fun CanvasColumn(state: StudioState, modifier: Modifier, wideLayout: Boo
 
 @Composable
 private fun PaneColumn(state: StudioState, modifier: Modifier, showDeviceTab: Boolean = true) {
-    Column(modifier.border(width = 1.dp, color = Palette.borderSoft).background(Palette.panel)) {
+    Column(modifier.background(Palette.panel)) {
         PaneTabs(state, showDeviceTab)
+        Divider()
         Box(Modifier.weight(1f)) {
             when (state.pane) {
                 Pane.CODE -> CodePane(state, Modifier.fillMaxSize())
@@ -727,47 +1035,9 @@ private fun PaneColumn(state: StudioState, modifier: Modifier, showDeviceTab: Bo
                 Pane.HELP -> HelpPane(
                     Modifier.fillMaxSize(),
                     beginner = state.beginnerMode,
+                    state = state,
                     onGuide = { state.showGuide = true },
                     onTemplates = { state.openTemplates() }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PhoneyTabs(state: StudioState) {
-    // 顶部三个主分栏。选中态与各分栏子标签同一套观感：强调色淡填充 + 细描边 + 强调色文字。
-    Row(
-        Modifier.fillMaxWidth().background(Palette.panel).padding(horizontal = 10.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(10.dp)).background(Palette.panelAlt).padding(3.dp)
-    ) {
-        listOf(
-            MobileSheet.CANVAS to "编辑（画布 + 积木）",
-            MobileSheet.PANE to "面板",
-            MobileSheet.DEVICE to "引导生成"
-        ).forEach { (sheet, label) ->
-            // 编辑模式下画布与积木同屏；CANVAS/PALETTE 都算「编辑」
-            val active = when (sheet) {
-                MobileSheet.CANVAS -> state.mobileSheet == MobileSheet.CANVAS || state.mobileSheet == MobileSheet.PALETTE
-                else -> state.mobileSheet == sheet
-            }
-            Box(
-                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
-                    .background(if (active) Palette.accent.copy(alpha = 0.16f) else Color.Transparent)
-                    .border(
-                        width = if (active) 1.dp else 0.dp,
-                        color = if (active) Palette.accent.copy(alpha = 0.55f) else Color.Transparent,
-                        shape = RoundedCornerShape(8.dp)
-                    )
-                    .clickable { state.mobileSheet = sheet },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    label,
-                    fontSize = 12.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    color = if (active) Palette.accent else Palette.textDim
                 )
             }
         }
@@ -780,85 +1050,90 @@ private fun StepPreviewDialog(state: StudioState) {
     var runtimeOpen by remember(state.stepPreviewOpen) { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { state.stepperCancelPreview() },
-        title = { Text("脚本预览", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        title = { Text("脚本预览", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                Text(state.stepPreviewSummary, fontSize = 11.sp, color = Palette.textDim)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())
+            ) {
+                Text(state.stepPreviewSummary, fontSize = 12.sp, color = Palette.textDim)
 
-                // 先给用户看自己录了什么，再看生成代码；运行时库放最后并默认折叠。
                 if (state.stepEntries.isNotEmpty()) {
-                    Text("步骤清单", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("步骤清单", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         state.stepEntries.forEachIndexed { index, entry ->
                             val kind = if (entry is com.autojs6.studio.step.NodeTapStep) "点击" else "模板"
                             Text(
                                 "#${index + 1} [$kind] ${entry.label}",
-                                fontSize = 9.5.sp, color = Palette.textDim
+                                fontSize = 11.sp, color = Palette.textDim
                             )
                         }
                     }
                 }
 
-                Text("生成的流程代码", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Text("生成的流程代码", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 val flowCode = state.stepPreviewFlowCode
                 Text(
                     flowCode.take(8000) + if (flowCode.length > 8000) "\n…（流程代码已截断，保存时会写完整脚本）" else "",
-                    fontSize = 9.sp, color = Palette.text, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    modifier = Modifier.fillMaxWidth().background(Palette.codeBg).padding(8.dp)
+                    fontSize = 10.5.sp, color = Palette.text, fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.codeBg).padding(10.dp)
                 )
 
                 if (state.stepPreviewRuntimeLines > 0) {
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Palette.codeBg)
-                            .clickable { runtimeOpen = !runtimeOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.panelAlt)
+                            .clickable { runtimeOpen = !runtimeOpen }.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             "运行时库（${state.stepPreviewRuntimeLines} 行，已折叠）",
-                            fontSize = 10.sp, color = Palette.textDim, modifier = Modifier.weight(1f)
+                            fontSize = 11.sp, color = Palette.textDim, modifier = Modifier.weight(1f)
                         )
-                        Text(if (runtimeOpen) "▴ 收起" else "▾ 展开", fontSize = 9.sp, color = Palette.accent)
+                        Text(if (runtimeOpen) "收起" else "展开", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Medium)
                     }
                     if (runtimeOpen) {
                         val runtime = state.stepPreviewRuntimeCode
                         Text(
                             runtime.take(20000) + if (runtime.length > 20000) "\n…（运行时库预览已截断）" else "",
-                            fontSize = 8.sp, color = Palette.textDim,
-                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                            modifier = Modifier.fillMaxWidth().background(Palette.codeBg).padding(8.dp)
+                            fontSize = 10.sp, color = Palette.textDim,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.codeBg).padding(10.dp)
                         )
                     }
                 }
             }
         },
         confirmButton = {
-            Text("保存为新 JS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent,
-                modifier = Modifier.clickable { state.stepperSaveNewScript() }.padding(8.dp))
+            SmallButton("保存为新 JS", primary = true) { state.stepperSaveNewScript() }
         },
         dismissButton = {
-            Row {
-                Text("复制代码", fontSize = 12.sp, color = Palette.accent,
-                    modifier = Modifier.clickable { state.stepperCopyPreviewCode() }.padding(8.dp))
-                Text("替换当前工程…", fontSize = 12.sp, color = Palette.warn,
-                    modifier = Modifier.clickable { state.stepperRequestReplaceCurrent() }.padding(8.dp))
-                Text("取消", fontSize = 12.sp, color = Palette.textDim,
-                    modifier = Modifier.clickable { state.stepperCancelPreview() }.padding(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "复制", fontSize = 12.5.sp, color = Palette.accent,
+                    modifier = Modifier.clickable { state.stepperCopyPreviewCode() }.padding(8.dp)
+                )
+                Text(
+                    "替换工程", fontSize = 12.5.sp, color = Palette.warn,
+                    modifier = Modifier.clickable { state.stepperRequestReplaceCurrent() }.padding(8.dp)
+                )
+                Text(
+                    "取消", fontSize = 12.5.sp, color = Palette.textDim,
+                    modifier = Modifier.clickable { state.stepperCancelPreview() }.padding(8.dp)
+                )
             }
         },
         containerColor = Palette.card
     )
 }
 
-/** 生成失败等必须可见的错误：独立弹窗，不受当前滚动位置影响。 */
 @Composable
 private fun StepErrorDialog(state: StudioState) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { state.stepperDismissError() },
-        title = { Text("还不能生成脚本", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
-        text = { Text(state.stepErrorDialog, fontSize = 12.sp, color = Palette.textDim) },
+        title = { Text("还不能生成脚本", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = { Text(state.stepErrorDialog, fontSize = 13.sp, color = Palette.textDim) },
         confirmButton = {
-            Text("知道了", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent,
-                modifier = Modifier.clickable { state.stepperDismissError() }.padding(8.dp))
+            SmallButton("知道了", primary = true) { state.stepperDismissError() }
         },
         containerColor = Palette.card
     )
@@ -868,25 +1143,27 @@ private fun StepErrorDialog(state: StudioState) {
 private fun StepReplaceConfirm(state: StudioState) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { state.stepReplaceConfirmOpen = false },
-        title = { Text("替换当前工程？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
-        text = { Text("当前工程将被交互脚本替换。替换后可使用撤销恢复。", fontSize = 12.sp, color = Palette.textDim) },
+        title = { Text("替换当前工程？", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = { Text("当前工程将被交互脚本替换。替换后可使用撤销恢复。", fontSize = 13.sp, color = Palette.textDim) },
         confirmButton = {
-            Text("确认替换", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.warn,
-                modifier = Modifier.clickable { state.stepperConfirmReplaceCurrent() }.padding(8.dp))
+            Text(
+                "确认替换", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.warn,
+                modifier = Modifier.clickable { state.stepperConfirmReplaceCurrent() }.padding(8.dp)
+            )
         },
         dismissButton = {
-            Text("返回预览", fontSize = 13.sp, color = Palette.textDim,
-                modifier = Modifier.clickable { state.stepReplaceConfirmOpen = false }.padding(8.dp))
+            Text(
+                "返回预览", fontSize = 13.sp, color = Palette.textDim,
+                modifier = Modifier.clickable { state.stepReplaceConfirmOpen = false }.padding(8.dp)
+            )
         },
         containerColor = Palette.card
     )
 }
 
-/** 丢弃分步搭建中的步骤前显式确认。 */
 @Composable
 private fun StepDiscardConfirm(state: StudioState) {
     val switchingApp = state.stepDiscardConfirmForApp
-    // 重复选同一个 App 也会清空步骤：文案要说清是「重新启动」而不是「切换」。
     val sameApp = switchingApp && state.stepPendingAppPkg == state.stepTargetPkg
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { state.stepperCancelDiscard() },
@@ -897,7 +1174,7 @@ private fun StepDiscardConfirm(state: StudioState) {
                     sameApp -> "重新启动并清空步骤？"
                     else -> "切换目标 App？"
                 },
-                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text
+                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text
             )
         },
         text = {
@@ -907,49 +1184,45 @@ private fun StepDiscardConfirm(state: StudioState) {
                     sameApp -> "重新启动 ${state.stepPendingAppLabel.ifBlank { state.stepPendingAppPkg }} 会丢弃当前 ${state.stepEntries.size} 步。"
                     else -> "切换到 ${state.stepPendingAppLabel.ifBlank { state.stepPendingAppPkg }} 会丢弃当前 ${state.stepEntries.size} 步。"
                 },
-                fontSize = 12.sp, color = Palette.textDim
+                fontSize = 13.sp, color = Palette.textDim
             )
         },
         confirmButton = {
-            Text(
+            SmallButton(
                 when {
                     !switchingApp -> "清空"
-                    sameApp -> "丢弃并重新启动"
+                    sameApp -> "丢弃并重启"
                     else -> "丢弃并切换"
                 },
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent,
-                modifier = Modifier.clickable { state.stepperConfirmDiscard() }.padding(8.dp)
-            )
+                primary = true
+            ) { state.stepperConfirmDiscard() }
         },
         dismissButton = {
-            Text("保留步骤", fontSize = 13.sp, color = Palette.textDim,
-                modifier = Modifier.clickable { state.stepperCancelDiscard() }.padding(8.dp))
+            Text(
+                "保留步骤", fontSize = 13.sp, color = Palette.textDim,
+                modifier = Modifier.clickable { state.stepperCancelDiscard() }.padding(8.dp)
+            )
         },
         containerColor = Palette.card
     )
 }
 
-/** 「新建项目」确认：清空画布前显式确认，防误触丢工作。 */
 @Composable
 private fun NewProjectConfirm(state: StudioState) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { state.showNewProjectConfirm = false },
-        title = { Text("新建空项目？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        title = { Text("新建空项目？", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
         text = {
             Text(
                 "当前画布会被清空。误触了可以点顶栏「撤销」找回。",
-                fontSize = 12.sp, color = Palette.textDim
+                fontSize = 13.sp, color = Palette.textDim
             )
         },
         confirmButton = {
-            Text(
-                "新建",
-                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.accent,
-                modifier = Modifier.clickable {
-                    state.showNewProjectConfirm = false
-                    state.newProject()
-                }.padding(8.dp)
-            )
+            SmallButton("新建", primary = true) {
+                state.showNewProjectConfirm = false
+                state.newProject()
+            }
         },
         dismissButton = {
             Text(

@@ -46,45 +46,45 @@ data class StudioColors(
     val card: Color = Color(0xFFFFFFFF),
 )
 
-/** Desktop C – bright workbench (Figma / Notion vibe), slightly deeper for contrast. */
+/** Desktop – 清爽现代工作室浅色主题（柔和画布底 + 纯白浮起卡片 + 克制细描边）. */
 val DesktopColors = StudioColors(
-    bg         = Color(0xFFE9ECF0),
-    panel      = Color(0xFFF7F8FA),
-    panelAlt   = Color(0xFFE3E7EC),
-    border     = Color(0xFFCDD3DB),
-    borderSoft = Color(0xFFDCE1E7),
-    text       = Color(0xFF161A1F),
-    textDim    = Color(0xFF5B6472),
-    accent     = Color(0xFF1D4ED8),
+    bg         = Color(0xFFF3F5F8),
+    panel      = Color(0xFFFFFFFF),
+    panelAlt   = Color(0xFFF1F4F9),
+    border     = Color(0xFFDCE2EC),
+    borderSoft = Color(0xFFEAEFF5),
+    text       = Color(0xFF0F172A),
+    textDim    = Color(0xFF64748B),
+    accent     = Color(0xFF2563EB),
     onAccent   = Color.White,
-    ok         = Color(0xFF15803D),
-    warn       = Color(0xFFB45309),
+    ok         = Color(0xFF16A34A),
+    warn       = Color(0xFFD97706),
     err        = Color(0xFFDC2626),
-    info       = Color(0xFF0E7490),
-    codeBg     = Color(0xFFEFF2F5),
-    codeHl     = Color(0xFFC7DBFB),
-    scrim      = Color(0x59101418),
+    info       = Color(0xFF0284C7),
+    codeBg     = Color(0xFFF8FAFC),
+    codeHl     = Color(0xFFDBEAFE),
+    scrim      = Color(0x660F172A),
     card       = Color(0xFFFFFFFF),
 )
 
-/** Android D – Material You fixed palette (Android < 12 fallback; 12+ uses dynamic colours). */
+/** Android – 清爽高对比浅色主题（Android < 12 兜底；12+ 动态取色在 MainActivity 映射）. */
 val AndroidColors = StudioColors(
-    bg         = Color(0xFFFEF7FF),
-    panel      = Color(0xFFF7F2FA),
-    panelAlt   = Color(0xFFECE6F0),
-    border     = Color(0xFFE7E0EC),
-    borderSoft = Color(0xFFF0EAF4),
-    text       = Color(0xFF1D1B20),
-    textDim    = Color(0xFF625B71),
-    accent     = Color(0xFF6750A4),
+    bg         = Color(0xFFF5F7FB),
+    panel      = Color(0xFFFFFFFF),
+    panelAlt   = Color(0xFFF0F3F8),
+    border     = Color(0xFFDCE2EC),
+    borderSoft = Color(0xFFEBEEF4),
+    text       = Color(0xFF111827),
+    textDim    = Color(0xFF6B7280),
+    accent     = Color(0xFF2563EB),
     onAccent   = Color.White,
-    ok         = Color(0xFF386A20),
-    warn       = Color(0xFF7D5700),
-    err        = Color(0xFFB3261E),
-    info       = Color(0xFF006874),
-    codeBg     = Color(0xFFF3EDF7),
-    codeHl     = Color(0xFFEADDFF),
-    scrim      = Color(0x59101418),
+    ok         = Color(0xFF16A34A),
+    warn       = Color(0xFFD97706),
+    err        = Color(0xFFDC2626),
+    info       = Color(0xFF0284C7),
+    codeBg     = Color(0xFFF8FAFC),
+    codeHl     = Color(0xFFDBEAFE),
+    scrim      = Color(0x660F172A),
     card       = Color(0xFFFFFFFF),
 )
 
@@ -112,17 +112,17 @@ data class StudioStyle(
 
 val DesktopStyle = StudioStyle(
     colors      = DesktopColors,
-    shapeLg     = 10.dp,
-    shapeSm     = 6.dp,
+    shapeLg     = 12.dp,
+    shapeSm     = 8.dp,
     canvasDots  = true,
-    canvasDotsColor = Color(0xFFBCC3CD),
-    fontScale   = 1.08f,
+    canvasDotsColor = Color(0xFFD5DCE6),
+    fontScale   = 1.06f,
 )
 
 val AndroidStyle = StudioStyle(
     colors      = AndroidColors,
-    shapeLg     = 20.dp,
-    shapeSm     = 14.dp,
+    shapeLg     = 16.dp,
+    shapeSm     = 10.dp,
     canvasDots  = false,
     fontScale   = 1.0f,
 )

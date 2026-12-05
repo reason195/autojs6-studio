@@ -301,6 +301,9 @@ import kotlinx.serialization.json.put
     }
 
     fun StudioState.openPicker(blockId: String, paramKey: String, kind: PickKind) {
+        explainJob?.cancel()
+        pickerExplainResult = ""
+        pickerExplainBusy = false
         overlay = Overlay.PICKER
         applyBridgeConfig()
         launchPicker { picker.open(PickTarget(blockId, paramKey, kind)) }
@@ -311,17 +314,28 @@ import kotlinx.serialization.json.put
         // Closing must actually stop the phone calls, not just hide the panel.
         pickerJob?.cancel()
         auditJob?.cancel()
-        stepperJob?.cancel()
-        stepperJob = null
-        stepBusy = false
+        explainJob?.cancel()
+        pickerExplainBusy = false
+        pickerExplainResult = ""
+        cancelStepper()
         picker.close()
     }
 
     fun StudioState.pickerSetView(v: com.autojs6.studio.picker.PickerView) { launchPicker { picker.setView(v) } }
     fun StudioState.pickerSetQuery(q: String) { picker.setQuery(q) }
     fun StudioState.pickerSetOnlyClickable(v: Boolean) { picker.setOnlyClickable(v) }
-    fun StudioState.pickerRefresh() { launchPicker { picker.refresh() } }
-    fun StudioState.pickerSelect(node: com.autojs6.studio.picker.UiNode) { launchPicker { picker.selectNode(node) } }
+    fun StudioState.pickerRefresh() {
+        explainJob?.cancel()
+        pickerExplainResult = ""
+        pickerExplainBusy = false
+        launchPicker { picker.refresh() }
+    }
+    fun StudioState.pickerSelect(node: com.autojs6.studio.picker.UiNode) {
+        explainJob?.cancel()
+        pickerExplainResult = ""
+        pickerExplainBusy = false
+        launchPicker { picker.selectNode(node) }
+    }
     fun StudioState.pickerCapture() { launchPicker { picker.capture() } }
     fun StudioState.pickerDrill(l: Int, t: Int, r: Int, b: Int) { launchPicker { picker.drill(l, t, r, b) } }
     fun StudioState.pickerClearRegion() { picker.clearRegion() }
@@ -339,6 +353,10 @@ import kotlinx.serialization.json.put
                 else {
                     result.by?.let { patch["by"] = ParamValue.Text(it) }
                     result.value?.let { patch["value"] = ParamValue.Text(it) }
+                }
+                val def = com.autojs6.studio.catalog.Catalog.byType(loc.block.type)
+                if (def != null && def.params.any { it.key == "compass" }) {
+                    patch["compass"] = ParamValue.Text(result.compass.orEmpty())
                 }
             }
             PickKind.COORD -> {

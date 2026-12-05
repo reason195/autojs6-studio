@@ -713,9 +713,29 @@ var Kit = (function () {
             return /WebView|WebActivity|ProductDetail|Taro|BrowserActivity|TMall|H5/i.test(a);
         }
 
-        function tapNode(it, label) {
+        function tapNode(it, label, sel) {
             if (!it) return false;
-            return tapPoint(it.cx, it.cy, label || it.t || it.d || '?');
+            var tag = label || it.t || it.d || '?';
+            // 支持 AutoJs6 compass 相对路径（如 "p2"）：优先对目标父/子容器执行无障碍 click()，
+            // 若返回 false 再降级到该目标容器（或原节点）的 bounds 中心坐标点击。
+            if (sel && sel.compass && it.node && typeof it.node.compass === 'function') {
+                var target = null;
+                try { target = it.node.compass(String(sel.compass)); } catch (e) { kitRethrowStop(e); target = null; }
+                if (target) {
+                    var clicked = false;
+                    try { clicked = !!target.click(); } catch (e) { kitRethrowStop(e); clicked = false; }
+                    if (clicked) {
+                        log('  · 无障碍点击「' + tag + '」（compass ' + sel.compass + '）');
+                        stat('clicks');
+                        invalidate();
+                        PRIM.sleepIn(cfg.afterTapMs || 900);
+                        return true;
+                    }
+                    var tb = rectOf(target);
+                    if (tb) return tapPoint(tb.cx, tb.cy, tag + ' (' + sel.compass + ')');
+                }
+            }
+            return tapPoint(it.cx, it.cy, tag);
         }
 
         /** 点击 + 验证 + 重试。坐标失效问题由内部重找解决，调用方不必管 */
@@ -746,7 +766,7 @@ var Kit = (function () {
                     }
                 }
                 var before = signature();
-                if (!tapNode(it, opts.label || sel.value)) { PRIM.sleepIn(backoff); continue; }
+                if (!tapNode(it, opts.label || sel.value, sel)) { PRIM.sleepIn(backoff); continue; }
                 if (!opts.verify) return { ok: true, x: it.cx, y: it.cy, label: it.t || it.d };
                 if (waitVerify(opts.verify, before)) return { ok: true, x: it.cx, y: it.cy, label: it.t || it.d };
                 log('  ! 点击后未观察到预期变化，重试');

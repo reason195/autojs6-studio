@@ -87,9 +87,23 @@ class PickerController(
         update { it.copy(busy = true, error = null, selected = null, candidates = emptyList(), chosen = null, coord = null) }
         try {
             if (!bridge.isReady) bridge.ping()
-            val data = bridge.uiDumpJson(maxNodes = 400, maxDepth = 32)
+            val data = bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32)
             val rawNodes = parseNodes(data["nodes"]?.toString() ?: "[]")
-            val nodes = rawNodes.map { PickerLogic.normalize(it) }
+            val primaryNodes = PickerLogic.linkParentsByDepth(rawNodes.map { PickerLogic.normalize(it) })
+            val extraRaw = data["supplementNodes"]?.toString()
+            val merged = primaryNodes.toMutableList()
+            if (!extraRaw.isNullOrBlank()) {
+                val seen = HashSet<String>(primaryNodes.size * 2)
+                primaryNodes.forEach { n ->
+                    seen += "${n.text}\u0000${n.desc}\u0000${n.left},${n.top},${n.right},${n.bottom}"
+                }
+                parseNodes(extraRaw).map { PickerLogic.normalize(it) }.forEach { n ->
+                    val valid = n.right > n.left && n.bottom > n.top && n.right > 0 && n.bottom > 0
+                    val key = "${n.text}\u0000${n.desc}\u0000${n.left},${n.top},${n.right},${n.bottom}"
+                    if (valid && seen.add(key)) merged += n
+                }
+            }
+            val nodes = merged.toList()
             val (w, h) = PickerLogic.deviceSize(nodes)
             val window = data["window"] as? JsonObject
             val pkg = window?.get("packageName")?.toString()?.trim('"').orEmpty()
@@ -122,7 +136,10 @@ class PickerController(
         }
         if (state.target?.kind == PickKind.COORD) return
 
-        val built = PickerLogic.buildCandidates(node)
+        val compass = PickerLogic.clickableAncestorPath(node, state.nodes)
+        val built = PickerLogic.buildCandidates(node).map { c ->
+            if (compass.isNotEmpty()) c.copy(compass = compass) else c
+        }
         update { it.copy(candidates = built.map { c -> c.copy(score = PickerLogic.scoreOf(c, node, null)) }) }
 
         val verified = mutableListOf<Candidate>()
@@ -241,6 +258,7 @@ data class PickResult(
     val by: String? = null,
     val value: String? = null,
     val expr: String? = null,
+    val compass: String? = null,
     val x: Int? = null,
     val y: Int? = null,
     val x1: Int? = null,

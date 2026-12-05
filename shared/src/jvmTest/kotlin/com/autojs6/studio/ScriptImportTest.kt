@@ -98,8 +98,12 @@ class ScriptImportTest {
         assertTrue(open >= 0, "if-block lost: $code")
         assertTrue(toast > open, "toast escaped the if-block: $code")
         assertTrue(close > toast, "if-block closing brace lost: $code")
-        // The toast must not have become a real block, because a block cannot be re-nested later.
-        assertTrue(r.mappedCount == 0, "mapped=${r.mappedCount}")
+        // AST 导入器会把 if 及其嵌套子句一起转成可编辑的嵌套积木（且 toast 仍在 if.children["body"] 内部）
+        assertEquals(0, r.rawCount, "标准 if/let/toast 不应退化为 rawJs: raw=${r.rawCount}")
+        assertTrue(r.mappedCount >= 3, "if + varSet + toast 应全部转为积木: mapped=${r.mappedCount}")
+        val ifBlock = r.project.root.children["body"]!!.single { it.type == "if" }
+        val innerTypes = ifBlock.children["body"].orEmpty().map { it.type }
+        assertTrue("varSet" in innerTypes && "toast" in innerTypes, "子积木必须嵌套在 if.body 中: $innerTypes")
     }
 
     @Test

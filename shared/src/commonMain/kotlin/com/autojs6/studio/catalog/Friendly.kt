@@ -66,6 +66,8 @@ object Friendly {
         "funcCall" to "执行前面定义好的那段操作（高级）",
         "exitScript" to "立刻结束整个脚本",
         "retry" to "失败了就再试几次，每次间隔一会儿",
+        "flowWhenPresent" to "只要屏幕上出现某个控件，就执行里面这段操作",
+        "flowRepeatUntil" to "重复执行一段操作，直到屏幕上出现指定控件才停下",
 
         // 打开 App / 网页
         "launchPackage" to "打开一个 App，然后等它加载",
@@ -77,6 +79,7 @@ object Friendly {
         "vibrate" to "让手机震动一下",
         "clipSet" to "把一段文字复制到剪贴板",
         "clipGet" to "把剪贴板里的文字读出来（高级）",
+        "panguSpace" to "自动在中英文和数字之间加上标准空格（AutoJs6 6.8+）",
         "shellCmd" to "执行一条系统命令（高级，可能没权限）",
 
         // 护栏运行时（aj6_kit）
@@ -111,7 +114,12 @@ object Friendly {
         // 看图 / 认字
         "requestCapture" to "申请截屏权限，后面的找图要用",
         "findImage" to "在屏幕上找一张小图的位置（需要先截好模板图）",
+        "findColor" to "在屏幕上找一个指定颜色的位置（需要先申请截屏）",
+        "findMultiColors" to "按主色和周围偏移点组合精准找色（需要先申请截屏）",
         "ocrText" to "把屏幕上的文字识别出来（需要手机支持 OCR）",
+        "ocrSelect" to "选择 Paddle 或 Rapid 等 OCR 引擎识别屏幕文字（6.8+）",
+        "barcodeDetect" to "识别屏幕上的二维码或条形码（需要 Barcode 插件）",
+        "yoloDetect" to "用本地 YOLO11 NCNN 模型检测屏幕物体（需要 YOLO 插件与模型目录）",
         "saveScreen" to "截屏并保存成图片",
 
         // 文件 / 网络

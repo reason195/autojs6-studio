@@ -10,14 +10,21 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -35,9 +42,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.ui.Palette as P
@@ -65,8 +72,7 @@ fun Modifier.trackTextFocus(): Modifier {
 }
 
 /**
- * Compact text field used everywhere in the studio (block params, names, filters).
- * Deliberately minimal: no labels, no floating placeholder styling — the web build's `input.pin`.
+ * 紧凑输入框：柔和圆角 + 聚焦主题色描边 + 舒适留白。
  */
 @Composable
 fun InlineField(
@@ -79,49 +85,57 @@ fun InlineField(
     minLines: Int = 1,
     maxLines: Int = Int.MAX_VALUE,
     visualTransformation: VisualTransformation = VisualTransformation.None,
-    /**
-     * Called once when the field loses focus. Parameter edits coalesce into one undo point per
-     * field, so this is what ends a run of keystrokes when the user taps somewhere else.
-     */
     onEditingFinished: (() -> Unit)? = null
 ) {
-    // `wrapContentHeight` keeps the field one line tall even when its parent row is stretched
-    // by a taller sibling (measured on device: the project-name field grew to 129px).
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
     Box(
         modifier
             .wrapContentHeight(Alignment.CenterVertically)
-            .clip(RoundedCornerShape(5.dp))
-            .background(P.codeBg)
-            .border(1.dp, P.border, RoundedCornerShape(5.dp))
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .clip(shape)
+            .background(if (focused) P.card else P.codeBg)
+            .border(
+                width = if (focused) 1.5.dp else 1.dp,
+                color = if (focused) P.accent else P.border,
+                shape = shape
+            )
+            .padding(horizontal = 9.dp, vertical = 6.dp)
     ) {
         if (value.isEmpty() && placeholder.isNotEmpty()) {
-            Text(placeholder, fontSize = 11.5.sp, color = P.textDim.copy(alpha = 0.7f), maxLines = 1)
+            Text(
+                placeholder,
+                fontSize = 12.sp,
+                color = P.textDim.copy(alpha = 0.65f),
+                maxLines = if (singleLine) 1 else 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = singleLine,
             minLines = minLines,
-            // A long imported script must not turn one card into a full screen: cap the height
-            // and let the field scroll internally (BasicTextField scrolls when maxLines is hit).
             maxLines = maxLines,
             visualTransformation = visualTransformation,
             textStyle = TextStyle(
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 color = P.text,
                 fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default
             ),
             cursorBrush = SolidColor(P.accent),
-            modifier = Modifier.fillMaxWidth().trackTextFocus().then(
-                if (onEditingFinished == null) Modifier
-                else Modifier.onFocusChanged { if (!it.isFocused) onEditingFinished() }
-            )
+            modifier = Modifier
+                .fillMaxWidth()
+                .trackTextFocus()
+                .onFocusChanged { st ->
+                    val wasFocused = focused
+                    focused = st.isFocused
+                    if (wasFocused && !st.isFocused) onEditingFinished?.invoke()
+                }
         )
     }
 }
 
-/** Search box with a leading icon. */
+/** 现代搜索框：矢量搜索图标 + 聚焦描边 + 一键清空按钮。 */
 @Composable
 fun SearchField(
     value: String,
@@ -130,47 +144,67 @@ fun SearchField(
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null
 ) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(9.dp)
     Row(
         modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(P.panelAlt)
-            .border(1.dp, P.border, RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .clip(shape)
+            .background(if (focused) P.card else P.panelAlt)
+            .border(
+                width = if (focused) 1.5.dp else 1.dp,
+                color = if (focused) P.accent else P.borderSoft,
+                shape = shape
+            )
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("⌕", fontSize = 12.sp, color = P.textDim)
-        Box(Modifier.width(6.dp).size(0.dp))
+        Icon(
+            imageVector = Icons.Filled.Search,
+            contentDescription = null,
+            tint = if (focused) P.accent else P.textDim,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(Modifier.width(7.dp))
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) {
-                Text(placeholder, fontSize = 11.5.sp, color = P.textDim.copy(alpha = 0.75f), maxLines = 1)
+                Text(
+                    placeholder,
+                    fontSize = 12.sp,
+                    color = P.textDim.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                textStyle = TextStyle(fontSize = 11.5.sp, color = P.text),
+                textStyle = TextStyle(fontSize = 12.sp, color = P.text),
                 cursorBrush = SolidColor(P.accent),
-                modifier = Modifier.fillMaxWidth().trackTextFocus()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .trackTextFocus()
+                    .onFocusChanged { focused = it.isFocused }
                     .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
+            )
+        }
+        if (value.isNotEmpty()) {
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "清空搜索",
+                tint = P.textDim,
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .clickable { onValueChange("") }
+                    .padding(1.dp)
             )
         }
     }
 }
 
-/**
- * Compact dropdown: a read-only "select" box that opens a menu of [items]. Used on the 真机 page
- * so every available MCP tool and every enum/choice parameter shows as a pick-list instead of a
- * free-text input — no more guessing tool names or exact option strings.
- *
- * [items] are the raw values (e.g. tool names, enum members). [labelOf] turns one value into the
- * text shown in the closed box (defaults to the value itself); [placeholder] is shown when
- * [value] is blank. [modifier] is applied to the trigger row so the caller controls width.
- * With [searchable] the open menu shows a filter box on top, so long lists (40+ tools) stay usable.
- *
- * Grouping: when [groupOf] is provided, the open menu renders a header per group (in the order the
- * items first appear). Values for which [groupOf] returns null are shown without any header.
- * [groupLabelOf] turns a group key into the header text.
- */
+/** 紧凑下拉选择框。 */
 @Composable
 fun DropdownField(
     value: String,
@@ -191,34 +225,40 @@ fun DropdownField(
         if (q.isEmpty()) items else items.filter { labelOf(it).lowercase().contains(q) || it.lowercase().contains(q) }
     }
     val current = items.firstOrNull { it == value }
+    val shape = RoundedCornerShape(8.dp)
     Box(modifier) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(5.dp))
+                .clip(shape)
                 .background(P.codeBg)
-                .border(1.dp, P.border, RoundedCornerShape(5.dp))
+                .border(1.dp, P.border, shape)
                 .clickable { if (items.isNotEmpty()) expanded = true }
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 9.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 if (current != null) labelOf(current)
                 else if (value.isNotEmpty()) labelOf(value)
                 else placeholder,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 color = if (current != null || value.isNotEmpty()) P.text else P.textDim.copy(alpha = 0.7f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Text(" ▾", fontSize = 9.sp, color = P.textDim)
+            Icon(
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = P.textDim,
+                modifier = Modifier.size(16.dp)
+            )
         }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false; query = "" }
         ) {
-            Column(Modifier.widthIn(min = 190.dp)) {
+            Column(Modifier.widthIn(min = 200.dp)) {
                 if (searchable) {
                     InlineField(
                         query,
@@ -230,11 +270,10 @@ fun DropdownField(
                 }
                 if (visible.isEmpty()) {
                     DropdownMenuItem(
-                        text = { Text("无匹配项", fontSize = 11.5.sp, color = P.textDim) },
+                        text = { Text("无匹配项", fontSize = 12.sp, color = P.textDim) },
                         onClick = {}
                     )
                 } else {
-                    // 分组：保持 items 的首次出现顺序；groupOf 返回 null 的项归到无标题的 "" 组。
                     val grouped = LinkedHashMap<String, MutableList<String>>()
                     if (groupOf == null) {
                         grouped[""] = visible.toMutableList()
@@ -247,8 +286,8 @@ fun DropdownField(
                         if (g.isNotEmpty()) {
                             Text(
                                 groupLabelOf(g),
-                                fontSize = 9.sp,
-                                color = P.textDim.copy(alpha = 0.75f),
+                                fontSize = 10.sp,
+                                color = P.textDim.copy(alpha = 0.8f),
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -260,7 +299,7 @@ fun DropdownField(
                                 text = {
                                     Text(
                                         labelOf(item),
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
                                         color = if (item == value) P.accent else P.text,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -281,12 +320,7 @@ fun DropdownField(
 }
 
 /**
- * 可编辑下拉：既能点开菜单选预置项，也能直接手输自定义值——「免手输」的同时不堵死输入。
- * 用于工具参数表单：enum 给默认项，string/number/boolean 给类型化预置 + 历史值。
- * 结构：文本输入框（当前值可改）+ 右侧 ▾ 按钮（点击就地展开 [items] 菜单，选中回填输入框）。
- *
- * 注意：不用 Popup 弹层（DropdownMenu），因为本组件常被放在 verticalScroll 容器里，
- * 滚动容器内的 Popup 锚点定位会失效（真机实测点 ▾ 无反应）。改为就地展开列，绝对可靠。
+ * 可编辑下拉：既能点开列表选预置项，也能直接手输自定义值。
  */
 @Composable
 fun EditableDropdownField(
@@ -299,68 +333,81 @@ fun EditableDropdownField(
     mono: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
     Column(modifier) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(5.dp))
-                .background(P.codeBg)
-                .border(1.dp, P.border, RoundedCornerShape(5.dp))
+                .clip(shape)
+                .background(if (focused) P.card else P.codeBg)
+                .border(if (focused) 1.5.dp else 1.dp, if (focused) P.accent else P.border, shape)
                 .padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.weight(1f)) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(placeholder, fontSize = 11.5.sp, color = P.textDim.copy(alpha = 0.7f), maxLines = 1)
+                    Text(
+                        placeholder,
+                        fontSize = 12.sp,
+                        color = P.textDim.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                    )
                 }
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
                     textStyle = TextStyle(
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         color = P.text,
                         fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default
                     ),
                     cursorBrush = SolidColor(P.accent),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).trackTextFocus()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                        .trackTextFocus()
+                        .onFocusChanged { focused = it.isFocused }
                 )
             }
             if (items.isNotEmpty()) {
-                // 独立大点击区按钮（约 40dp 高），比纯字符可靠；背景色区分可点
-                Box(
+                Row(
                     Modifier
                         .padding(3.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .background(P.panelAlt)
                         .clickable { expanded = !expanded }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        if (expanded) "预置 ▴" else "预置 ▾",
-                        fontSize = 10.sp,
-                        color = P.accent,
-                        maxLines = 1
+                    Text("预置", fontSize = 10.5.sp, color = P.accent, fontWeight = FontWeight.Medium)
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = P.accent,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
         }
         if (expanded) {
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(4.dp))
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(P.panelAlt)
-                    .border(1.dp, P.border, RoundedCornerShape(5.dp))
-                    .padding(vertical = 2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(P.card)
+                    .border(1.dp, P.border, RoundedCornerShape(8.dp))
+                    .padding(vertical = 4.dp)
             ) {
                 items.forEach { item ->
                     Text(
                         labelOf(item).ifEmpty { "（空字符串）" },
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         color = if (item == value) P.accent else P.text,
+                        fontWeight = if (item == value) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
@@ -369,7 +416,7 @@ fun EditableDropdownField(
                                 expanded = false
                                 onValueChange(item)
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
                     )
                 }
             }

@@ -22,12 +22,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.Color
+import com.autojs6.studio.ui.components.Divider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,7 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.platform.BackHandler
 import com.autojs6.studio.ui.*
+import com.autojs6.studio.ui.components.LayoutBoundsInspector
+import com.autojs6.studio.ui.components.SectionTabs
 import com.autojs6.studio.ui.fields.InlineField
+import com.autojs6.studio.ui.fields.SearchField
 import com.autojs6.studio.ui.Palette as P
 
 /** 五个阶段的标题，导航和页头共用。 */
@@ -56,88 +67,165 @@ internal val STEP_STAGE_TITLES = listOf("目标 App", "识别页面", "选择节
 @Composable
 fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: () -> Unit) {
     val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
-    // 控制条默认折叠，把高度让给候选/步骤；需要时从页头展开。
     var controlOpen by remember { mutableStateOf(false) }
+    var actionOpen by remember { mutableStateOf(false) }
+    var recordControlToScript by remember { mutableStateOf(true) }
+    // 阶段 3 布局范围一键全屏放大模式：隐藏顶部导航和底栏，让布局范围图占据近 100% 屏幕
+    var immersiveBounds by remember { mutableStateOf(false) }
 
-    // 全屏页脱离了 DevicePane，自动探活要在这里补上。
+    LaunchedEffect(state.stepWizardStage) {
+        if (state.stepWizardStage != 2) immersiveBounds = false
+    }
+
     LaunchedEffect(Unit) {
         if (!connected) state.connectDevice()
     }
 
-    // 系统返回键先退出全屏，而不是直接退出应用。
-    BackHandler(enabled = true) { onExit() }
+    BackHandler(enabled = true) {
+        when {
+            actionOpen -> actionOpen = false
+            controlOpen -> controlOpen = false
+            immersiveBounds -> immersiveBounds = false
+            else -> onExit()
+        }
+    }
+
+    val compactMode = state.stepWizardStage == 2
 
     Box(modifier.fillMaxSize().background(P.bg)) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            StepGuideHeader(
-                state,
-                connected,
-                controlOpen = controlOpen,
-                onToggleControl = { controlOpen = !controlOpen }
-            )
+            if (!immersiveBounds) {
+                StepGuideHeader(
+                    state,
+                    connected,
+                    controlOpen = controlOpen,
+                    actionOpen = actionOpen,
+                    compact = compactMode,
+                    onToggleControl = {
+                        actionOpen = false
+                        controlOpen = !controlOpen
+                    },
+                    onToggleAction = {
+                        controlOpen = false
+                        actionOpen = !actionOpen
+                    },
+                    onExit = onExit
+                )
+                Divider()
+            }
             StepStageContent(
                 state,
                 connected,
                 Modifier.fillMaxWidth().weight(1f),
-                showInlineControls = controlOpen,
-                // 全屏页头已经固定显示目标不一致警告，正文不再重复一条。
+                showInlineControls = false,
                 showMismatch = false,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-            )
-            StepGuideFooter(
-                state,
-                Modifier.fillMaxWidth().background(P.panel).padding(10.dp),
-                showNav = false,
-                generateOnFinal = true
+                immersiveBounds = immersiveBounds,
+                onToggleImmersiveBounds = { immersiveBounds = !immersiveBounds },
+                onOpenControlOverlay = if (connected && immersiveBounds) {
+                    { actionOpen = false; controlOpen = true }
+                } else null,
+                onOpenActionOverlay = if (immersiveBounds) {
+                    { controlOpen = false; actionOpen = true }
+                } else null,
+                contentPadding = if (compactMode) PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                else PaddingValues(horizontal = 14.dp, vertical = 12.dp)
             )
         }
-
-        // 悬浮退出：盖在页头左上角，不参与页头排版。
-        Surface(
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 8.dp),
-            shape = RoundedCornerShape(8.dp),
-            color = P.panelAlt,
-            border = BorderStroke(1.dp, P.border),
-            shadowElevation = 4.dp
-        ) {
-            Text(
-                "← 返回",
-                fontSize = 11.sp,
-                color = P.text,
-                modifier = Modifier.clickable { onExit() }.padding(horizontal = 10.dp, vertical = 7.dp)
+        if (controlOpen && connected) {
+            StepControlFloatingLayer(
+                state = state,
+                recordToScript = recordControlToScript,
+                onRecordToScriptChange = { recordControlToScript = it },
+                onDismiss = { controlOpen = false },
+                topOffsetDp = if (immersiveBounds) 46 else 56
+            )
+        }
+        if (actionOpen) {
+            StepAddActionFloatingLayer(
+                state = state,
+                onDismiss = { actionOpen = false },
+                topOffsetDp = if (immersiveBounds) 46 else 56
             )
         }
     }
 }
 
-/** 全屏页头：标题/目标、全局状态条、5 阶段导航、目标不一致警告。整体固定，不随内容滚动。 */
+/** 全屏页头：返回按钮 + 标题 + 动作浮窗 + 控制浮窗 + 全局状态条 + 5 步进度条；compact=true 时极致压缩高度把空间让给布局范围图。 */
 @Composable
 internal fun StepGuideHeader(
     state: StudioState,
     connected: Boolean,
     controlOpen: Boolean = false,
-    onToggleControl: (() -> Unit)? = null
+    actionOpen: Boolean = false,
+    compact: Boolean = false,
+    onToggleControl: (() -> Unit)? = null,
+    onToggleAction: (() -> Unit)? = null,
+    onExit: (() -> Unit)? = null
 ) {
     Column(Modifier.fillMaxWidth().background(P.panel)) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 96.dp, end = 10.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.fillMaxWidth().padding(
+                horizontal = 10.dp,
+                vertical = if (compact) 6.dp else 10.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("分步搭建", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+            if (onExit != null) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(P.panelAlt)
+                        .clickable(onClick = onExit)
+                        .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        tint = P.text,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text("返回", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = P.text)
+                }
+            }
+            if (compact) {
+                val targetLabel = state.stepTargetApp.ifBlank { state.stepTargetPkg }.ifBlank { "未选 App" }
                 Text(
-                    when {
-                        state.stepTargetApp.isNotBlank() || state.stepTargetPkg.isNotBlank() ->
-                            "目标：${state.stepTargetApp.ifBlank { state.stepTargetPkg }}"
-                        connected -> "未选择目标 App"
-                        else -> "真机未连接"
-                    },
-                    fontSize = 9.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    "分步搭建 · $targetLabel",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = P.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+            } else {
+                Column(Modifier.weight(1f)) {
+                    Text("分步搭建", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                    Text(
+                        when {
+                            state.stepTargetApp.isNotBlank() || state.stepTargetPkg.isNotBlank() ->
+                                "目标：${state.stepTargetApp.ifBlank { state.stepTargetPkg }}"
+                            connected -> "选择目标 App 开始"
+                            else -> "真机未连接"
+                        },
+                        fontSize = 11.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (onToggleAction != null) {
+                SmallButton(if (actionOpen) "收起动作" else "+ 动作", primary = actionOpen) { onToggleAction() }
             }
             if (connected && onToggleControl != null) {
-                SmallButton(if (controlOpen) "控制 ▴" else "控制 ▾") { onToggleControl() }
-                Spacer(Modifier.width(6.dp))
+                SmallButton(
+                    when {
+                        controlOpen -> "收起控制"
+                        compact -> "控制"
+                        else -> "真机控制"
+                    }
+                ) { onToggleControl() }
             }
             if (!connected) {
                 SmallButton("去连接", primary = true) {
@@ -147,38 +235,200 @@ internal fun StepGuideHeader(
             }
         }
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = if (compact) 6.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp)
         ) {
-            StepStatusBar(state)
-            StepStageNav(state)
+            if (!compact) StepStatusBar(state)
+            StepStageNav(state, compact = compact)
             if (state.stepTargetMismatchPkg.isNotBlank()) StepTargetMismatchBar(state)
         }
     }
 }
 
 /**
- * 分步搭建的正文：只负责当前阶段的内容，不包含阶段导航和上一步/下一步。
- * 嵌入模式和全屏模式复用同一份内容，避免两套 UI 走偏。
+ * 分步搭建的正文：
+ *  - 阶段 3 的「布局范围」模式使用弹性 Column + weight(1f) 填满全部可用视口，解除 LazyColumn 高度约束；
+ *  - 其余阶段与「节点列表」模式继续使用 LazyColumn 流畅滚动。
  */
 @Composable
 internal fun StepStageContent(
     state: StudioState,
     connected: Boolean,
     modifier: Modifier = Modifier,
-    showInlineControls: Boolean = true,
+    showInlineControls: Boolean = false,
     showMismatch: Boolean = true,
+    immersiveBounds: Boolean = false,
+    onToggleImmersiveBounds: (() -> Unit)? = null,
+    onEnterFullscreen: (() -> Unit)? = null,
+    onOpenControlOverlay: (() -> Unit)? = null,
+    onOpenActionOverlay: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp)
 ) {
+    var pickQuery by remember { mutableStateOf("") }
+    var pickOnlyClickable by remember { mutableStateOf(false) }
+    var pickViewMode by remember { mutableStateOf("bounds") } // "bounds" = 布局范围分析 | "list" = 列表
+    var boundsOnlyLocatable by remember { mutableStateOf(false) }
+
+    // 阶段 3 布局范围模式：吃满全部剩余高度，让一格一格画面尽可能大！
+    if (state.stepWizardStage == 2 && pickViewMode == "bounds") {
+        val boundsSource = state.stepAllBoundsNodes.ifEmpty { state.stepLayoutNodes }
+        Column(
+            modifier.fillMaxSize().padding(
+                horizontal = if (immersiveBounds) 4.dp else 8.dp,
+                vertical = if (immersiveBounds) 4.dp else 6.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (showInlineControls && connected) {
+                InlineStepControlStrip(state)
+            }
+            if (showMismatch && state.stepTargetMismatchPkg.isNotBlank()) {
+                StepTargetMismatchBar(state)
+            }
+            // 工具栏：
+            //  - 嵌入子页同时含「+动作 / 控制 / 刷新 / 全屏」时用 FlowRow 自适应换行，手机窄屏绝不挤成 "..."；
+            //  - 全屏分步搭建页（普通 / 沉浸模式）继续保持单行极致紧凑。
+            val embeddedToolbar = !immersiveBounds && (onOpenActionOverlay != null || onOpenControlOverlay != null)
+            if (embeddedToolbar) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SectionTabs(
+                        tabs = listOf(
+                            "bounds" to "布局框",
+                            "list" to "列表"
+                        ),
+                        selected = pickViewMode,
+                        onSelect = { pickViewMode = it },
+                        fill = false
+                    )
+                    Box(Modifier.align(Alignment.CenterVertically)) {
+                        TinyToggle("仅可定位", boundsOnlyLocatable) { boundsOnlyLocatable = it }
+                    }
+                    if (onOpenActionOverlay != null) {
+                        SmallButton("+ 动作") { onOpenActionOverlay() }
+                    }
+                    if (onOpenControlOverlay != null) {
+                        SmallButton("控制") { onOpenControlOverlay() }
+                    }
+                    SmallButton(if (state.stepBusy) "刷新中" else "刷新", enabled = !state.stepBusy) {
+                        if (boundsSource.isEmpty()) state.stepperRecognize() else state.stepperRefreshBoundsShot()
+                    }
+                    if (onEnterFullscreen != null) {
+                        SmallButton("全屏", primary = true) { onEnterFullscreen() }
+                    }
+                }
+            } else {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!immersiveBounds) {
+                        SectionTabs(
+                            tabs = listOf(
+                                "bounds" to "布局框",
+                                "list" to "列表"
+                            ),
+                            selected = pickViewMode,
+                            onSelect = { pickViewMode = it },
+                            fill = false
+                        )
+                    } else {
+                        Text(
+                            "${boundsSource.size} 框",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = P.text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TinyToggle("仅可定位", boundsOnlyLocatable) { boundsOnlyLocatable = it }
+                    if (onOpenActionOverlay != null) {
+                        SmallButton("+动作") { onOpenActionOverlay() }
+                    }
+                    if (onOpenControlOverlay != null) {
+                        SmallButton("控制") { onOpenControlOverlay() }
+                    }
+                    SmallButton(if (state.stepBusy) "刷新中" else "刷新", enabled = !state.stepBusy) {
+                        if (boundsSource.isEmpty()) state.stepperRecognize() else state.stepperRefreshBoundsShot()
+                    }
+                    if (onToggleImmersiveBounds != null) {
+                        SmallButton(if (immersiveBounds) "还原" else "全屏", primary = immersiveBounds) { onToggleImmersiveBounds() }
+                    }
+                }
+            }
+
+            if (state.stepWaitInProgress) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("等待翻页 ${state.stepWaitAttempt}/${state.stepWaitMaxAttempts}", fontSize = 10.5.sp, color = P.info)
+                    Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(4.dp)).background(P.codeBg)) {
+                        Box(
+                            Modifier.fillMaxWidth(
+                                (state.stepWaitAttempt.toFloat() / state.stepWaitMaxAttempts.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            ).fillMaxHeight().background(P.accent)
+                        )
+                    }
+                }
+            }
+
+            if (boundsSource.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            if (state.stepBusy) "正在读取真机截屏与布局范围…"
+                            else "还没有布局数据，点下方按钮立即读取",
+                            fontSize = 12.sp, color = P.textDim
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SmallButton("重新识别", primary = true, enabled = !state.stepBusy) { state.stepperRecognize() }
+                            SmallButton("返回连接") {
+                                state.exitStepFullscreen()
+                                state.deviceTab = "connect"
+                            }
+                        }
+                    }
+                }
+            } else {
+                LayoutBoundsInspector(
+                    nodes = boundsSource,
+                    screenshotBase64 = state.stepScreenshotBase64,
+                    screenWidth = state.stepScreenWidth,
+                    screenHeight = state.stepScreenHeight,
+                    busy = state.stepBusy,
+                    onlyLocatable = boundsOnlyLocatable,
+                    onClickNode = { node ->
+                        val dup = node.locatable && state.stepLayoutNodes.count { it.rawSelectorValue == node.rawSelectorValue } > 1
+                        state.stepperClickLayoutNode(node, usePoint = dup)
+                    },
+                    onCopySelector = { node -> state.stepperCopyNodeSelector(node) },
+                    onRefresh = { state.stepperRefreshBoundsShot() },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    explainText = state.stepExplainResult,
+                    onExplainNode = { node -> state.explainLayoutNode(node) }
+                )
+            }
+        }
+        return
+    }
+
     LazyColumn(
         modifier.fillMaxWidth(),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 控制条留在搭建流程内：识别、点击和记录步骤时，不必离开这个页面。
         if (showInlineControls && connected) item(key = "inline-controls") { InlineStepControlStrip(state) }
 
-        // 状态条在主界面 TopBar 下方固定显示（见 StudioApp），这里只放目标不一致警告。
         if (showMismatch && state.stepTargetMismatchPkg.isNotBlank()) {
             item(key = "target-mismatch") { StepTargetMismatchBar(state) }
         }
@@ -186,7 +436,17 @@ internal fun StepStageContent(
         when (state.stepWizardStage) {
             0 -> item(key = "stage-target") { StageTargetApp(state) }
             1 -> item(key = "stage-recognize") { StageRecognize(state) }
-            2 -> stagePickNodes(state)
+            2 -> stagePickNodes(
+                state = state,
+                viewMode = pickViewMode,
+                onViewModeChange = { pickViewMode = it },
+                boundsOnlyLocatable = boundsOnlyLocatable,
+                onBoundsOnlyLocatableChange = { boundsOnlyLocatable = it },
+                query = pickQuery,
+                onQueryChange = { pickQuery = it },
+                onlyClickable = pickOnlyClickable,
+                onOnlyClickableChange = { pickOnlyClickable = it }
+            )
             3 -> item(key = "stage-actions") { StageAddActions(state) }
             else -> stageReview(state)
         }
@@ -235,19 +495,21 @@ private fun StageTargetApp(state: StudioState) {
                     modifier = Modifier.fillMaxWidth()
                 )
                 val q = state.appQuery.trim().lowercase()
+                val filteredApps = remember(state.installedApps, q) {
+                    state.installedApps.filter { q.isBlank() || it.second.lowercase().contains(q) || it.first.lowercase().contains(q) }
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    state.installedApps
-                        .filter { q.isBlank() || it.second.lowercase().contains(q) || it.first.lowercase().contains(q) }
+                    filteredApps
                         .take(12)
                         .forEach { (pkg, label) ->
                             SmallButton(label.ifBlank { pkg }) { state.stepperLaunchApp(pkg, label) }
                         }
                 }
-                if (state.installedApps.size > 12) {
-                    Text("（还有 ${state.installedApps.size - 12} 个，搜关键词过滤）", fontSize = 8.5.sp, color = P.textDim)
+                if (filteredApps.size > 12) {
+                    Text("（还有 ${filteredApps.size - 12} 个，搜关键词过滤）", fontSize = 8.5.sp, color = P.textDim)
                 }
             }
             Row(
@@ -318,11 +580,37 @@ private fun StageRecognize(state: StudioState) {
                     .clickable { advancedRecognitionOpen = !advancedRecognitionOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("高级识别（OCR 文字 / 原始布局）", fontSize = 10.sp, color = P.textDim, modifier = Modifier.weight(1f))
+                Text("高级识别（OCR 文字 / YOLO 视觉框）", fontSize = 10.sp, color = P.textDim, modifier = Modifier.weight(1f))
                 Text(if (advancedRecognitionOpen) "▴ 收起" else "▾ 展开", fontSize = 9.sp, color = P.accent)
             }
             if (advancedRecognitionOpen) {
-                SmallButton("OCR 文字识别（不可点击）") { state.stepperOcrRecognize() }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SmallButton("OCR 文字识别（不可点击）") { state.stepperOcrRecognize() }
+                    }
+                    val hasYolo = state.deviceInfo?.plugins?.any { it.id.equals("yolo", true) && it.available } == true
+                    if (hasYolo || state.deviceToolNames.contains("yolo_detect")) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            InlineField(
+                                value = state.stepYoloModelDir,
+                                onValueChange = { state.stepYoloModelDir = it },
+                                placeholder = "YOLO 模型目录（如 models/yolo11n）",
+                                mono = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmallButton(if (state.stepYoloBusy) "YOLO 检测中…" else "YOLO 视觉框识别", enabled = !state.stepYoloBusy) {
+                                state.stepperRunYoloDetect()
+                            }
+                        }
+                    }
+                }
             }
             val locatableCount = state.stepLayoutNodes.count { it.locatable }
             val clickableCount = state.stepLayoutNodes.count { it.clickable }
@@ -368,17 +656,30 @@ private fun StageRecognize(state: StudioState) {
     }
 }
 
-/** 阶段 3：选择并记录节点（与阶段 2 共用 stepLayoutNodes）。候选行直接进入 LazyColumn，避免嵌套滚动。 */
-private fun LazyListScope.stagePickNodes(state: StudioState) {
+/** 阶段 3：选择并记录节点。支持「布局范围（AutoJs6 风格一格一格）」与「节点列表」两种模式。 */
+private fun LazyListScope.stagePickNodes(
+    state: StudioState,
+    viewMode: String,
+    onViewModeChange: (String) -> Unit,
+    boundsOnlyLocatable: Boolean,
+    onBoundsOnlyLocatableChange: (Boolean) -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onlyClickable: Boolean,
+    onOnlyClickableChange: (Boolean) -> Unit
+) {
     item(key = "pick-header") {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "③ 选择节点（点一行 = 真机点击 → 记一步 → 自动识别下一屏）",
-                fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionTabs(
+                tabs = listOf(
+                    "bounds" to "布局范围（一格一格）",
+                    "list" to "节点列表（${state.stepLayoutNodes.count { it.locatable }}）"
+                ),
+                selected = viewMode,
+                onSelect = onViewModeChange
             )
-            Text("● 可点　○ 仅文本定位；同名节点用 #序号 区分。", fontSize = 8.5.sp, color = P.textDim)
             if (state.stepWaitInProgress) {
-                Text("等待真机页面刷新… ${state.stepWaitAttempt}/${state.stepWaitMaxAttempts}", fontSize = 10.sp, color = P.info)
+                Text("等待真机页面刷新… ${state.stepWaitAttempt}/${state.stepWaitMaxAttempts}", fontSize = 11.sp, color = P.info)
                 Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)).background(P.codeBg)) {
                     Box(
                         Modifier.fillMaxWidth(
@@ -387,41 +688,120 @@ private fun LazyListScope.stagePickNodes(state: StudioState) {
                     )
                 }
             }
+            if (viewMode == "bounds") {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("绿色框为控件范围，直接点任意一格查看并点击", fontSize = 11.sp, color = P.textDim)
+                    TinyToggle("仅可定位", boundsOnlyLocatable, onBoundsOnlyLocatableChange)
+                }
+            } else {
+                SearchField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = "搜索节点文案 / desc / id（如 补贴、领取）",
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("● 可点 · ↑pN 父可点 · ↓ 子可点 · ○ 文本", fontSize = 10.sp, color = P.textDim)
+                    TinyToggle("仅看可点", onlyClickable, onOnlyClickableChange)
+                }
+            }
         }
     }
 
-    val nodes = stepCandidateNodes(state.stepLayoutNodes).take(400)
-    if (nodes.isEmpty()) {
-        item(key = "pick-empty") {
-            Text(
-                if (state.stepBusy) "正在识别当前页…"
-                else "还没有节点：点「重新识别」读取当前屏幕上的按钮；也可以回阶段 2「识别页面」再识别。",
-                fontSize = 10.sp, color = P.textDim
-            )
+    if (viewMode == "bounds") {
+        val boundsSource = state.stepAllBoundsNodes.ifEmpty { state.stepLayoutNodes }
+        if (boundsSource.isEmpty()) {
+            item(key = "bounds-empty") {
+                Text(
+                    if (state.stepBusy) "正在读取当前屏幕布局范围与截屏…"
+                    else "还没有布局数据：点下方「重新识别」读取真机屏幕。",
+                    fontSize = 11.5.sp, color = P.textDim
+                )
+            }
+        } else {
+            item(key = "bounds-inspector") {
+                LayoutBoundsInspector(
+                    nodes = boundsSource,
+                    screenshotBase64 = state.stepScreenshotBase64,
+                    screenWidth = state.stepScreenWidth,
+                    screenHeight = state.stepScreenHeight,
+                    busy = state.stepBusy,
+                    onlyLocatable = boundsOnlyLocatable,
+                    onClickNode = { node ->
+                        // 同文案多个节点时用坐标点当前这一格，避免误点第一个
+                        val dup = node.locatable && state.stepLayoutNodes.count { it.rawSelectorValue == node.rawSelectorValue } > 1
+                        state.stepperClickLayoutNode(node, usePoint = dup)
+                    },
+                    onCopySelector = { node -> state.stepperCopyNodeSelector(node) },
+                    onRefresh = { state.stepperRefreshBoundsShot() }
+                )
+            }
         }
     } else {
-        val labelCounts = nodes.groupingBy { it.text.ifBlank { it.desc } }.eachCount()
-        val seen = mutableMapOf<String, Int>()
-        val rows = nodes.map { node ->
-            val label = node.text.ifBlank { node.desc }
-            val nth = (seen[label] ?: 0) + 1
-            seen[label] = nth
-            CandidateRow(
-                node = node,
-                label = label,
-                nth = nth,
-                duplicate = (labelCounts[label] ?: 0) > 1,
-                mark = if (node.clickable) "●" else "○"
-            )
-        }
-        itemsIndexed(rows, key = { index, _ -> "pick-node-$index" }) { _, row ->
-            CandidateNodeRow(state, row)
+        val kw = query.trim().lowercase()
+        val allCandidates = stepCandidateNodes(state.stepLayoutNodes)
+        val nodes = allCandidates
+            .filter { n ->
+                (!onlyClickable || n.effectiveClickable) &&
+                    (kw.isEmpty() ||
+                        n.text.lowercase().contains(kw) ||
+                        n.desc.lowercase().contains(kw) ||
+                        n.id.lowercase().contains(kw) ||
+                        n.shortClass.lowercase().contains(kw))
+            }
+            .take(400)
+
+        if (nodes.isEmpty()) {
+            item(key = "pick-empty") {
+                Text(
+                    when {
+                        state.stepBusy -> "正在识别当前页…"
+                        allCandidates.isNotEmpty() -> "没有匹配「$query」的节点，清空搜索或取消「仅看可点」试试。"
+                        else -> "还没有节点：点「重新识别」读取当前屏幕上的按钮；也可以回阶段 2「识别页面」再识别。"
+                    },
+                    fontSize = 11.5.sp, color = P.textDim
+                )
+            }
+        } else {
+            val labelCounts = nodes.groupingBy { it.rawSelectorValue }.eachCount()
+            val seen = mutableMapOf<String, Int>()
+            val rows = nodes.map { node ->
+                val rawVal = node.rawSelectorValue
+                val nth = (seen[rawVal] ?: 0) + 1
+                seen[rawVal] = nth
+                val mark = when {
+                    node.clickable -> "●"
+                    node.compassPath.isNotEmpty() -> "↑${node.compassPath}"
+                    node.clickableDescendant -> "↓"
+                    else -> "○"
+                }
+                CandidateRow(
+                    node = node,
+                    label = node.label,
+                    nth = nth,
+                    duplicate = (labelCounts[rawVal] ?: 0) > 1,
+                    mark = mark
+                )
+            }
+            itemsIndexed(rows, key = { index, _ -> "pick-node-$index" }) { _, row ->
+                CandidateNodeRow(state, row)
+            }
         }
     }
 
     item(key = "pick-actions") {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallButton("重新识别", primary = nodes.isEmpty()) { state.stepperRecognize() }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallButton("重新识别", primary = state.stepAllBoundsNodes.isEmpty() && state.stepLayoutNodes.isEmpty()) {
+                state.stepperRecognize()
+            }
             if (state.stepWaitNeedsRetry) SmallButton("重试等待") { state.stepperRetryWait() }
             SmallButton("返回连接") {
                 state.exitStepFullscreen()
@@ -442,47 +822,79 @@ private data class CandidateRow(
 @Composable
 private fun CandidateNodeRow(state: StudioState, row: CandidateRow) {
     val dupSuffix = if (row.duplicate) " #${row.nth}" else ""
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
-            .clickable(enabled = !state.stepBusy) {
-                // 同名节点文本选择器只能命中第一个，改用坐标点当前这一行。
-                state.stepperClickLayoutNode(row.node, usePoint = row.duplicate)
-            }
-            .background(P.panelAlt)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    val badgeColor = when {
+        row.node.clickable -> P.ok
+        row.node.compassPath.isNotEmpty() -> P.accent
+        row.node.clickableDescendant -> P.info
+        else -> P.textDim
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(9.dp),
+        color = P.card,
+        border = BorderStroke(1.dp, P.borderSoft)
     ) {
-        Text(
-            "${row.mark} ${row.label}$dupSuffix · ${row.node.shortClass}",
-            fontSize = 10.sp, color = P.text, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-        )
-        Text("y=${row.node.top}", fontSize = 8.sp, color = P.textDim)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(enabled = !state.stepBusy) {
+                    state.stepperClickLayoutNode(row.node, usePoint = row.duplicate)
+                }
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                row.mark,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = badgeColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(badgeColor.copy(alpha = 0.12f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${row.label}$dupSuffix",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = P.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${row.node.selectorBy} · ${row.node.shortClass} · y=${row.node.top}",
+                    fontSize = 10.sp,
+                    color = P.textDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
-/** 阶段 4：插入可选动作。 */
+/** 阶段 4：插入可选动作（与「+ 动作」浮窗共用统一去重面板）。 */
 @Composable
 private fun StageAddActions(state: StudioState) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("④ 插入模块动作（带参数）", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            com.autojs6.studio.step.StepTemplates.menu.forEach { action ->
-                SmallButton(if (action.id == "wait") "${action.title}（选秒数）" else action.title) {
-                    state.stepperInsertTemplate(action)
-                }
-            }
-            SmallButton("插入积木（从积木库选）", primary = true) { state.openStepBlockPicker() }
-        }
-        // 「插入积木」：像三点菜单展开的积木页面，选一个积木即插入已录步骤并关闭
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "④ 添加动作到脚本（提示：在「3. 选择节点」时也可随时点右上角「+ 动作」浮窗直接插入）",
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = P.textDim
+        )
+        StepActionPanelContent(
+            state = state,
+            defaultCatalogExpanded = true,
+            catalogMaxHeightDp = 320,
+            onActionInserted = null
+        )
+        // 兼容旧入口触发的积木库弹窗和等待秒数弹窗
         if (state.stepBlockPickerOpen) {
             StepBlockPickerDialog(state)
         }
-        // 等待秒数弹窗
         if (state.stepWaitDialogOpen) {
             var secText by remember(state.stepWaitDialogOpen) { mutableStateOf(state.stepWaitSeconds.toString()) }
             AlertDialog(
@@ -517,22 +929,42 @@ private fun StageAddActions(state: StudioState) {
 /** 阶段 5：审查已录步骤与生成。步骤行直接进入 LazyColumn，避免嵌套滚动。 */
 private fun LazyListScope.stageReview(state: StudioState) {
     item(key = "review-header") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "⑤ 已录步骤（自上而下执行）",
-                fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.textDim, modifier = Modifier.weight(1f)
-            )
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "⑤ 已录步骤（共 ${state.stepEntries.size} 步）",
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text
+                    )
+                    val target = state.stepTargetApp.ifBlank { state.stepTargetPkg }
+                    Text(
+                        if (target.isNotBlank()) "目标：$target（生成时自动补齐打开目标 App）"
+                        else "直接选节点时会自动识别当前前台 App 并补齐打开步骤",
+                        fontSize = 9.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SmallButton("✨ 生成脚本", primary = true, enabled = !state.stepBusy) {
+                    state.stepperGenerateAndClose()
+                }
+            }
             if (state.stepEntries.isNotEmpty()) {
-                Text("${state.stepEntries.size} 步", fontSize = 9.5.sp, color = P.ok)
-                Spacer(Modifier.width(8.dp))
-                SmallButton("撤销一步") { state.stepperUndoLast() }
-                SmallButton("清空") { state.stepperClear() }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmallButton("撤销一步") { state.stepperUndoLast() }
+                    SmallButton("清空步骤") { state.stepperClear() }
+                }
             }
         }
     }
     if (state.stepEntries.isEmpty()) {
         item(key = "review-empty") {
-            Text("还没录步骤：点上面的可点节点（真机翻页+记录），或插模块动作。", fontSize = 9.5.sp, color = P.textDim)
+            Text("还没录步骤：点顶部「3.选择节点」点框记步，或点右上角「+ 动作」插入等待/护栏动作。", fontSize = 10.sp, color = P.textDim)
         }
     } else {
         itemsIndexed(state.stepEntries, key = { index, _ -> "step-entry-$index" }) { index, entry ->
@@ -541,8 +973,8 @@ private fun LazyListScope.stageReview(state: StudioState) {
     }
     item(key = "review-note") {
         Text(
-            "底部「生成脚本」会先打开预览：可「保存为新 JS」（不改当前工程），或确认后「替换当前工程」。没有目标 App 时会先提示补识别。",
-            fontSize = 8.5.sp, color = P.textDim
+            "点「✨ 生成脚本」先打开代码预览：可「保存为新 JS」（不改当前工程），或确认后「替换当前工程」。",
+            fontSize = 9.sp, color = P.textDim
         )
     }
     item(key = "recorder") {
@@ -550,7 +982,6 @@ private fun LazyListScope.stageReview(state: StudioState) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallButton("🎬 录制我的操作") { state.recorderStart() }
             }
-            if (state.autoStatus.isNotBlank()) Text(state.autoStatus, fontSize = 9.5.sp, color = P.info)
             if (state.recorderState.note.isNotBlank()) Text(state.recorderState.note, fontSize = 9.5.sp, color = P.info)
         }
     }
@@ -576,21 +1007,95 @@ private fun StepEntryRow(state: StudioState, index: Int, entry: com.autojs6.stud
     }
 }
 
-/** 阶段导航：5 个阶段胶囊 + 当前阶段标题。全屏模式放页头，嵌入模式放底部。 */
+/** 阶段导航：现代 5 步横向进度条；compact=true 时压缩为单行胶囊，把高度让给布局范围图。 */
 @Composable
-internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            "阶段 ${state.stepWizardStage + 1}/5 · ${STEP_STAGE_TITLES[state.stepWizardStage]}",
-            fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.text
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            STEP_STAGE_TITLES.forEachIndexed { index, title ->
-                SmallButton("${if (index == state.stepWizardStage) "● " else ""}${index + 1} $title") {
-                    state.stepperGoToStage(index)
+internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, compact: Boolean = false) {
+    val cur = state.stepWizardStage
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
+            .background(P.panelAlt)
+            .padding(if (compact) 3.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        STEP_STAGE_TITLES.forEachIndexed { index, title ->
+            val active = index == cur
+            val done = index < cur
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(if (compact) 6.dp else 7.dp),
+                color = if (active) P.card else Color.Transparent,
+                shadowElevation = if (active) 1.dp else 0.dp
+            ) {
+                if (compact) {
+                    Row(
+                        Modifier
+                            .clickable { state.stepperGoToStage(index) }
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${index + 1}.$title",
+                            fontSize = 10.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = when {
+                                active -> P.accent
+                                done -> P.ok
+                                else -> P.textDim
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Column(
+                        Modifier
+                            .clickable { state.stepperGoToStage(index) }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(
+                            Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        active -> P.accent
+                                        done -> P.ok
+                                        else -> P.border
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (done) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            } else {
+                                Text(
+                                    "${index + 1}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) P.onAccent else P.textDim
+                                )
+                            }
+                        }
+                        Text(
+                            title,
+                            fontSize = 10.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) P.text else P.textDim,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -610,6 +1115,7 @@ internal fun StepStageActions(
         verticalAlignment = Alignment.CenterVertically
     ) {
         SmallButton("上一步", enabled = state.stepWizardStage > 0) { state.stepperPreviousStage() }
+        Spacer(Modifier.weight(1f))
         if (state.stepWizardStage < 4) {
             SmallButton("跳过此步", enabled = !state.stepBusy) { state.stepperSkipOptionalStage() }
             SmallButton("下一步", primary = true, enabled = !state.stepBusy) { state.stepperNextStage() }
@@ -619,16 +1125,17 @@ internal fun StepStageActions(
     }
 }
 
-/** 嵌入模式底栏：阶段导航 + 操作按钮。 */
+/** 嵌入模式底栏：阶段导航 + 操作按钮；compactNav=true 时将 5 步导航压成单行胶囊省出高度。 */
 @Composable
 internal fun StepGuideFooter(
     state: StudioState,
     modifier: Modifier = Modifier,
     showNav: Boolean = true,
+    compactNav: Boolean = false,
     generateOnFinal: Boolean = false
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (showNav) StepStageNav(state)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compactNav) 5.dp else 8.dp)) {
+        if (showNav) StepStageNav(state, compact = compactNav)
         StepStageActions(state, generateOnFinal = generateOnFinal)
     }
 }

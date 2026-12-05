@@ -46,7 +46,9 @@ data class Candidate(
     val label: String,
     var count: Int? = null,
     var score: Int = 100,
-    var error: String? = null
+    var error: String? = null,
+    /** 自身不可点击时的 AutoJs6 向上寻父路径（如 "p2"），空串表示直接操作本节点。 */
+    val compass: String = ""
 ) {
     val expr: String get() = PickerLogic.toExpr(this)
     val unique: Boolean get() = count == 1
@@ -71,12 +73,19 @@ object PickerLogic {
         val center = raw["center"] as? kotlinx.serialization.json.JsonArray
         val cx = center?.getOrNull(0)?.jsonPrimitive?.intOrNull ?: ((bi("left") + bi("right")) / 2)
         val cy = center?.getOrNull(1)?.jsonPrimitive?.intOrNull ?: ((bi("top") + bi("bottom")) / 2)
+        val rawDesc = raw["desc"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
+            ?: raw["contentDescription"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
+            ?: raw["description"]?.jsonPrimitive?.contentOrNull
+            ?: ""
+        val rawId = raw["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
+            ?: raw["resourceId"]?.jsonPrimitive?.contentOrNull
+            ?: ""
         return UiNode(
             depth = raw["depth"]?.jsonPrimitive?.intOrNull ?: 0,
             className = raw["className"]?.jsonPrimitive?.contentOrNull ?: "",
             text = raw["text"]?.jsonPrimitive?.contentOrNull ?: "",
-            desc = raw["desc"]?.jsonPrimitive?.contentOrNull ?: "",
-            id = raw["id"]?.jsonPrimitive?.contentOrNull ?: "",
+            desc = rawDesc,
+            id = rawId,
             left = bi("left"),
             top = bi("top"),
             right = if (bi("right") == 0 && cx > 0) cx else bi("right"),
@@ -88,6 +97,39 @@ object PickerLogic {
             visible = raw["visible"]?.jsonPrimitive?.booleanOrNull ?: true,
             childCount = raw["childCount"]?.jsonPrimitive?.intOrNull ?: 0
         )
+    }
+
+    /** 根据 ui_dump 先序数组的 depth 字段重建 parentIndex，使拾取器可沿父链计算 compass("pN")。 */
+    fun linkParentsByDepth(nodes: List<UiNode>): List<UiNode> {
+        if (nodes.isEmpty()) return nodes
+        val out = nodes.map { it.copy(parentIndex = -1) }.toMutableList()
+        val stack = ArrayList<Int>()
+        for (i in out.indices) {
+            val d = out[i].depth
+            while (stack.isNotEmpty() && out[stack.last()].depth >= d) {
+                stack.removeAt(stack.lastIndex)
+            }
+            if (stack.isNotEmpty()) {
+                out[i] = out[i].copy(parentIndex = stack.last())
+            }
+            stack.add(i)
+        }
+        return out
+    }
+
+    /** 若节点本身不可点击，沿 parentIndex 向上查找最近可点击祖先的 compass 路径（如 "p1"、"p2"）。 */
+    fun clickableAncestorPath(node: UiNode, allNodes: List<UiNode>): String {
+        if (node.clickable) return ""
+        var steps = 0
+        var p = node.parentIndex
+        val seen = mutableSetOf<Int>()
+        while (p in allNodes.indices && seen.add(p) && steps < 12) {
+            steps++
+            val anc = allNodes[p]
+            if (anc.clickable) return "p$steps"
+            p = anc.parentIndex
+        }
+        return ""
     }
 
     /**

@@ -81,6 +81,24 @@ import kotlinx.serialization.json.put
 
     // ---------- 交互式单步识别-生成（StepFlow） ----------
 
+    /**
+     * 当用户跳过「① 目标 App」直接选择节点或刷新布局时，自动读取当前前台 App 补齐目标包名，
+     * 确保最终生成脚本包含完整的「打开目标 App（kitBoot + kitLaunch）」前置积木。
+     */
+    internal suspend fun StudioState.ensureStepTargetAppFromForeground() {
+        if (stepTargetPkg.isNotBlank()) return
+        val win = runSuspendCatching {
+            withContext(Dispatchers.Default) { bridge.currentWindow() }
+        }.getOrNull() ?: return
+        val pkg = win.packageName.trim()
+        if (pkg.isBlank() || pkg == "com.autojs6.studio" || pkg.startsWith("com.android.systemui")) return
+        val apps = runSuspendCatching {
+            withContext(Dispatchers.Default) { bridge.listApps() }
+        }.getOrDefault(emptyList())
+        stepTargetPkg = pkg
+        stepTargetApp = apps.firstOrNull { it.first == pkg }?.second?.ifBlank { pkg } ?: pkg
+    }
+
     /** 识别当前页，把可点按钮列出来。步进模式下识别完自动回到列表待命。 */
     fun StudioState.stepperRecognize() {
         if (stepBusy) return
@@ -111,21 +129,20 @@ import kotlinx.serialization.json.put
             }
             // 前台包名和已选目标不一致时不要静默改写目标，否则会对着错误 App 生成脚本。
             if (!applyRecognizedTarget(pkg, apps)) return false
-            val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 400, maxDepth = 32) }
+            val dump = withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
             val cands = extractAutoCandidates(dump)
             stepCandidates = cands.map { it.by to it.value }
             stepWaitNeedsRetry = false
             stepWaitInProgress = false
-            // 同步刷新「可点击的 layouts」：识别一次即得到完整节点树，不必再单独点「抓取 layouts」。
-            stepLayoutNodes = parseLayoutNodes(dump)
-            stepLayoutsText = layoutNodesToText(stepLayoutNodes)
+            // 同步刷新全量布局框（含无文案容器）与真机截屏，供「布局范围分析」一格一格展示
+            syncStepLayoutSnapshot(dump)
             // 状态统一按 layouts 统计：候选列表只是 layouts 的一个子集，避免两处数字互相矛盾。
             val locatable = stepLayoutNodes.count { it.locatable }
-            val clickable = stepLayoutNodes.count { it.clickable }
+            val clickable = stepLayoutNodes.count { it.locatable && it.effectiveClickable }
             stepStatus = if (locatable == 0)
                 "当前页面没有可定位节点：先把目标页打开、保持亮屏，再点「重新识别」。"
             else
-                "识别到 $locatable 个可定位节点（其中 $clickable 个可点）：去「选择节点」点一个，或插模板动作。"
+                "识别到 $locatable 个可定位节点（${stepAllBoundsNodes.size} 个布局框，$clickable 个可点）：去「选择节点」直接点框。"
             return true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -184,8 +201,18 @@ import kotlinx.serialization.json.put
     }
 
     /** 用户点了一个识别到的候选：① 真实点击手机（目标 App 翻到下一屏）→ ② 记下这一步 → ③ 自动识别下一屏。
-     *  [pointX]/[pointY] 非空时按坐标点击，用于同名节点（文本选择器只能命中第一个）。 */
-    fun StudioState.stepperClickNode(by: String, value: String, pointX: Int? = null, pointY: Int? = null) {
+     *  [pointX]/[pointY] 非空时优先按坐标点击（同名节点避免永远命中第一个）；
+     *  [fallbackX]/[fallbackY] 在无障碍选择器点击失败（如节点与祖先均 clickable=false 仅子容器可点）时自动兜底；
+     *  [compass] 透传最近可点击父祖先路径（如 "p2"），写入生成脚本。 */
+    fun StudioState.stepperClickNode(
+        by: String,
+        value: String,
+        pointX: Int? = null,
+        pointY: Int? = null,
+        fallbackX: Int? = null,
+        fallbackY: Int? = null,
+        compass: String = ""
+    ) {
         if (!isSupportedStepSelector(by)) {
             stepStatus = "OCR 文字没有可确认的坐标，不能作为点击目标；请改用「界面树识别」。"
             return
@@ -199,32 +226,55 @@ import kotlinx.serialization.json.put
             stepWaitNeedsRetry = false
             stepLastClickedSelector = null
             stepCandidates = emptyList() // 点击后候选暂不可用；失败/超时会恢复
-            stepStatus = "正在点击「$value」…"
+            val displayVal = value.trim().ifEmpty { value }
+            stepStatus = "正在点击「$displayVal」…"
             try {
                 applyBridgeConfig()
+                // 若用户直接选节点跳过「① 目标 App」，先在点击跳转前记录当前前台 App 补齐启动脚本。
+                ensureStepTargetAppFromForeground()
                 val sel = buildJsonObject { put(by, value) }
-                // 真实下发：真机无障碍点在目标 App 上 → 翻到下一屏。
-                // 同名节点用坐标点击，避免文本选择器永远命中第一个。
+                // 真实下发：优先精确匹配 selector（保留尾随空格），失败自动降级 contains 匹配，
+                // 再失败（例如卡片容器本身与祖先均 clickable=false、仅内部子容器可点）自动走 bounds 中心坐标点击。
+                var usedFallbackPoint = false
                 val r = withContext(Dispatchers.Default) {
-                    if (pointX != null && pointY != null) bridge.uiClick(x = pointX, y = pointY)
-                    else bridge.uiClick(selector = sel)
+                    if (pointX != null && pointY != null) {
+                        bridge.uiClick(x = pointX, y = pointY)
+                    } else {
+                        var res = runSuspendCatching { bridge.uiClick(selector = sel) }.getOrNull()
+                        if (res == null || res.isError) {
+                            val trimmed = value.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val containsKey = if (by == "desc") "descContains" else "textContains"
+                                val res2 = runSuspendCatching {
+                                    bridge.uiClick(selector = buildJsonObject { put(containsKey, trimmed) })
+                                }.getOrNull()
+                                if (res2 != null && !res2.isError) res = res2
+                            }
+                        }
+                        if ((res == null || res.isError) && fallbackX != null && fallbackY != null) {
+                            val res3 = bridge.uiClick(x = fallbackX, y = fallbackY)
+                            if (!res3.isError) usedFallbackPoint = true
+                            res3
+                        } else {
+                            res ?: bridge.uiClick(selector = sel)
+                        }
+                    }
                 }
                 if (r.isError) {
                     stepStatus = "真机点击失败：${r.text.take(200)}"
                     stepCandidates = prevCandidates
                     return@launchStepper
                 }
-                // 记录这一步（真实点过，所以直接作为脚本的一步）
+                // 记录这一步（真实点过，所以直接作为脚本的一步，保留原始 value 与 compass 路径）
                 stepEntries = stepEntries + NodeTapStep(
                     id = com.autojs6.studio.model.Ids.nextWith("step"),
-                    by = by, value = value, pkg = stepTargetPkg
+                    by = by, value = value, pkg = stepTargetPkg, compass = compass
                 )
                 stepLastClickedSelector = by to value
                 stepWaitInProgress = true
                 stepWaitMaxAttempts = 6
-                stepStatus = "✓ 已点「$value」。等待页面变化…"
+                stepStatus = "✓ 已点「$displayVal」${if (usedFallbackPoint) "（坐标兜底）" else ""}。等待页面变化…"
                 // 轮询等待页面稳定：原按钮从屏上消失、新内容出来才算翻页完成。
-                // 单次最长约 12s（6 次 × 2s 间隔），覆盖慢加载；超时后可继续重试等待。
                 var cands: List<Pair<String, String>>? = null
                 var lastPkg = stepTargetPkg
                 var lastDump: JsonObject? = null
@@ -235,15 +285,14 @@ import kotlinx.serialization.json.put
                     kotlinx.coroutines.delay(2000)
                     attempt++
                     stepWaitAttempt = attempt
-                    val win = runCatching { withContext(Dispatchers.Default) { bridge.currentWindow() } }.getOrNull()
+                    val win = runSuspendCatching { withContext(Dispatchers.Default) { bridge.currentWindow() } }.getOrNull()
                     if (win != null && win.packageName.isNotBlank()) lastPkg = win.packageName
-                    val dump = runCatching {
-                        withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 400, maxDepth = 32) }
+                    val dump = runSuspendCatching {
+                        withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
                     }.getOrNull()
                     if (dump == null) continue
                     lastDump = dump
                     val c = extractAutoCandidates(dump)
-                    // 原按钮消失 = 翻页完成；否则继续等（可能是过渡页/半加载）
                     val stillSame = c.any { it.by == by && it.value == value }
                     if (!stillSame) {
                         cands = c.map { it.by to it.value }
@@ -252,9 +301,8 @@ import kotlinx.serialization.json.put
                 }
                 val timedOut = cands == null
                 if (timedOut) {
-                    // 一直没等到原按钮消失：可能是 Toast/弹层，识别一次当前屏兜底
-                    val dump = runCatching {
-                        withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 400, maxDepth = 32) }
+                    val dump = runSuspendCatching {
+                        withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
                     }.getOrNull()
                     if (dump != null) lastDump = dump
                     cands = dump?.let { extractAutoCandidates(it).map { c -> c.by to c.value } }.orEmpty()
@@ -266,11 +314,8 @@ import kotlinx.serialization.json.put
                     stepTargetMismatchPkg = lastPkg
                     stepTargetMismatchLabel = lastPkg
                 }
-                // 翻页后同步刷新「可点击的 layouts」，让节点树跟着当前屏更新
-                lastDump?.let { d ->
-                    stepLayoutNodes = parseLayoutNodes(d)
-                    stepLayoutsText = layoutNodesToText(stepLayoutNodes)
-                }
+                // 翻页后同步刷新全量布局框与真机截屏，让一格一格布局范围视图实时跟随
+                lastDump?.let { d -> syncStepLayoutSnapshot(d) }
                 val freshCandidates = cands.orEmpty()
                 stepCandidates = if (timedOut && freshCandidates.isEmpty()) prevCandidates else freshCandidates
                 stepWaitNeedsRetry = timedOut
@@ -325,7 +370,7 @@ import kotlinx.serialization.json.put
                     stepStatus = "重试等待页面变化…（$attempt/${stepWaitMaxAttempts}）"
                     kotlinx.coroutines.delay(2000)
                     val dump = withContext(Dispatchers.Default) {
-                        bridge.uiDumpJson(maxNodes = 400, maxDepth = 32)
+                        bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32)
                     }
                     lastDump = dump
                     val current = extractAutoCandidates(dump).map { it.by to it.value }
@@ -334,10 +379,7 @@ import kotlinx.serialization.json.put
                         break
                     }
                 }
-                lastDump?.let { dump ->
-                    stepLayoutNodes = parseLayoutNodes(dump)
-                    stepLayoutsText = layoutNodesToText(stepLayoutNodes)
-                }
+                lastDump?.let { dump -> syncStepLayoutSnapshot(dump) }
                 val candidates = fresh
                 if (candidates == null || candidates.isEmpty()) {
                     stepCandidates = previousCandidates
@@ -391,11 +433,18 @@ import kotlinx.serialization.json.put
     fun StudioState.confirmInsertWait(seconds: Int) {
         stepperCloseWaitDialog()
         val action = stepPendingWaitAction ?: return
+        stepPendingWaitAction = null
+        stepperInsertWaitSeconds(seconds)
+    }
+
+    /** 快捷插入「等 N 秒」：供浮窗秒选胶囊与自定义输入框一步直达，无需二级弹窗。 */
+    fun StudioState.stepperInsertWaitSeconds(seconds: Int) {
         val sec = seconds.coerceIn(1, 600)
         val entry: StepEntry = StepTemplates.waitSeconds(com.autojs6.studio.model.Ids.nextWith("step"), sec)
         stepEntries = stepEntries + entry
-        stepPendingWaitAction = null
-        stepStatus = "已插入：${entry.label}。"
+        val msg = "✓ 已插入：${entry.label}（共 ${stepEntries.size} 步）"
+        stepStatus = msg
+        toast(msg)
     }
 
 
@@ -407,7 +456,9 @@ import kotlinx.serialization.json.put
             else -> return
         }
         stepEntries = stepEntries + entry
-        stepStatus = "已插入：${entry.label}。"
+        val msg = "✓ 已插入：${entry.label}（共 ${stepEntries.size} 步）"
+        stepStatus = msg
+        toast(msg)
     }
 
     /** 构建预览项目；校验失败时保持步骤和当前工程不变。 */
@@ -418,7 +469,12 @@ import kotlinx.serialization.json.put
             stepErrorDialog = msg
             return null
         }
-        val pkg = stepTargetPkg
+        val pkg = stepTargetPkg.ifBlank {
+            stepEntries.filterIsInstance<NodeTapStep>()
+                .firstNotNullOfOrNull { it.pkg.takeIf { p -> p.isNotBlank() } }
+                .orEmpty()
+                .also { inferred -> if (inferred.isNotBlank()) stepTargetPkg = inferred }
+        }
         if (pkg.isBlank()) {
             val msg = "先识别一次目标 App，确定脚本要操作的应用。"
             stepStatus = msg
@@ -565,9 +621,10 @@ import kotlinx.serialization.json.put
         stepDiscardConfirmOpen = true
     }
 
-    /** 确认清空或切换 App 后丢弃当前步骤。 */
+    /** 确认清空或切换 App 后丢弃当前步骤。先取消在途步进任务并复位 stepBusy，防止旧任务写回或新 App 静默启动失败。 */
     fun StudioState.stepperConfirmDiscard() {
         if (!stepDiscardConfirmOpen) return
+        cancelStepper()
         stepDiscardConfirmOpen = false
         stepEntries = emptyList()
         stepCandidates = emptyList()
@@ -599,16 +656,122 @@ import kotlinx.serialization.json.put
      * （真机点击 → 记一步 → 自动识别下一屏）；只有 id / 无文案的节点无法生成 kitWaitFor/kitClick
      * 积木（这两个积木只认 text/desc），给出提示而不记录。
      */
+    /** 同步刷新可定位列表、全量布局范围节点（含无文案容器）与真机截屏底图。 */
+    internal suspend fun StudioState.syncStepLayoutSnapshot(dump: JsonObject) {
+        val locatableNodes = parseLayoutNodes(dump)
+        val allBounds = parseAllBoundsNodes(dump)
+        stepLayoutNodes = locatableNodes
+        stepAllBoundsNodes = allBounds
+        stepLayoutsText = layoutNodesToText(locatableNodes)
+        val (w, h) = inferScreenSize(allBounds, stepScreenWidth, stepScreenHeight)
+        stepScreenWidth = w
+        stepScreenHeight = h
+        // 容错拉取一帧轻量化真机截屏（约 120ms），失败不阻断识别流程（透传 CancellationException）
+        val shot = runSuspendCatching {
+            withContext(Dispatchers.Default) { bridge.screenCapture(maxWidth = 720, quality = 65) }
+        }.getOrNull()
+        if (shot != null && shot.base64.isNotBlank()) {
+            stepScreenshotBase64 = shot.base64
+        }
+    }
+
+    /** 仅刷新当前屏幕截图与布局范围框（不改变目标 App）。 */
+    fun StudioState.stepperRefreshBoundsShot() {
+        if (stepBusy) return
+        launchStepper {
+            stepBusy = true
+            stepStatus = "正在刷新布局范围与截屏…"
+            try {
+                applyBridgeConfig()
+                ensureStepTargetAppFromForeground()
+                val dump = withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
+                syncStepLayoutSnapshot(dump)
+                stepStatus = "已刷新：${stepAllBoundsNodes.size} 个布局框（${stepLayoutNodes.count { it.locatable }} 个带文案）。"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stepStatus = "刷新布局范围失败：${e.message}"
+            } finally {
+                stepBusy = false
+            }
+        }
+    }
+
+    /** 复制单个节点的 AutoJs6 标准定位代码到剪贴板（自动带上 compass("pN") 寻父逻辑）。 */
+    fun StudioState.stepperCopyNodeSelector(node: LayoutNode) {
+        val code = when {
+            node.text.isNotBlank() || node.desc.isNotBlank() -> {
+                val fn = if (node.text.isNotBlank()) "text" else "desc"
+                val q = com.autojs6.studio.catalog.Js.quote(node.rawSelectorValue)
+                if (node.compassPath.isNotEmpty()) {
+                    "function locate() {\n    let a = $fn($q).findOnce();\n    return a && a.compass(${com.autojs6.studio.catalog.Js.quote(node.compassPath)});\n}\nwait(locate, Infinity, 200, { then: w => w.click() });"
+                } else {
+                    "$fn($q).findOne(3000).click();"
+                }
+            }
+            node.id.isNotBlank() -> "id(${com.autojs6.studio.catalog.Js.quote(node.id)}).findOne(3000).click();"
+            else -> "click(${node.centerX}, ${node.centerY});"
+        }
+        platform.copyToClipboard(code)
+        toast("已复制选择器代码到剪贴板")
+    }
+
+    /** 点击布局范围图中的任意一格：有 text/desc 走常规记录；无文案纯图标框则坐标真机点击并记为 coordClick 积木。 */
     fun StudioState.stepperClickLayoutNode(node: LayoutNode, usePoint: Boolean = false) {
-        if (!node.locatable) {
-            stepStatus = "「${node.shortClass}」没有 text/desc，脚本积木定位不了它（可改用「界面树识别」或换一个带文案的节点）。"
+        if (node.locatable) {
+            val by = node.selectorBy
+            val value = node.rawSelectorValue
+            val validBounds = node.hasValidBounds
+            val cx = if (usePoint && validBounds) node.centerX else null
+            val cy = if (usePoint && validBounds) node.centerY else null
+            val fbX = if (validBounds) node.centerX else null
+            val fbY = if (validBounds) node.centerY else null
+            stepperClickNode(by, value, pointX = cx, pointY = cy, fallbackX = fbX, fallbackY = fbY, compass = node.compassPath)
             return
         }
-        val by = if (node.text.isNotBlank()) "text" else "desc"
-        val value = if (node.text.isNotBlank()) node.text else node.desc
-        val cx = if (usePoint && node.right > node.left) (node.left + node.right) / 2 else null
-        val cy = if (usePoint && node.bottom > node.top) (node.top + node.bottom) / 2 else null
-        stepperClickNode(by, value, cx, cy)
+        if (!node.hasValidBounds) {
+            stepStatus = "「${node.shortClass}」没有有效范围，无法点击。"
+            return
+        }
+        if (stepBusy) return
+        val x = node.centerX
+        val y = node.centerY
+        launchStepper {
+            stepBusy = true
+            stepStatus = "正在按坐标点击 (${x}, ${y})…"
+            try {
+                applyBridgeConfig()
+                ensureStepTargetAppFromForeground()
+                val r = withContext(Dispatchers.Default) { bridge.uiClick(x = x, y = y) }
+                if (r.isError) {
+                    stepStatus = "真机坐标点击失败：${r.text.take(180)}"
+                    return@launchStepper
+                }
+                stepEntries = stepEntries + TemplateStep(
+                    id = Ids.nextWith("step"),
+                    templateId = "coord",
+                    label = "点坐标 ($x, $y) · ${node.shortClass}",
+                    blocks = listOf(
+                        newBlock(
+                            "coordClick",
+                            mapOf("x" to ParamValue.Num(x.toDouble()), "y" to ParamValue.Num(y.toDouble()))
+                        )
+                    )
+                )
+                kotlinx.coroutines.delay(1500)
+                val dump = runSuspendCatching {
+                    withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
+                }.getOrNull()
+                if (dump != null) syncStepLayoutSnapshot(dump)
+                stepStatus = "✓ 已点坐标 ($x, $y) 并刷新布局范围。"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stepStatus = "点击失败：${e.message}"
+            } finally {
+                stepBusy = false
+            }
+        }
     }
 
     /** 打开「插入积木」的积木库选择弹窗（类似三点菜单展开的积木页面）。 */
@@ -630,10 +793,57 @@ import kotlinx.serialization.json.put
             blocks = listOf(newBlock(type))
         )
         stepBlockPickerOpen = false
-        stepStatus = "✓ 已插入积木：$label（可继续选，或点「生成脚本」）"
+        val msg = "✓ 已插入积木：$label（共 ${stepEntries.size} 步）"
+        stepStatus = msg
+        toast(msg)
     }
 
 internal fun isSupportedStepSelector(by: String): Boolean = by == "text" || by == "desc"
+
+/**
+ * 与分步搭建「常用快捷动作」完全重复的积木类型：
+ *  - sleep -> 快捷「原地等待 N 秒」
+ *  - kitGuard -> 快捷「检测弹窗并关闭」
+ *  - kitWaitCountdown -> 快捷「等倒计时归零」
+ *  - kitEnsureForeground -> 快捷「防跳出拉回 App」
+ */
+internal val STEP_ACTION_DEDUP_BLOCK_TYPES = setOf(
+    "sleep",
+    "kitGuard",
+    "kitWaitCountdown",
+    "kitEnsureForeground"
+)
+
+/**
+ * 分步生成骨架已自动包在脚本首尾、或在单步列表里插入无意义的脚手架/空壳积木。
+ */
+internal val STEP_ACTION_SCAFFOLD_BLOCK_TYPES = setOf(
+    "autoWait",
+    "kitBoot",
+    "kitLaunch",
+    "kitFinish",
+    "rawJs",
+    "moduleCall",
+    "funcDef"
+)
+
+/** 过滤重复与脚手架积木后的分步补充积木目录（按分类分组，支持中英文模糊搜索）。 */
+internal fun stepCatalogBlocksForPicker(
+    query: String = ""
+): List<Pair<com.autojs6.studio.catalog.Category, List<com.autojs6.studio.catalog.BlockDef>>> {
+    val q = query.trim().lowercase()
+    return Catalog.CATS.mapNotNull { cat ->
+        val defs = Catalog.byCat(cat.id).filter { d ->
+            if (d.type in STEP_ACTION_DEDUP_BLOCK_TYPES) return@filter false
+            if (d.type in STEP_ACTION_SCAFFOLD_BLOCK_TYPES) return@filter false
+            q.isEmpty() ||
+                Catalog.cleanName(d).lowercase().contains(q) ||
+                d.type.lowercase().contains(q) ||
+                cat.name.lowercase().contains(q)
+        }
+        if (defs.isEmpty()) null else cat to defs
+    }
+}
 
 fun StudioState.stepperGoToStage(stage: Int) {
     stepWizardStage = stage.coerceIn(0, 4)
@@ -652,5 +862,290 @@ fun StudioState.stepperSkipOptionalStage() {
     if (stepWizardStage < 4) {
         stepStatus = "已跳过可选阶段「${listOf("选择 App", "识别页面", "选择节点", "添加动作")[stepWizardStage]}」。"
         stepperNextStage()
+    }
+}
+
+/** 将分步搭建中的真机按键控制转换为可落盘的脚本步骤。 */
+internal fun buildControlKeyStep(key: String): TemplateStep {
+    val id = Ids.nextWith("step")
+    return when (key) {
+        "back" -> TemplateStep(
+            id = id,
+            templateId = "deviceControl",
+            label = "控键 · 按返回键",
+            blocks = listOf(newBlock("pressBack"))
+        )
+        "home" -> TemplateStep(
+            id = id,
+            templateId = "deviceControl",
+            label = "控键 · 回到桌面",
+            blocks = listOf(newBlock("pressHome"))
+        )
+        "notifications" -> TemplateStep(
+            id = id,
+            templateId = "deviceControl",
+            label = "控键 · 打开通知栏",
+            blocks = listOf(newBlock("pressKey", mapOf("key" to ParamValue.Text("notifications"))))
+        )
+        "recents" -> TemplateStep(
+            id = id,
+            templateId = "deviceControl",
+            label = "控键 · 最近任务",
+            blocks = listOf(newBlock("pressKey", mapOf("key" to ParamValue.Text("recents"))))
+        )
+        else -> TemplateStep(
+            id = id,
+            templateId = "deviceControl",
+            label = "控键 · $key",
+            blocks = listOf(newBlock("pressKey", mapOf("key" to ParamValue.Text(key))))
+        )
+    }
+}
+
+/** 将分步搭建中的页面下滑/上滑控制转换为脚本步骤（下滑复用自适应 swipeUpList，上滑按目标屏分辨率生成 swipe）。 */
+internal fun buildControlScrollStep(
+    scrollDown: Boolean,
+    screenWidth: Int = 1080,
+    screenHeight: Int = 2400
+): TemplateStep {
+    val id = Ids.nextWith("step")
+    return if (scrollDown) {
+        TemplateStep(
+            id = id,
+            templateId = "deviceControl",
+            label = "手势 · 页面下滑",
+            blocks = listOf(newBlock("swipeUpList"))
+        )
+    } else {
+        val w = screenWidth.coerceAtLeast(320)
+        val h = screenHeight.coerceAtLeast(480)
+        val x = (w / 2).toDouble()
+        val y1 = (h * 0.32).toInt().toDouble()
+        val y2 = (h * 0.72).toInt().toDouble()
+        TemplateStep(
+            id = id,
+            templateId = "deviceControl",
+            label = "手势 · 页面上滑",
+            blocks = listOf(
+                newBlock(
+                    "swipe",
+                    mapOf(
+                        "x1" to ParamValue.Num(x),
+                        "y1" to ParamValue.Num(y1),
+                        "x2" to ParamValue.Num(x),
+                        "y2" to ParamValue.Num(y2),
+                        "dur" to ParamValue.Num(320.0)
+                    )
+                )
+            )
+        )
+    }
+}
+
+/** 将最近任务切换转换为脚本步骤：拿到真实包名优先生成 launchPackage，否则退回任务键+点击任务名。 */
+internal fun buildControlSwitchAppStep(title: String, packageName: String = ""): TemplateStep {
+    val id = Ids.nextWith("step")
+    val pkg = packageName.trim()
+    val blocks = if (pkg.isNotBlank() && pkg != "com.autojs6.studio") {
+        listOf(
+            newBlock(
+                "launchPackage",
+                mapOf(
+                    "pkg" to ParamValue.Text(pkg),
+                    "wait" to ParamValue.Num(1500.0)
+                )
+            )
+        )
+    } else {
+        listOf(
+            newBlock("pressKey", mapOf("key" to ParamValue.Text("recents"))),
+            newBlock("sleep", mapOf("ms" to ParamValue.Num(500.0))),
+            newBlock(
+                "kitClick",
+                mapOf(
+                    "by" to ParamValue.Text("text"),
+                    "match" to ParamValue.Text("contains"),
+                    "value" to ParamValue.Text(title)
+                )
+            )
+        )
+    }
+    return TemplateStep(
+        id = id,
+        templateId = "deviceControl",
+        label = "切换 · $title",
+        blocks = blocks
+    )
+}
+
+/** 分步搭建浮窗中的按键控制：真机执行 → 按需记入脚本步骤 → 自动刷新前台与布局范围。 */
+fun StudioState.stepperQuickPressKey(
+    key: String,
+    label: String,
+    recordToScript: Boolean = true
+) {
+    if (quickControlBusy) return
+    scope.launch {
+        quickControlBusy = true
+        quickControlStatus = "正在执行：$label…"
+        stepStatus = "真机控制：$label…"
+        try {
+            applyBridgeConfig()
+            val res = withContext(Dispatchers.Default) { bridge.uiPressKey(key) }
+            if (res.isError) {
+                quickControlStatus = "$label 失败：${res.text.take(120)}"
+                stepStatus = quickControlStatus
+                return@launch
+            }
+            if (recordToScript) {
+                val entry = buildControlKeyStep(key)
+                stepEntries = stepEntries + entry
+            }
+            delay(650)
+            val win = runSuspendCatching { withContext(Dispatchers.Default) { bridge.currentWindow() } }.getOrNull()
+            if (win != null) {
+                quickControlForeground = listOf(win.packageName, win.activityName)
+                    .filter { it.isNotBlank() }.joinToString("\n")
+                if (stepTargetPkg.isBlank() && win.packageName.isNotBlank() && win.packageName != "com.autojs6.studio") {
+                    stepTargetPkg = win.packageName
+                }
+            }
+            if (stepWizardStage == 2 || stepAllBoundsNodes.isNotEmpty()) {
+                val dump = runSuspendCatching {
+                    withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
+                }.getOrNull()
+                if (dump != null) syncStepLayoutSnapshot(dump)
+            }
+            val msg = if (recordToScript) {
+                "✓ 已执行并记入脚本：$label（共 ${stepEntries.size} 步）"
+            } else {
+                "✓ 已执行：$label（未记入脚本）"
+            }
+            quickControlStatus = msg
+            stepStatus = msg
+            toast(msg)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            quickControlStatus = "$label 失败：${e.message}"
+            stepStatus = quickControlStatus
+        } finally {
+            quickControlBusy = false
+        }
+    }
+}
+
+/** 分步搭建浮窗中的上下滑动控制：真机执行 → 按需记入脚本步骤 → 自动刷新布局范围。 */
+fun StudioState.stepperQuickScroll(
+    scrollDown: Boolean,
+    label: String,
+    recordToScript: Boolean = true
+) {
+    if (quickControlBusy) return
+    scope.launch {
+        quickControlBusy = true
+        quickControlStatus = "正在执行：$label…"
+        stepStatus = "真机控制：$label…"
+        try {
+            applyBridgeConfig()
+            val res = withContext(Dispatchers.Default) { bridge.scrollPageVertically(scrollDown) }
+            if (res.isError) {
+                quickControlStatus = "$label 失败：${res.text.take(120)}"
+                stepStatus = quickControlStatus
+                return@launch
+            }
+            if (recordToScript) {
+                val entry = buildControlScrollStep(
+                    scrollDown = scrollDown,
+                    screenWidth = stepScreenWidth,
+                    screenHeight = stepScreenHeight
+                )
+                stepEntries = stepEntries + entry
+            }
+            delay(650)
+            val win = runSuspendCatching { withContext(Dispatchers.Default) { bridge.currentWindow() } }.getOrNull()
+            if (win != null) {
+                quickControlForeground = listOf(win.packageName, win.activityName)
+                    .filter { it.isNotBlank() }.joinToString("\n")
+                if (stepTargetPkg.isBlank() && win.packageName.isNotBlank() && win.packageName != "com.autojs6.studio") {
+                    stepTargetPkg = win.packageName
+                }
+            }
+            if (stepWizardStage == 2 || stepAllBoundsNodes.isNotEmpty()) {
+                val dump = runSuspendCatching {
+                    withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
+                }.getOrNull()
+                if (dump != null) syncStepLayoutSnapshot(dump)
+            }
+            val msg = if (recordToScript) {
+                "✓ 已执行并记入脚本：$label（共 ${stepEntries.size} 步）"
+            } else {
+                "✓ 已执行：$label（未记入脚本）"
+            }
+            quickControlStatus = msg
+            stepStatus = msg
+            toast(msg)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            quickControlStatus = "$label 失败：${e.message}"
+            stepStatus = quickControlStatus
+        } finally {
+            quickControlBusy = false
+        }
+    }
+}
+
+/** 分步搭建浮窗中的最近任务切换：点击任务卡片 → 按需记入脚本步骤 → 自动刷新布局范围。 */
+fun StudioState.stepperPickQuickRecentTask(
+    title: String,
+    recordToScript: Boolean = true
+) {
+    if (quickControlBusy) return
+    scope.launch {
+        quickControlBusy = true
+        quickControlStatus = "正在切换到 $title…"
+        stepStatus = "真机控制：切换到 $title…"
+        try {
+            applyBridgeConfig()
+            withContext(Dispatchers.Default) { bridge.clickRecentTask(title) }
+            quickRecentsOpen = false
+            quickRecentTasks = emptyList()
+            delay(700)
+            val win = runSuspendCatching { withContext(Dispatchers.Default) { bridge.currentWindow() } }.getOrNull()
+            val pkg = win?.packageName.orEmpty()
+            if (win != null) {
+                quickControlForeground = listOf(win.packageName, win.activityName)
+                    .filter { it.isNotBlank() }.joinToString("\n")
+                if (stepTargetPkg.isBlank() && pkg.isNotBlank() && pkg != "com.autojs6.studio") {
+                    stepTargetPkg = pkg
+                }
+            }
+            if (recordToScript) {
+                val entry = buildControlSwitchAppStep(title, pkg)
+                stepEntries = stepEntries + entry
+            }
+            if (stepWizardStage == 2 || stepAllBoundsNodes.isNotEmpty()) {
+                val dump = runSuspendCatching {
+                    withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
+                }.getOrNull()
+                if (dump != null) syncStepLayoutSnapshot(dump)
+            }
+            val msg = if (recordToScript) {
+                "✓ 已切换到「$title」并记入脚本（共 ${stepEntries.size} 步）"
+            } else {
+                "✓ 已切换到「$title」（未记入脚本）"
+            }
+            quickControlStatus = msg
+            stepStatus = msg
+            toast(msg)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            quickControlStatus = "切换到 $title 失败：${e.message}"
+            stepStatus = quickControlStatus
+        } finally {
+            quickControlBusy = false
+        }
     }
 }

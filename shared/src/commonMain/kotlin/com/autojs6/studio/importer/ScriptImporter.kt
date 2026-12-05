@@ -6,14 +6,18 @@ import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.newBlock
 
+/** 平台/引擎提供的 JS AST 解析导入钩子（JVM/Android 由 Rhino Parser 实现）。 */
+internal expect fun parseScriptWithAstOrNull(source: String, name: String): ImportResult?
+
 /** Outcome of turning an AutoJs6 script into a project. */
 data class ImportResult(
     val project: Project,
     val mappedCount: Int,
     val rawCount: Int,
-    val notes: List<String>
+    val notes: List<String>,
+    val moduleCount: Int = 0
 ) {
-    val total: Int get() = mappedCount + rawCount
+    val total: Int get() = mappedCount + rawCount + moduleCount
 }
 
 /**
@@ -166,9 +170,14 @@ object ScriptImporter {
         }
     }
 
-    /** Maps [source] into a project: recognised statements become blocks, the rest is kept raw. */
+    /** Maps [source] into a project: recognised statements become blocks/modules, the rest is kept raw. */
     fun import(source: String, name: String): ImportResult {
         FlowIrImporter.tryImport(source, name)?.let { return it }
+        parseScriptWithAstOrNull(source, name)?.let { return it }
+        return importByRegexFallback(source, name)
+    }
+
+    internal fun importByRegexFallback(source: String, name: String): ImportResult {
         val body = mutableListOf<Block>()
         val notes = mutableListOf<String>()
         var mapped = 0

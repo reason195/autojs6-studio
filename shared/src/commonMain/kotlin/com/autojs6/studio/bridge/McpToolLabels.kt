@@ -12,6 +12,7 @@ object McpToolLabels {
     private val toolNames: Map<String, String> = mapOf(
         "app_launch" to "启动应用",
         "app_list" to "列出应用",
+        "barcode_detect" to "识别条码 / 二维码",
         "clipboard_get" to "读取剪贴板",
         "clipboard_set" to "写入剪贴板",
         "console_tail" to "读取控制台输出",
@@ -29,6 +30,8 @@ object McpToolLabels {
         "files_write" to "写入文件",
         "mediainfo_read" to "读取媒体信息",
         "ocr_recognize" to "OCR 识别文字",
+        "pinyin_convert" to "汉字转拼音",
+        "pinyin4j_convert" to "拼音转换（Pinyin4j）",
         "opencv_find_color" to "查找颜色",
         "opencv_find_image" to "查找图片（模板匹配）",
         "opencv_find_multi_colors" to "多点颜色查找",
@@ -105,6 +108,7 @@ object McpToolLabels {
     private val toolDescs: Map<String, String> = mapOf(
         "app_launch" to "按包名或应用名启动一个已安装的应用",
         "app_list" to "列出设备上的应用（可筛选）",
+        "barcode_detect" to "使用 ML Kit 插件识别屏幕或图片中的条码/二维码",
         "clipboard_get" to "读取剪贴板文字",
         "clipboard_set" to "写入剪贴板文字",
         "console_tail" to "读取脚本控制台的最新输出",

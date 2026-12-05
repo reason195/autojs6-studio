@@ -25,9 +25,12 @@ data class NodeTapStep(
     override val id: String,
     val by: String,   // "text" | "desc"
     val value: String,
-    val pkg: String = ""
+    val pkg: String = "",
+    /** 自身不可点时的 AutoJs6 compass 寻父路径（如 "p2"），空串表示直接点击。 */
+    val compass: String = ""
 ) : StepEntry {
-    override val label: String get() = "点「$value」"
+    override val label: String get() =
+        if (compass.isNotBlank()) "点「${value.trim()}」（$compass）" else "点「${value.trim().ifEmpty { value }}」"
 
     override fun toBlocks(): List<Block> = listOf(
         newBlock(
@@ -41,11 +44,12 @@ data class NodeTapStep(
         ),
         newBlock(
             "kitClick",
-            mapOf(
-                "by" to ParamValue.Text(by),
-                "match" to ParamValue.Text("contains"),
-                "value" to ParamValue.Text(value)
-            )
+            buildMap {
+                put("by", ParamValue.Text(by))
+                put("match", ParamValue.Text("contains"))
+                put("value", ParamValue.Text(value))
+                if (compass.isNotBlank()) put("compass", ParamValue.Text(compass))
+            }
         )
     )
 }

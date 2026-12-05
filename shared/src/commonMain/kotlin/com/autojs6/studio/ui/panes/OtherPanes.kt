@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -54,12 +55,26 @@ import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.ui.BeginnerCopy
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.StudioState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.PaddingValues
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Icon
 import com.autojs6.studio.ui.components.Badge
 import com.autojs6.studio.ui.components.BadgeKind
 import com.autojs6.studio.ui.components.Chip
+import com.autojs6.studio.ui.components.CollapsibleCard
+import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.EmptyHint
 import com.autojs6.studio.ui.components.KV
 import com.autojs6.studio.ui.components.SectionTabs
+import com.autojs6.studio.ui.components.StudioCard
+import com.autojs6.studio.ui.components.badgeKindOf
 import com.autojs6.studio.ui.fields.DropdownField
 import com.autojs6.studio.ui.fields.EditableDropdownField
 import com.autojs6.studio.ui.fields.InlineField
@@ -297,7 +312,8 @@ internal fun StepStatusBar(state: StudioState) {
 fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
     val project = state.repo.current
     // 标签页放在 State 里：外面（「快速开始」首页）可以直接切到指定标签。
-    val tab = state.deviceTab
+    // 快捷控制已整合到分步搭建浮窗与悬浮条中，旧的 "control" 入口自动回落到连接页。
+    val tab = if (state.deviceTab == "control") "connect" else state.deviceTab
     val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
 
     // 进入任一子页先自动探活：连上了就直接展示内容，不再让用户先看一条「未连接」横幅。
@@ -314,11 +330,10 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
             .then(if (tab == "guide") Modifier else Modifier.verticalScroll(scrollState))
             .padding(10.dp)
     ) {
-        // 按使用逻辑排序：连接 → 快捷控制 → 分步搭建 → 工具。
+        // 按使用逻辑排序：连接 → 分步搭建 → 工具。
         SectionTabs(
             tabs = listOf(
                 "connect" to "连接",
-                "control" to "快捷控制",
                 "guide" to "分步搭建",
                 "tools" to "工具"
             ),
@@ -346,54 +361,98 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         }
 
         when (tab) {
-            "control" -> DeviceQuickControlPane(state)
             "guide" -> {
-                StepStageContent(state, connected, Modifier.weight(1f))
-                StepGuideFooter(state)
+                var guideControlOpen by remember { mutableStateOf(false) }
+                var guideActionOpen by remember { mutableStateOf(false) }
+                var guideRecordControl by remember { mutableStateOf(true) }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(Modifier.fillMaxHeight().fillMaxWidth()) {
+                        StepStageContent(
+                            state = state,
+                            connected = connected,
+                            modifier = Modifier.weight(1f),
+                            showInlineControls = false,
+                            onEnterFullscreen = { state.enterStepFullscreen() },
+                            onOpenControlOverlay = if (connected) {
+                                { guideActionOpen = false; guideControlOpen = true }
+                            } else null,
+                            onOpenActionOverlay = {
+                                guideControlOpen = false
+                                guideActionOpen = true
+                            }
+                        )
+                    }
+                    if (guideControlOpen && connected) {
+                        StepControlFloatingLayer(
+                            state = state,
+                            recordToScript = guideRecordControl,
+                            onRecordToScriptChange = { guideRecordControl = it },
+                            onDismiss = { guideControlOpen = false }
+                        )
+                    }
+                    if (guideActionOpen) {
+                        StepAddActionFloatingLayer(
+                            state = state,
+                            onDismiss = { guideActionOpen = false }
+                        )
+                    }
+                }
             }
             "connect" -> {
-            Spacer(Modifier.height(2.dp))
-            // ---------- AutoJs6 MCP ----------
-            Surface(
-                color = P.panelAlt,
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, P.border)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("AutoJs6 MCP（真机自动化）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+            // AutoJs6 连接主卡：高频动作（选设备 → 连接）一眼直达，导入与地址/令牌细节折叠收纳。
+            var ajConfigOpen by remember(project.bridge.url) {
+                mutableStateOf(state.bridgeUrl.isBlank() || project.bridge.devices.isEmpty())
+            }
+            var ppCardOpen by remember { mutableStateOf(false) }
+            var ppConfigOpen by remember { mutableStateOf(false) }
+
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                StudioCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("AutoJs6 真机", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = P.text, modifier = Modifier.weight(1f))
+                        Badge(state.deviceStatusText.removePrefix("真机："), badgeKindOf(state.deviceStatusLevel))
+                    }
+
+                    // 已保存设备下拉 + 一键连接
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         var expanded by remember { mutableStateOf(false) }
                         androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                             Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                                     .background(P.codeBg)
+                                    .border(1.dp, P.border, RoundedCornerShape(8.dp))
                                     .clickable { expanded = true }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // 手机上这块只有 300 多 dp：去掉 http:// 和 /mcp，型号 + IP:端口 才放得下。
                                 Text(
                                     project.bridge.devices.firstOrNull { it.url == project.bridge.url }?.let {
                                         val host = it.url.removePrefix("http://").removePrefix("https://").removeSuffix("/mcp")
                                         "${it.name} · $host"
-                                    } ?: "已保存设备（${project.bridge.devices.size}）",
-                                    fontSize = 11.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                                    } ?: if (state.bridgeUrl.isNotBlank()) state.bridgeUrl.removePrefix("http://").removeSuffix("/mcp")
+                                    else "选择已保存设备（${project.bridge.devices.size}）",
+                                    fontSize = 12.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                                 )
-                                Text("▾", fontSize = 9.sp, color = P.textDim)
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = P.textDim, modifier = Modifier.size(16.dp))
                             }
                             androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                if (project.bridge.devices.isEmpty()) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("暂无已保存设备", fontSize = 12.sp, color = P.textDim) },
+                                        onClick = { expanded = false }
+                                    )
+                                }
                                 project.bridge.devices.forEach { d ->
                                     androidx.compose.material3.DropdownMenuItem(
                                         text = {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("${d.name} · ${d.url}", fontSize = 11.sp, modifier = Modifier.weight(1f))
-                                                // ✕ 删除：切走（若为当前设备）再移除，避免下拉里残留无效项。
+                                                Text("${d.name} · ${d.url}", fontSize = 12.sp, modifier = Modifier.weight(1f))
                                                 Text(
                                                     "✕",
                                                     fontSize = 11.sp,
                                                     color = P.err.copy(alpha = 0.8f),
                                                     modifier = Modifier
-                                                        .clip(RoundedCornerShape(3.dp))
+                                                        .clip(RoundedCornerShape(4.dp))
                                                         .clickable {
                                                             expanded = false
                                                             state.deleteSavedDevice(d.url)
@@ -407,198 +466,300 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                                 }
                             }
                         }
-                        Spacer(Modifier.width(6.dp))
-                        SmallButton("保存当前") { state.saveCurrentDevice() }
                     }
 
-                    // 导入：插件页「复制配置」→ 这里一键读剪贴板；也能选文件（mcp.txt / .json）或手动粘贴。
-                    Text("导入 AutoJs6 MCP 配置", fontSize = 11.sp, color = P.textDim)
                     androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SmallButton("从剪贴板导入", primary = true) { state.importMcpFromClipboard() }
-                        if (state.platformRef.supportsFileDialogs) SmallButton("从文件导入") { state.importMcpFromFile() }
-                        SmallButton("复制全部配置") { state.exportMcpConfig() }
-                    }
-                    InlineField(
-                        state.mcpImportText, { state.mcpImportText = it },
-                        placeholder = "或粘贴到这里：mcpServers JSON / http://IP:9637/mcp 令牌 / 只写 IP，每行一台",
-                        mono = true, singleLine = false, minLines = 2, maxLines = 6,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (state.mcpImportText.isNotBlank()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SmallButton("导入粘贴内容", primary = true) { state.importMcpFromText() }
-                            SmallButton("清空") { state.mcpImportText = "" }
+                        SmallButton("连接设备", primary = true) { state.connectDevice() }
+                        SmallButton("Ping") { state.pingDevice() }
+                        SmallButton("从剪贴板导入") { state.importMcpFromClipboard() }
+                        SmallButton("📱 手机脚本") { state.openDeviceScriptsDialog() }
+                        if (state.onFloatingBarToggle != null) {
+                            SmallButton(
+                                if (state.floatingBarOn) "悬浮条 ✓" else "悬浮条",
+                                primary = state.floatingBarOn
+                            ) { state.setFloatingBar(!state.floatingBarOn) }
                         }
                     }
 
-                    Text("MCP 桥接地址", fontSize = 11.sp, color = P.textDim)
-                    InlineField(state.bridgeUrl, { state.updateBridgeUrl(it) }, placeholder = "http://127.0.0.1:8765/mcp", mono = true, modifier = Modifier.fillMaxWidth())
-                    Text("从 AutoJs6「插件中心 → MCP Server」复制，或直连 http://手机IP:9637/mcp", fontSize = 9.5.sp, color = P.textDim)
-
-                    Text("令牌（已预置内网设备令牌；默认记住在本机私有存储，可关闭下方开关改为只留内存）", fontSize = 11.sp, color = P.textDim)
-                    var showToken by remember { mutableStateOf(false) }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        InlineField(
-                            state.bridgeToken,
-                            { state.updateBridgeToken(it) },
-                            placeholder = "Bearer token（没有就留空）",
-                            mono = true,
-                            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                            modifier = Modifier.weight(1f)
-                        )
-                        SmallButton(if (showToken) "隐藏" else "显示") { showToken = !showToken }
-                    }
-                    TinyToggle("记住本机令牌与密钥（写进本机私有存储，不进项目文件）", state.rememberToken) { state.changeRememberToken(it) }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton("连接并读取设备", primary = true) { state.connectDevice() }
-                        SmallButton("Ping") { state.pingDevice() }
-                    }
-
-                    // 连接成功 → 设备信息直接显示在连接页（不再单独放一个标签）
                     state.deviceInfo?.let { info ->
-                        Spacer(Modifier.height(4.dp))
-                        Text("设备信息", fontSize = 11.sp, color = P.textDim)
-                        KV("厂商 / 型号", "${info.manufacturer.ifBlank { "-" }} / ${info.model.ifBlank { "-" }}")
-                        KV("Android", "${info.androidRelease.ifBlank { "-" }} (API ${info.androidApi.ifBlank { "-" }})")
-                        KV("无障碍服务", if (info.accessibilityReady) "已开启（可以找控件）" else "未开启（找不到控件）")
-                        if (info.batteryPercent.isNotBlank()) KV("电量", "${info.batteryPercent}%")
-                        KV("AutoJs6", "${info.versionName.ifBlank { "-" }} (${info.versionCode.ifBlank { "-" }})")
-                        KV("MCP 插件", "${info.plugin.ifBlank { "-" }} / ${info.pluginId.ifBlank { "-" }}")
-                        KV("进程", info.process.ifBlank { "-" })
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            // ---------- ProxyPin MCP ----------
-            Surface(
-                color = P.panelAlt,
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, P.border)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("ProxyPin MCP（抓包流量）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                    // 已保存的 ProxyPin 设备：切换 / 删除（与 AutoJs6 设备同一套交互）
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        var ppExpanded by remember { mutableStateOf(false) }
-                        androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
-                                    .background(P.codeBg)
-                                    .clickable { ppExpanded = true }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    project.bridge.proxyPinDevices.firstOrNull { it.url == state.proxyPinUrl }?.let {
-                                        val host = it.url.removePrefix("http://").removePrefix("https://").removeSuffix("/mcp")
-                                        "${it.name} · $host"
-                                    } ?: "已保存 ProxyPin 设备（${project.bridge.proxyPinDevices.size}）",
-                                    fontSize = 11.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                                )
-                                Text("▾", fontSize = 9.sp, color = P.textDim)
+                        Divider(Modifier.padding(vertical = 2.dp))
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.codeBg).padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            KV("型号", "${info.manufacturer.ifBlank { "-" }} ${info.model.ifBlank { "-" }}")
+                            KV("系统", "Android ${info.androidRelease.ifBlank { "-" }} (API ${info.androidApi.ifBlank { "-" }})")
+                            KV("无障碍", if (info.accessibilityReady) "已开启" else "未开启（找不到控件）")
+                            if (!info.accessibilityReady) {
+                                androidx.compose.foundation.layout.FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    SmallButton(
+                                        if (state.accessibilityFixBusy) "开启中…" else "一键自动开启无障碍",
+                                        primary = true,
+                                        enabled = !state.accessibilityFixBusy
+                                    ) { state.ensureDeviceAccessibility() }
+                                }
                             }
-                            androidx.compose.material3.DropdownMenu(expanded = ppExpanded, onDismissRequest = { ppExpanded = false }) {
-                                project.bridge.proxyPinDevices.forEach { d ->
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("${d.name} · ${d.url}", fontSize = 11.sp, modifier = Modifier.weight(1f))
-                                                Text(
-                                                    "✕",
-                                                    fontSize = 11.sp,
-                                                    color = P.err.copy(alpha = 0.8f),
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(3.dp))
-                                                        .clickable {
-                                                            ppExpanded = false
-                                                            state.deleteSavedProxyPinDevice(d.url)
-                                                        }
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        },
-                                        onClick = { ppExpanded = false; state.switchProxyPinDevice(d.url) }
-                                    )
+                            if (info.batteryPercent.isNotBlank()) KV("电量", "${info.batteryPercent}%")
+                            KV("AutoJs6", "${info.versionName.ifBlank { "-" }} (${info.versionCode.ifBlank { "-" }})")
+                            if (info.plugins.isNotEmpty()) {
+                                Spacer(Modifier.height(2.dp))
+                                Text("6.8+ 插件状态（未装项运行对应积木前需在插件中心安装）：", fontSize = 9.5.sp, color = P.textDim)
+                                androidx.compose.foundation.layout.FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    info.plugins.forEach { p ->
+                                        val label = when (p.id.lowercase()) {
+                                            "ocr" -> "OCR"
+                                            "opencv" -> "OpenCV"
+                                            "yolo" -> "YOLO"
+                                            "mediainfo" -> "MediaInfo"
+                                            "docs" -> "离线文档"
+                                            "barcode" -> "条码"
+                                            "pinyin" -> "Pinyin"
+                                            "pinyin4j" -> "Pinyin4j"
+                                            "opencc" -> "OpenCC"
+                                            else -> p.id
+                                        }
+                                        Chip(
+                                            text = if (p.available) "$label ✓" else "$label 未安装",
+                                            color = if (p.available) P.ok else P.textDim
+                                        )
+                                    }
                                 }
                             }
                         }
-                        Spacer(Modifier.width(6.dp))
-                        SmallButton("保存当前") { state.saveCurrentProxyPinDevice() }
                     }
-                    InlineField(
-                        state.proxyPinUrl, { state.updateProxyPinUrl(it) },
-                        placeholder = "ProxyPin MCP 地址，例如 http://127.0.0.1:9127/mcp（手机端以面板显示为准）",
-                        mono = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    var showProxyToken by remember { mutableStateOf(false) }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        InlineField(
-                            state.proxyPinToken,
-                            { state.updateProxyPinToken(it) },
-                            placeholder = "ProxyPin 鉴权 Token（不写入项目文件）",
-                            mono = true,
-                            visualTransformation = if (showProxyToken) VisualTransformation.None else PasswordVisualTransformation(),
+
+                    // 折叠区：手动改地址/令牌、批量粘贴/文件导入、保存当前设备
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(P.panelAlt)
+                            .clickable { ajConfigOpen = !ajConfigOpen }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "地址、令牌与导入设置",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = P.textDim,
                             modifier = Modifier.weight(1f)
                         )
-                        SmallButton(if (showProxyToken) "隐藏" else "显示") { showProxyToken = !showProxyToken }
+                        Icon(
+                            if (ajConfigOpen) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = P.textDim,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
-                    Text("导入 ProxyPin 配置（mcpServers JSON / URL / IP）", fontSize = 11.sp, color = P.textDim)
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SmallButton("从剪贴板导入", primary = true) { state.importProxyPinFromClipboard() }
-                        if (state.platformRef.supportsFileDialogs) SmallButton("从文件导入") { state.importProxyPinFromFile() }
-                        SmallButton("复制全部配置") { state.exportProxyPinConfig() }
-                    }
-                    InlineField(
-                        state.proxyPinImportText, { state.proxyPinImportText = it },
-                        placeholder = "或粘贴到这里：mcpServers JSON / http://IP:9127/mcp 令牌 / 只写 IP",
-                        mono = true, singleLine = false, minLines = 2, maxLines = 6,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (state.proxyPinImportText.isNotBlank()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SmallButton("导入粘贴内容", primary = true) { state.importProxyPinFromText() }
-                            SmallButton("清空") { state.proxyPinImportText = "" }
+
+                    if (ajConfigOpen) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("MCP 桥接地址", fontSize = 11.5.sp, color = P.textDim)
+                            InlineField(
+                                state.bridgeUrl, { state.updateBridgeUrl(it) },
+                                placeholder = "http://手机IP:9637/mcp",
+                                mono = true, modifier = Modifier.fillMaxWidth()
+                            )
+
+                            Text("访问令牌（Bearer Token）", fontSize = 11.5.sp, color = P.textDim)
+                            var showToken by remember { mutableStateOf(false) }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                InlineField(
+                                    state.bridgeToken,
+                                    { state.updateBridgeToken(it) },
+                                    placeholder = "没有就留空",
+                                    mono = true,
+                                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                SmallButton(if (showToken) "隐藏" else "显示") { showToken = !showToken }
+                            }
+
+                            TinyToggle("在本机记住令牌与密钥（不写入项目文件）", state.rememberToken) {
+                                state.changeRememberToken(it)
+                            }
+
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SmallButton("保存为常用设备") { state.saveCurrentDevice() }
+                                if (state.platformRef.supportsFileDialogs) SmallButton("从文件导入") { state.importMcpFromFile() }
+                                SmallButton("复制全部配置") { state.exportMcpConfig() }
+                            }
+
+                            InlineField(
+                                state.mcpImportText, { state.mcpImportText = it },
+                                placeholder = "粘贴配置文本：mcpServers JSON / http://IP:9637/mcp 令牌 / IP",
+                                mono = true, singleLine = false, minLines = 2, maxLines = 5,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (state.mcpImportText.isNotBlank()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SmallButton("解析并导入", primary = true) { state.importMcpFromText() }
+                                    SmallButton("清空") { state.mcpImportText = "" }
+                                }
+                            }
                         }
                     }
-                    Text("抓包域名过滤（可选，如 ms.jr.jd.com）", fontSize = 11.sp, color = P.textDim)
-                    InlineField(
-                        state.proxyPinDomainFilter, { state.updateProxyPinDomainFilter(it) },
-                        placeholder = "留空抓全部域名",
-                        mono = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    // 与 AutoJs6 卡对齐：连接测试按钮 + 状态
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallButton("测试连接", primary = true) { state.testProxyPinConnection() }
-                        if (state.proxyPinTestStatus.isNotBlank()) {
-                            Text(
-                                state.proxyPinTestStatus,
-                                fontSize = 9.5.sp,
-                                color = when (state.proxyPinTestLevel) {
-                                    "ok" -> P.ok
-                                    "err" -> P.err
-                                    "run" -> P.info
-                                    else -> P.textDim
+                }
+
+                // ---------- ProxyPin MCP（默认折叠，保持真机页清爽） ----------
+                val currentPpLabel = project.bridge.proxyPinDevices.firstOrNull { it.url == state.proxyPinUrl }?.let {
+                    val host = it.url.removePrefix("http://").removePrefix("https://").removeSuffix("/mcp")
+                    "${it.name} · $host"
+                } ?: state.proxyPinUrl.removePrefix("http://").removeSuffix("/mcp").ifBlank { "未配置" }
+
+                CollapsibleCard(
+                    title = "ProxyPin 抓包服务",
+                    subtitle = currentPpLabel,
+                    expanded = ppCardOpen,
+                    onToggle = { ppCardOpen = !ppCardOpen },
+                    badge = if (state.proxyPinTestStatus.isNotBlank()) {
+                        {
+                            Badge(
+                                when (state.proxyPinTestLevel) {
+                                    "ok" -> "已连接"
+                                    "err" -> "未连通"
+                                    "run" -> "连接中"
+                                    else -> "未测试"
                                 },
-                                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                                badgeKindOf(state.proxyPinTestLevel)
                             )
                         }
+                    } else null
+                ) {
+                    // 已保存 ProxyPin 设备切换
+                    var ppExpanded by remember { mutableStateOf(false) }
+                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .background(P.codeBg)
+                                .border(1.dp, P.border, RoundedCornerShape(8.dp))
+                                .clickable { ppExpanded = true }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                currentPpLabel,
+                                fontSize = 12.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = P.textDim, modifier = Modifier.size(16.dp))
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = ppExpanded, onDismissRequest = { ppExpanded = false }) {
+                            project.bridge.proxyPinDevices.forEach { d ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("${d.name} · ${d.url}", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                            Text(
+                                                "✕",
+                                                fontSize = 11.sp,
+                                                color = P.err.copy(alpha = 0.8f),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .clickable {
+                                                        ppExpanded = false
+                                                        state.deleteSavedProxyPinDevice(d.url)
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = { ppExpanded = false; state.switchProxyPinDevice(d.url) }
+                                )
+                            }
+                        }
                     }
+
+                    Text("抓包域名过滤（可选）", fontSize = 11.5.sp, color = P.textDim)
+                    InlineField(
+                        state.proxyPinDomainFilter, { state.updateProxyPinDomainFilter(it) },
+                        placeholder = "例如 ms.jr.jd.com，留空抓全部",
+                        mono = true, modifier = Modifier.fillMaxWidth()
+                    )
+
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SmallButton("测试连接", primary = true) { state.testProxyPinConnection() }
+                        SmallButton("从剪贴板导入") { state.importProxyPinFromClipboard() }
+                        SmallButton(if (ppConfigOpen) "收起详细配置" else "编辑地址/令牌") { ppConfigOpen = !ppConfigOpen }
+                    }
+
+                    if (state.proxyPinTestStatus.isNotBlank()) {
+                        Text(
+                            state.proxyPinTestStatus,
+                            fontSize = 11.sp,
+                            color = when (state.proxyPinTestLevel) {
+                                "ok" -> P.ok
+                                "err" -> P.err
+                                "run" -> P.info
+                                else -> P.textDim
+                            }
+                        )
+                    }
+
                     if (state.trafficDomains.isNotEmpty()) {
-                        Text("抓到的域名（点一个自动填入过滤）：", fontSize = 9.5.sp, color = P.textDim)
+                        Text("抓到的域名（点选过滤）：", fontSize = 11.sp, color = P.textDim)
                         androidx.compose.foundation.layout.FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             state.trafficDomains.forEach { d ->
                                 SmallButton(d) { state.updateProxyPinDomainFilter(d) }
+                            }
+                        }
+                    }
+
+                    if (ppConfigOpen) {
+                        Divider(Modifier.padding(vertical = 2.dp))
+                        InlineField(
+                            state.proxyPinUrl, { state.updateProxyPinUrl(it) },
+                            placeholder = "http://127.0.0.1:9127/mcp",
+                            mono = true, modifier = Modifier.fillMaxWidth()
+                        )
+                        var showProxyToken by remember { mutableStateOf(false) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            InlineField(
+                                state.proxyPinToken,
+                                { state.updateProxyPinToken(it) },
+                                placeholder = "ProxyPin 鉴权 Token",
+                                mono = true,
+                                visualTransformation = if (showProxyToken) VisualTransformation.None else PasswordVisualTransformation(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            SmallButton(if (showProxyToken) "隐藏" else "显示") { showProxyToken = !showProxyToken }
+                        }
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SmallButton("保存当前") { state.saveCurrentProxyPinDevice() }
+                            if (state.platformRef.supportsFileDialogs) SmallButton("从文件导入") { state.importProxyPinFromFile() }
+                            SmallButton("复制全部配置") { state.exportProxyPinConfig() }
+                        }
+                        InlineField(
+                            state.proxyPinImportText, { state.proxyPinImportText = it },
+                            placeholder = "粘贴配置文本：mcpServers JSON / http://IP:9127/mcp 令牌",
+                            mono = true, singleLine = false, minLines = 2, maxLines = 5,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (state.proxyPinImportText.isNotBlank()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SmallButton("解析并导入", primary = true) { state.importProxyPinFromText() }
+                                SmallButton("清空") { state.proxyPinImportText = "" }
                             }
                         }
                     }
@@ -613,53 +774,142 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                             state.listDeviceTools()
                         }
                     }
+                    var rawJsonOpen by remember(state.deviceToolNameDraft) { mutableStateOf(false) }
                     Spacer(Modifier.height(2.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallButton(if (state.deviceToolRunning) "加载中…" else "工具清单", primary = state.deviceToolNames.isEmpty()) { state.listDeviceTools() }
-                        if (state.deviceToolNames.isNotEmpty()) Text(
-                            "已加载 ${state.deviceToolNames.size} 个 AutoJs6 工具" +
-                                (if (state.proxyPinToolNames.isNotEmpty()) "、" + state.proxyPinToolNames.size + " 个 ProxyPin 工具" else ""),
-                            fontSize = 9.5.sp, color = P.ok
-                        )
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SmallButton(if (state.deviceToolRunning) "加载中…" else "刷新工具", primary = state.deviceToolNames.isEmpty()) { state.listDeviceTools() }
+                        SmallButton("📱 手机脚本（拉取/写回）") { state.openDeviceScriptsDialog() }
                     }
-                    // ProxyPin 的连接状态与失败原因直接摆在这里：抓包工具和真机工具是并列来源，
-                    // 只显示「ProxyPin 工具（0）」等于没说清到底哪一步没成。
-                    if (state.proxyPinTestStatus.isNotBlank()) {
-                        Text(
-                            "ProxyPin：${state.proxyPinTestStatus}",
-                            fontSize = 9.sp,
-                            color = when (state.proxyPinTestLevel) {
-                                "ok" -> P.ok
-                                "err" -> P.warn
-                                else -> P.textDim
-                            }
-                        )
+                    // 合并为单行简明状态；仅在异常时才额外显示警告，去掉冗余重复的绿色提示。
+                    if (state.deviceToolNames.isNotEmpty() || state.proxyPinToolNames.isNotEmpty()) {
+                        val summary = buildList {
+                            if (state.deviceToolNames.isNotEmpty()) add("AutoJs6 ${state.deviceToolNames.size} 项")
+                            if (state.proxyPinToolNames.isNotEmpty()) add("ProxyPin ${state.proxyPinToolNames.size} 项")
+                        }.joinToString(" · ")
+                        Text("✓ 已就绪：$summary", fontSize = 10.sp, color = P.ok, modifier = Modifier.padding(top = 4.dp))
                     }
-                    if (state.proxyPinToolsError.isNotBlank()) {
-                        Text("ProxyPin 工具：${state.proxyPinToolsError}", fontSize = 9.sp, color = P.warn)
+                    if (state.proxyPinTestLevel == "err" && state.proxyPinTestStatus.isNotBlank()) {
+                        Text("ProxyPin：${state.proxyPinTestStatus}", fontSize = 9.5.sp, color = P.warn)
+                    } else if (state.proxyPinToolsError.isNotBlank()) {
+                        Text("ProxyPin：${state.proxyPinToolsError}", fontSize = 9.5.sp, color = P.warn)
                     }
                     if (state.deviceToolsText.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(state.deviceToolsText, fontSize = 9.5.sp, color = P.textDim)
                     }
-                    if (state.deviceToolNames.isEmpty()) {
-                        Text("还没有工具列表：先点上面的「工具清单」。", fontSize = 10.sp, color = P.textDim)
+                    if (state.deviceToolNames.isEmpty() && state.proxyPinToolNames.isEmpty()) {
+                        Text("还没有工具列表：先点上面的「刷新工具」。", fontSize = 10.sp, color = P.textDim)
                     }
-                    if (state.deviceToolNames.isNotEmpty()) {
+                    if (state.deviceToolNames.isNotEmpty() || state.proxyPinToolNames.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
-                        Text("直接调用工具", fontSize = 11.sp, color = P.textDim)
-                        Text("从下面的分类里点一个工具，参数填好点执行；结果会脱敏后显示在下面。可把常用工具+参数保存成「工具模块」复用。", fontSize = 9.5.sp, color = P.textDim)
+                        // 傻瓜式一键常用快捷区：无需展开工具树，也不用填任何 JSON 参数。
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.panelAlt).padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("⚡ 一键常用（点一下直接执行，免填参数）", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                            if (state.deviceToolNames.isNotEmpty()) {
+                                Text("AutoJs6 真机", fontSize = 9.5.sp, color = P.textDim)
+                                androidx.compose.foundation.layout.FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    SmallButton("当前窗口", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("autojs", "ui_current_window")
+                                    }
+                                    SmallButton("读界面树", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("autojs", "ui_dump", buildJsonObject {
+                                            put("maxNodes", 120)
+                                            put("visibleOnly", true)
+                                        })
+                                    }
+                                    SmallButton("读剪贴板", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("autojs", "clipboard_get")
+                                    }
+                                    SmallButton("设备信息", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("autojs", "device_info")
+                                    }
+                                    SmallButton("运行脚本", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("autojs", "script_list")
+                                    }
+                                    SmallButton("看日志", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("autojs", "console_tail", buildJsonObject { put("lines", 30) })
+                                    }
+                                    SmallButton("OCR 识屏", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("autojs", "ocr_recognize", buildJsonObject { put("image", "screen") })
+                                    }
+                                    SmallButton("停全部脚本", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("autojs", "script_stop_all")
+                                    }
+                                }
+                            }
+                            if (state.proxyPinToolNames.isNotEmpty() || state.proxyPinUrl.isNotBlank()) {
+                                Text("ProxyPin 抓包", fontSize = 9.5.sp, color = P.textDim)
+                                androidx.compose.foundation.layout.FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    SmallButton("🔍 一键抓深链", primary = true, enabled = !state.stepDeepLinkBusy) {
+                                        state.showPane(Pane.AI)
+                                        state.mobileSheet = MobileSheet.PANE
+                                        state.stepperFetchDeepLinksFromProxyPin()
+                                    }
+                                    SmallButton("最近20条流量", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("proxypin", "list_flows", buildJsonObject { put("limit", 20) })
+                                    }
+                                    SmallButton("代理状态", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("proxypin", "get_proxy_status")
+                                    }
+                                    SmallButton("历史会话", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("proxypin", "list_histories")
+                                    }
+                                    SmallButton("证书状态", enabled = !state.deviceToolRunning) {
+                                        state.runQuickMcpTool("proxypin", "get_certificate_status")
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.deviceToolResult.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "执行结果 · ${com.autojs6.studio.bridge.McpToolLabels.name(state.deviceToolNameDraft)}",
+                                    fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.text, modifier = Modifier.weight(1f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                SmallButton("复制") {
+                                    state.platformRef.copyToClipboard(state.deviceToolResult)
+                                    state.toast("已复制结果")
+                                }
+                                SmallButton("清空") { state.deviceToolResult = "" }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                state.deviceToolResult,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = P.text,
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(8.dp)
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text("全部工具（无必填参数可直接点右侧 ▶ 立即运行）", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.textDim)
                         Spacer(Modifier.height(4.dp))
             ToolPickerCards(state)
             run {
                 val tool = state.deviceToolNameDraft
                 val td = com.autojs6.studio.bridge.McpToolLabels.desc(tool, state.currentToolDescription(tool))
-                if (td.isNotBlank()) Text("说明：$td", fontSize = 9.5.sp, color = P.info)
+                if (td.isNotBlank()) Text("说明：$td", fontSize = 9.5.sp, color = P.info, modifier = Modifier.padding(top = 4.dp))
             }
             Spacer(Modifier.height(4.dp))
             val params = state.toolParamsFor(state.deviceToolNameDraft)
             if (params.isNotEmpty()) {
-                Text("参数（点 ▾ 选预置值，也可手输）：", fontSize = 9.5.sp, color = P.textDim)
+                Text("已自动预填推荐参数，直接点执行即可（需要时可点 ▾ 切换）：", fontSize = 9.5.sp, color = P.textDim)
                 params.forEach { p ->
                     val cur = state.deviceToolParamValues[p.name].orEmpty()
                     Text(
@@ -684,42 +934,35 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                         if (pdesc.isNotBlank()) Text(pdesc, fontSize = 9.sp, color = P.textDim)
                     }
                 }
+                Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton(if (state.deviceToolRunning) "执行中…" else "执行工具", primary = true) {
+                    SmallButton(if (state.deviceToolRunning) "执行中…" else "▶ 执行工具", primary = true) {
                         if (!state.deviceToolRunning) state.runDeviceToolFromForm(state.deviceToolNameDraft)
                     }
                     SmallButton("清空参数") { params.forEach { state.setToolParam(it.name, "") } }
                 }
-            } else {
-                InlineField(
-                    state.deviceToolArgsDraft,
-                    { state.deviceToolArgsDraft = it },
-                    placeholder = "参数 JSON，例如 {\"lines\": 20}",
-                    mono = true,
-                    singleLine = false,
-                    minLines = 2,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SmallButton(if (state.deviceToolRunning) "执行中…" else "执行工具", primary = true) {
+            } else if (state.deviceToolNameDraft.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SmallButton(if (state.deviceToolRunning) "执行中…" else "▶ 立即运行（无需参数）", primary = true) {
                         if (!state.deviceToolRunning) state.runDeviceTool(state.deviceToolNameDraft, state.deviceToolArgsDraft)
                     }
-                    SmallButton("参数清空 {}") { state.deviceToolArgsDraft = "{}" }
+                    SmallButton(if (rawJsonOpen) "收起 JSON" else "高级 JSON ▾") { rawJsonOpen = !rawJsonOpen }
+                }
+                if (rawJsonOpen) {
+                    Spacer(Modifier.height(4.dp))
+                    InlineField(
+                        state.deviceToolArgsDraft,
+                        { state.deviceToolArgsDraft = it },
+                        placeholder = "可选 JSON 参数，例如 {\"lines\": 20}",
+                        mono = true,
+                        singleLine = false,
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
             ToolModulesSection(state)
-            if (state.deviceToolResult.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    state.deviceToolResult,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = P.text,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(P.codeBg).padding(6.dp)
-                )
-            }
         }
             }
 
@@ -728,65 +971,485 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
     }
 }
 
-/** 分步搭建页内联手势条；操作不离开当前工作流。 */
+/** 分步搭建浮窗层：半透明遮罩 + 居中悬浮控制卡片，不挤占底层布局范围窗口，操作完成后自动收回。 */
+@Composable
+internal fun StepControlFloatingLayer(
+    state: StudioState,
+    recordToScript: Boolean,
+    onRecordToScriptChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    topOffsetDp: Int = 56
+) {
+    val dismissInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .fillMaxHeight()
+            .background(Color.Black.copy(alpha = 0.28f))
+            .clickable(
+                interactionSource = dismissInteraction,
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Box(
+            Modifier
+                .padding(top = topOffsetDp.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            StepControlOverlayCard(
+                state = state,
+                recordToScript = recordToScript,
+                onRecordToScriptChange = onRecordToScriptChange,
+                onDismiss = onDismiss
+            )
+        }
+    }
+}
+
+/** 分步搭建真机控制浮窗卡片：点击控制动作后执行、默认记入脚本、并立即收回浮窗。 */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun InlineStepControlStrip(state: StudioState) {
+internal fun StepControlOverlayCard(
+    state: StudioState,
+    recordToScript: Boolean,
+    onRecordToScriptChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
     val active = state.quickControlBusy
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = P.panelAlt),
-        border = BorderStroke(1.dp, P.info.copy(alpha = 0.38f))
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = P.card),
+        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+        border = BorderStroke(1.dp, P.accent.copy(alpha = 0.35f))
     ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text("搭建过程中直接控制", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                    Text("真机控制", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
                     Text(
-                        state.quickControlForeground.ifBlank { "手势完成后会显示当前前台 App" },
-                        fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        state.quickControlForeground.ifBlank { "执行动作后自动收回并刷新布局范围" },
+                        fontSize = 10.sp,
+                        color = P.textDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                SmallButton(if (active) "处理中…" else "刷新") {
-                    if (!active) state.refreshQuickControlForeground()
+                SmallButton(if (active) "处理中…" else "刷新", enabled = !active) {
+                    state.refreshQuickControlForeground()
+                }
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(P.panelAlt)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "关闭浮窗",
+                        tint = P.textDim,
+                        modifier = Modifier.size(15.dp)
+                    )
                 }
             }
+
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(P.panelAlt)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TinyToggle("动作记入脚本", recordToScript, onRecordToScriptChange)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "已录 ${state.stepEntries.size} 步 · 操作后自动收回",
+                    fontSize = 9.5.sp,
+                    color = P.textDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                SmallButton("← 返回", primary = true) { if (!active) { state.quickRecentsOpen = false; state.quickPressKey("back", "返回") } }
-                SmallButton("⌂ 主页") { if (!active) { state.quickRecentsOpen = false; state.quickPressKey("home", "主页") } }
-                SmallButton(if (state.quickRecentsOpen) "▣ 最近任务 ✓" else "▣ 最近任务") {
-                    if (!active) state.openQuickRecents()
+                SmallButton("← 返回", primary = true, enabled = !active) {
+                    state.quickRecentsOpen = false
+                    state.stepperQuickPressKey("back", "按返回键", recordToScript)
+                    onDismiss()
                 }
-                SmallButton("⌄ 下滑") { if (!active) state.quickScroll(true, "页面下滑") }
-                SmallButton("⌃ 上滑") { if (!active) state.quickScroll(false, "页面上滑") }
-                SmallButton("通知") { if (!active) state.quickPressKey("notifications", "打开通知栏") }
+                SmallButton("⌂ 主页", enabled = !active) {
+                    state.quickRecentsOpen = false
+                    state.stepperQuickPressKey("home", "回到桌面", recordToScript)
+                    onDismiss()
+                }
+                SmallButton(if (state.quickRecentsOpen) "▣ 最近任务 ✓" else "▣ 最近任务", enabled = !active) {
+                    state.openQuickRecents()
+                }
+                SmallButton("⌄ 下滑", enabled = !active) {
+                    state.stepperQuickScroll(true, "页面下滑", recordToScript)
+                    onDismiss()
+                }
+                SmallButton("⌃ 上滑", enabled = !active) {
+                    state.stepperQuickScroll(false, "页面上滑", recordToScript)
+                    onDismiss()
+                }
+                SmallButton("通知", enabled = !active) {
+                    state.stepperQuickPressKey("notifications", "打开通知栏", recordToScript)
+                    onDismiss()
+                }
                 SmallButton(if (state.floatingBarOn) "悬浮条 ✓" else "悬浮条") {
                     state.setFloatingBar(!state.floatingBarOn)
+                    onDismiss()
                 }
             }
-            // 最近任务面板打开后：左右滑动选卡片，点名称直接切回该应用。
+
+            // 最近任务面板打开后：左右滑动选卡片，点名称直接切回该应用并自动收回浮窗。
             if (state.quickRecentsOpen) {
                 androidx.compose.foundation.layout.FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    SmallButton("◀ 上一屏") { if (!active) state.scrollQuickRecents("left") }
-                    SmallButton("▶ 下一屏") { if (!active) state.scrollQuickRecents("right") }
+                    SmallButton("◀ 上一屏", enabled = !active) { state.scrollQuickRecents("left") }
+                    SmallButton("▶ 下一屏", enabled = !active) { state.scrollQuickRecents("right") }
                     state.quickRecentTasks.forEach { title ->
-                        SmallButton(title) { if (!active) state.pickQuickRecentTask(title) }
+                        SmallButton(title, enabled = !active) {
+                            state.stepperPickQuickRecentTask(title, recordToScript)
+                            onDismiss()
+                        }
                     }
                 }
                 if (state.quickRecentTasks.isEmpty()) {
-                    Text("没读到任务卡片：点「◀」「▶」滑动后再试，或直接在屏幕上选择。", fontSize = 8.5.sp, color = P.warn)
+                    Text("没读到任务卡片：点「◀」「▶」滑动后再试，或直接在屏幕上选择。", fontSize = 9.sp, color = P.warn)
                 }
             }
+
             if (state.quickControlStatus.isNotBlank()) {
-                Text(state.quickControlStatus, fontSize = 8.5.sp, color = if (state.quickControlStatus.contains("失败")) P.warn else P.info)
+                Text(
+                    state.quickControlStatus,
+                    fontSize = 9.5.sp,
+                    color = if (state.quickControlStatus.contains("失败")) P.warn else P.info,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/** 分步搭建页内联手势条（兼容保留）。 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun InlineStepControlStrip(state: StudioState) {
+    StepControlOverlayCard(
+        state = state,
+        recordToScript = true,
+        onRecordToScriptChange = {},
+        onDismiss = {}
+    )
+}
+
+/** 分步搭建「添加动作」浮窗层：在选择节点过程中随时呼出，插入动作后自动收回继续选节点。 */
+@Composable
+internal fun StepAddActionFloatingLayer(
+    state: StudioState,
+    onDismiss: () -> Unit,
+    topOffsetDp: Int = 56
+) {
+    val dismissInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .fillMaxHeight()
+            .background(Color.Black.copy(alpha = 0.28f))
+            .clickable(
+                interactionSource = dismissInteraction,
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Box(
+            Modifier
+                .padding(top = topOffsetDp.dp, start = 12.dp, end = 12.dp, bottom = 12.dp)
+                .widthIn(max = 480.dp)
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = P.card),
+                elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+                border = BorderStroke(1.dp, P.accent.copy(alpha = 0.35f))
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("添加动作到脚本", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                            Text(
+                                "已录 ${state.stepEntries.size} 步 · 插入后自动收回，继续选节点",
+                                fontSize = 10.sp,
+                                color = P.textDim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(P.panelAlt)
+                                .clickable(onClick = onDismiss),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "关闭浮窗",
+                                tint = P.textDim,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    StepActionPanelContent(
+                        state = state,
+                        defaultCatalogExpanded = false,
+                        catalogMaxHeightDp = 240,
+                        onActionInserted = onDismiss
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 统一优化后的「添加动作」面板（浮窗与阶段 4 共用）：
+ *  1) 原地等待：秒选胶囊（1/3/5/10/15s）+ 自定义秒数，一步插入，无需二级弹窗；
+ *  2) 高频护栏动作：检测弹窗并关闭 / 等倒计时归零 / 防跳出拉回 App（与下方积木库彻底去重）；
+ *  3) 更多积木：内置搜索 + 按需展开，自动剔除重复项与脚本脚手架积木，一步插入。
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun StepActionPanelContent(
+    state: StudioState,
+    defaultCatalogExpanded: Boolean = false,
+    catalogMaxHeightDp: Int = 300,
+    onActionInserted: (() -> Unit)? = null
+) {
+    var customSec by remember { mutableStateOf("3") }
+    var catalogExpanded by remember { mutableStateOf(defaultCatalogExpanded) }
+    var catalogQuery by remember { mutableStateOf("") }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 1. 原地等待（常用秒选 + 自定义）
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(P.panelAlt)
+                .padding(9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("原地等待", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                Text("等动画/页面加载（替代 sleep 积木）", fontSize = 9.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(1, 3, 5, 10, 15).forEach { sec ->
+                    SmallButton("${sec}秒", primary = sec == 3, enabled = !state.stepBusy) {
+                        state.stepperInsertWaitSeconds(sec)
+                        onActionInserted?.invoke()
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InlineField(
+                    value = customSec,
+                    onValueChange = { v -> customSec = v.filter { it.isDigit() }.take(3) },
+                    placeholder = "自定义秒数（1-600）",
+                    mono = true,
+                    modifier = Modifier.weight(1f)
+                )
+                SmallButton("插入等待", enabled = !state.stepBusy) {
+                    state.stepperInsertWaitSeconds(customSec.toIntOrNull() ?: 3)
+                    onActionInserted?.invoke()
+                }
+            }
+        }
+
+        // 2. 高频护栏动作（直接对应 kitGuard / kitWaitCountdown / kitEnsureForeground，下方积木库已去重）
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("常用护栏动作（点一下即插入）", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
+            val quickTemplates = com.autojs6.studio.step.StepTemplates.menu.filter { it.id != "wait" }
+            quickTemplates.forEach { action ->
+                val shortTitle = when (action.id) {
+                    "closeDialogs" -> "检测弹窗并关闭"
+                    "waitCountdown" -> "等倒计时归零（+2s）"
+                    "ensureForeground" -> "防跳出并拉回 App"
+                    else -> action.title
+                }
+                val blockHint = when (action.id) {
+                    "closeDialogs" -> "kitGuard"
+                    "waitCountdown" -> "kitWaitCountdown"
+                    "ensureForeground" -> "kitEnsureForeground"
+                    else -> action.id
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(9.dp),
+                    color = P.panelAlt,
+                    border = BorderStroke(1.dp, P.borderSoft)
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !state.stepBusy) {
+                                state.stepperInsertTemplate(action)
+                                onActionInserted?.invoke()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(shortTitle, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.text)
+                            Text(action.desc, fontSize = 9.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(
+                            blockHint,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = P.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(P.accent.copy(alpha = 0.1f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. 更多积木（内置搜索与展开，已去重且滤除脚手架积木，告别二级套娃弹窗）
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(P.panelAlt)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { catalogExpanded = !catalogExpanded }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "更多积木（已去重、过滤脚手架）",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = P.text,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    if (catalogExpanded) "▴ 收起" else "▾ 展开选择",
+                    fontSize = 10.sp,
+                    color = P.accent
+                )
+            }
+            if (catalogExpanded) {
+                SearchField(catalogQuery, { catalogQuery = it }, "搜索积木（如：截图、OCR、滑动、日志…）", Modifier.fillMaxWidth())
+                val groups = remember(catalogQuery) { stepCatalogBlocksForPicker(catalogQuery) }
+                if (groups.isEmpty()) {
+                    Text("没有匹配的积木", fontSize = 10.5.sp, color = P.textDim, modifier = Modifier.padding(vertical = 8.dp))
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = catalogMaxHeightDp.dp)) {
+                        groups.forEach { (cat, defs) ->
+                            item(key = "act_cat_${cat.id}") {
+                                Text(
+                                    cat.name,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = P.accent,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)
+                                )
+                            }
+                            items(defs, key = { "act_blk_${it.type}" }) { d ->
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(enabled = !state.stepBusy) {
+                                            state.stepperInsertBlock(d.type)
+                                            onActionInserted?.invoke()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        Catalog.cleanName(d),
+                                        fontSize = 11.5.sp,
+                                        color = P.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        d.type,
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = P.textDim
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -802,53 +1465,56 @@ private fun DeviceQuickControlPane(state: StudioState) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = P.panel),
-            border = BorderStroke(1.dp, P.accent.copy(alpha = 0.35f))
+            colors = CardDefaults.cardColors(containerColor = P.card),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            border = BorderStroke(1.dp, P.borderSoft)
         ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("① 当前设备", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                        Text("当前设备前台", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
                         Text(
-                            foreground.ifBlank { "尚未读取；点右侧刷新确认前台 App" },
-                            fontSize = 9.5.sp, color = P.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis
+                            foreground.ifBlank { "尚未读取；点击刷新确认当前前台 App" },
+                            fontSize = 11.sp, color = P.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis
                         )
                     }
                     SmallButton(if (active) "处理中…" else "刷新") {
                         if (!active) state.refreshQuickControlForeground()
                     }
                 }
-                Text(state.quickControlStatus, fontSize = 9.5.sp, color = if (state.quickControlStatus.contains("失败")) P.warn else P.info)
+                if (state.quickControlStatus.isNotBlank()) {
+                    Text(state.quickControlStatus, fontSize = 11.sp, color = if (state.quickControlStatus.contains("失败")) P.warn else P.info)
+                }
             }
         }
 
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = P.panel),
-            border = BorderStroke(1.dp, P.info.copy(alpha = 0.35f))
+            colors = CardDefaults.cardColors(containerColor = P.card),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            border = BorderStroke(1.dp, P.borderSoft)
         ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("② 手势条", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                Text("常用系统键与页面滚动；执行后会自动刷新前台应用标识。", fontSize = 9.5.sp, color = P.textDim)
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("常用按键与手势", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                Text("通过 AutoJs6 MCP 控制真机，执行后自动刷新前台应用。", fontSize = 11.sp, color = P.textDim)
                 androidx.compose.foundation.layout.FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SmallButton("← 返回", primary = true) { if (!active) state.quickPressKey("back", "返回") }
-                    SmallButton("⌂ 主页") { if (!active) state.quickPressKey("home", "主页") }
-                    SmallButton("▣ 最近任务") { if (!active) state.quickPressKey("recents", "最近任务") }
-                    SmallButton("⌄ 下滑") { if (!active) state.quickScroll(true, "页面下滑") }
-                    SmallButton("⌃ 上滑") { if (!active) state.quickScroll(false, "页面上滑") }
+                    SmallButton("返回", primary = true) { if (!active) state.quickPressKey("back", "返回") }
+                    SmallButton("主页") { if (!active) state.quickPressKey("home", "主页") }
+                    SmallButton("最近任务") { if (!active) state.quickPressKey("recents", "最近任务") }
+                    SmallButton("页面下滑") { if (!active) state.quickScroll(true, "页面下滑") }
+                    SmallButton("页面上滑") { if (!active) state.quickScroll(false, "页面上滑") }
                     SmallButton("通知栏") { if (!active) state.quickPressKey("notifications", "打开通知栏") }
-                    SmallButton(if (state.floatingBarOn) "悬浮条 ✓" else "悬浮条") {
+                    SmallButton(if (state.floatingBarOn) "关闭悬浮条" else "开启悬浮条") {
                         state.setFloatingBar(!state.floatingBarOn)
                     }
                 }
-                Text("上下滑是真实手势，落在页面内容区，不会误触顶部横向标签栏。", fontSize = 8.5.sp, color = P.textDim)
                 if (state.floatingBarStatus.isNotBlank()) {
                     Text(
-                        state.floatingBarStatus, fontSize = 8.5.sp,
+                        state.floatingBarStatus, fontSize = 11.sp,
                         color = if (state.floatingBarStatus.contains("失败") || state.floatingBarStatus.contains("需要")) P.warn else P.info
                     )
                 }
@@ -858,23 +1524,24 @@ private fun DeviceQuickControlPane(state: StudioState) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = P.panel),
-            border = BorderStroke(1.dp, P.ok.copy(alpha = 0.35f))
+            colors = CardDefaults.cardColors(containerColor = P.card),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            border = BorderStroke(1.dp, P.borderSoft)
         ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("③ 切换 App（只在已打开的前台/后台任务之间）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                        Text("打开系统最近任务面板，左右滑动选卡片，点名称切回对应应用。", fontSize = 9.5.sp, color = P.textDim)
+                        Text("切换已打开应用", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                        Text("打开系统最近任务面板并选择要切回的 App。", fontSize = 11.sp, color = P.textDim)
                     }
-                    SmallButton(if (active) "处理中…" else if (state.quickRecentsOpen) "重新读取" else "打开最近任务", primary = true) {
+                    SmallButton(if (active) "处理中…" else if (state.quickRecentsOpen) "重新读取" else "读取任务", primary = true) {
                         if (!active) state.openQuickRecents()
                     }
                 }
                 if (state.quickRecentsOpen) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton("◀ 上一屏") { if (!active) state.scrollQuickRecents("left") }
-                        SmallButton("▶ 下一屏") { if (!active) state.scrollQuickRecents("right") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SmallButton("上一屏") { if (!active) state.scrollQuickRecents("left") }
+                        SmallButton("下一屏") { if (!active) state.scrollQuickRecents("right") }
                     }
                     androidx.compose.foundation.layout.FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -885,18 +1552,23 @@ private fun DeviceQuickControlPane(state: StudioState) {
                         }
                     }
                     if (state.quickRecentTasks.isEmpty()) {
-                        Text("没读到任务卡片：点「◀」「▶」滑动后再试，或直接在屏幕上选择。", fontSize = 9.5.sp, color = P.warn)
+                        Text("未读到任务卡片，可滑动后再试。", fontSize = 11.sp, color = P.warn)
                     }
-                } else {
-                    Text("尚未打开最近任务面板。", fontSize = 9.5.sp, color = P.textDim)
                 }
             }
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun HelpPane(modifier: Modifier = Modifier, beginner: Boolean = false, onGuide: () -> Unit = {}, onTemplates: () -> Unit = {}) {
+fun HelpPane(
+    modifier: Modifier = Modifier,
+    beginner: Boolean = false,
+    state: StudioState? = null,
+    onGuide: () -> Unit = {},
+    onTemplates: () -> Unit = {}
+) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
         if (beginner) {
             HelpSection("三步做出第一个脚本")
@@ -958,7 +1630,203 @@ fun HelpPane(modifier: Modifier = Modifier, beginner: Boolean = false, onGuide: 
         HelpSection("真机录制的限制（实测）")
         HelpItem("一旦脚本常驻触摸监听，同进程的 MCP Server 就不再应答，所以录制期不通信：操作完在手机上停止脚本，再点「读取并生成」。")
         HelpItem("部分机型系统不把触摸事件分发给无障碍服务，录不到内容；此时改用 ⌖ 拾取器或「导入文件」。")
+
+        if (state != null) {
+            HelpSection("AutoJs6 6.8+ 离线文档速查（MCP Resource）")
+            HelpItem("官方 6.8.1 已归档，新文档主站：https://supermonster003.github.io/AutoJs6-Documentation/")
+            HelpItem("若手机已启用「离线文档」插件，可在下方直接通过 autojs6://docs/{+path} 查询真机本地文档：")
+            Spacer(Modifier.height(6.dp))
+            InlineField(
+                value = state.deviceDocsQuery,
+                onValueChange = { state.deviceDocsQuery = it },
+                placeholder = "模块路径，如 uiSelectorType / image / ocr / flow / pangu / yolo",
+                mono = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SmallButton(if (state.deviceDocsLoading) "读取中…" else "查询文档", primary = true, enabled = !state.deviceDocsLoading) {
+                    state.readDeviceDoc(state.deviceDocsQuery)
+                }
+                SmallButton("刷新索引", enabled = !state.deviceDocsLoading) {
+                    state.loadDeviceDocsIndex()
+                }
+                if (state.deviceDocContent.isNotBlank()) {
+                    SmallButton("复制正文") {
+                        state.platformRef.copyToClipboard(state.deviceDocContent)
+                        state.toast("已复制离线文档正文")
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                listOf("uiSelectorType", "image", "ocr", "flow", "pangu", "yolo", "barcode", "upgradeTo68").forEach { topic ->
+                    SmallButton(topic, enabled = !state.deviceDocsLoading) {
+                        state.deviceDocsQuery = topic
+                        state.readDeviceDoc(topic)
+                    }
+                }
+            }
+            val indexedDocItems = remember(state.deviceDocsList) {
+                state.deviceDocsList
+                    .filter { it.uri.startsWith("autojs6://docs/") && !it.uri.contains("{") }
+                    .take(24)
+            }
+            if (indexedDocItems.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text("真机离线文档索引（前 ${indexedDocItems.size} 项，点选即查）：", fontSize = 9.5.sp, color = P.textDim)
+                Spacer(Modifier.height(4.dp))
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    indexedDocItems.forEach { item ->
+                        val shortLabel = item.uri.removePrefix("autojs6://docs/").removeSuffix(".html").removeSuffix(".md")
+                        SmallButton(shortLabel, enabled = !state.deviceDocsLoading) {
+                            state.deviceDocsQuery = shortLabel
+                            state.readDeviceDoc(item.uri)
+                        }
+                    }
+                }
+            }
+            if (state.deviceDocStatus.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                val isErr = state.deviceDocStatus.contains("失败") || state.deviceDocStatus.contains("未暴露") || state.deviceDocStatus.contains("为空")
+                Text(
+                    state.deviceDocStatus,
+                    fontSize = 10.sp,
+                    color = when {
+                        state.deviceDocStatus.startsWith("✓") -> P.ok
+                        isErr -> P.warn
+                        else -> P.info
+                    }
+                )
+            }
+            if (state.deviceDocContent.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        state.deviceDocContent,
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = P.text,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(P.codeBg)
+                            .verticalScroll(rememberScrollState())
+                            .padding(10.dp)
+                    )
+                }
+            }
+        }
     }
+}
+
+/**
+ * 设备工作区脚本浏览器弹窗：
+ *  - 读取真机 AutoJs6 工作区 `.js` 文件（files_list）；
+ *  - 一键拉取并走 Rhino AST 转成可视化积木/模块（files_read + ScriptImporter）；
+ *  - 一键在手机端运行（script_run_file），或把当前画布生成脚本写回手机（files_write）。
+ */
+@Composable
+fun DeviceScriptsDialog(state: StudioState) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.closeDeviceScriptsDialog() },
+        containerColor = P.card,
+        title = { Text("📱 手机 AutoJs6 脚本工作区", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = P.text) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton(if (state.deviceScriptsLoading) "读取中…" else "刷新列表", enabled = !state.deviceScriptsLoading) {
+                        state.refreshDeviceScripts()
+                    }
+                    Text(
+                        state.deviceScriptsStatus.ifBlank { "将手机已有 .js 拉取转为积木，或把当前脚本保存回手机" },
+                        fontSize = 10.sp,
+                        color = when {
+                            state.deviceScriptsStatus.startsWith("✓") -> P.ok
+                            state.deviceScriptsStatus.contains("失败") || state.deviceScriptsStatus.contains("拦截") || state.deviceScriptsStatus.contains("无效") -> P.warn
+                            else -> P.textDim
+                        },
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // 推送当前画布到手机
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    InlineField(
+                        value = state.devicePushPath,
+                        onValueChange = { state.devicePushPath = it },
+                        placeholder = "保存到手机的相对路径，如 my_task.js",
+                        mono = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SmallButton("推送保存", primary = true, enabled = !state.deviceScriptsLoading) {
+                        state.pushCurrentProjectToDevice(state.devicePushPath)
+                    }
+                }
+
+                Divider()
+                if (state.deviceScripts.isEmpty()) {
+                    EmptyHint(if (state.deviceScriptsLoading) "正在扫描手机工作区…" else "未读到 .js 脚本文件；先点上方「刷新列表」或直接推送当前脚本。")
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(state.deviceScripts, key = { it.path }) { item ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(P.panelAlt)
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(item.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        item.path,
+                                        fontSize = 9.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = P.textDim,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    SmallButton("转积木", primary = true, enabled = !state.deviceScriptsLoading) {
+                                        state.importDeviceScript(item.path)
+                                    }
+                                    SmallButton("运行", enabled = !state.deviceScriptsLoading) {
+                                        state.runDeviceScript(item.path)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Text(
+                "关闭",
+                fontSize = 12.5.sp,
+                color = P.textDim,
+                modifier = Modifier.clickable { state.closeDeviceScriptsDialog() }.padding(8.dp)
+            )
+        }
+    )
 }
 
 @Composable
@@ -973,20 +1841,43 @@ private fun HelpItem(text: String) {
 
 @Composable
 fun SmallButton(label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    Text(
-        label,
-        fontSize = 10.5.sp,
-        color = when {
-            !enabled -> P.textDim.copy(alpha = 0.7f)
-            primary -> P.onAccent
-            else -> P.text
-        },
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (primary) P.accent.copy(alpha = if (enabled) 1f else 0.45f) else P.panelAlt)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-    )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(8.dp)
+    val bg = when {
+        primary && !enabled -> P.accent.copy(alpha = 0.42f)
+        primary && pressed -> P.accent.copy(alpha = 0.85f)
+        primary -> P.accent
+        !enabled -> P.panelAlt.copy(alpha = 0.6f)
+        pressed -> P.panelAlt
+        else -> P.card
+    }
+    val fg = when {
+        !enabled -> P.textDim.copy(alpha = 0.65f)
+        primary -> P.onAccent
+        else -> P.text
+    }
+    Box(
+        Modifier
+            .heightIn(min = 32.dp)
+            .clip(shape)
+            .background(bg)
+            .then(
+                if (primary) Modifier else Modifier.border(1.dp, P.border, shape)
+            )
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 /**
@@ -1178,31 +2069,25 @@ internal fun StepBlockPickerDialog(state: StudioState) {
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SearchField(q, { q = it }, "搜索积木名…", Modifier.fillMaxWidth())
-                val query = q.trim().lowercase()
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
-                    Catalog.CATS.forEach { cat ->
-                        val defs = Catalog.byCat(cat.id).filter { d ->
-                            query.isEmpty() || Catalog.cleanName(d).lowercase().contains(query) || d.type.lowercase().contains(query)
+                    stepCatalogBlocksForPicker(q).forEach { (cat, defs) ->
+                        item(key = "h_${cat.id}") {
+                            Text(
+                                cat.name, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.accent,
+                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)
+                            )
                         }
-                        if (defs.isNotEmpty()) {
-                            item(key = "h_${cat.id}") {
+                        items(defs, key = { it.type }) { d ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
+                                    .clickable { state.stepperInsertBlock(d.type) }
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    cat.name, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.accent,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)
+                                    Catalog.cleanName(d), fontSize = 11.5.sp, color = P.text,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
-                            }
-                            items(defs, key = { it.type }) { d ->
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
-                                        .clickable { state.stepperInsertBlock(d.type) }
-                                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        Catalog.cleanName(d), fontSize = 11.5.sp, color = P.text,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
                         }
                     }
@@ -1226,7 +2111,7 @@ private fun ToolPickerCards(state: StudioState) {
     fun switchTo(key: String) {
         tab = key
         val first = if (key == "proxypin") state.proxyPinToolNames.firstOrNull() else state.deviceToolNames.firstOrNull()
-        if (first != null) state.selectDeviceTool(first)
+        if (first != null) state.selectDeviceTool(first, preferredServer = key)
     }
     // 与「引导生成」页顶部子标签同族：统一分段样式（选中卡浮起）。
     com.autojs6.studio.ui.components.SectionTabs(
@@ -1249,12 +2134,13 @@ private fun ToolPickerCards(state: StudioState) {
         Text(
             if (tab == "proxypin") {
                 if (state.proxyPinToolsError.isNotBlank()) "ProxyPin 工具没取到：${state.proxyPinToolsError}"
-                else "该来源暂无工具：确认 ProxyPin 已在「连接」页配置且可达，再点「工具清单」。"
+                else "该来源暂无工具：确认 ProxyPin 已在「连接」页配置且可达，再点「刷新工具」。"
             } else "没有匹配的工具",
             fontSize = 9.5.sp, color = if (tab == "proxypin" && state.proxyPinToolsError.isNotBlank()) P.warn else P.textDim
         )
         return
     }
+    val schemas = if (tab == "proxypin") state.proxyPinToolSchemas else state.deviceToolSchemas
     Column(
         Modifier.fillMaxWidth().heightIn(max = 300.dp)
             .clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(6.dp)
@@ -1266,16 +2152,32 @@ private fun ToolPickerCards(state: StudioState) {
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp)
             )
             tools.forEach { tool ->
-                ToolCardRow(state, tool, state.deviceToolNameDraft == tool && state.deviceToolServer == tab) {
-                    state.selectDeviceTool(tool)
-                }
+                val requiredCount = (schemas[tool]?.get("required") as? kotlinx.serialization.json.JsonArray)?.size ?: 0
+                ToolCardRow(
+                    state = state,
+                    tool = tool,
+                    selected = state.deviceToolNameDraft == tool && state.deviceToolServer == tab,
+                    canOneTapRun = requiredCount == 0,
+                    onClick = { state.selectDeviceTool(tool, preferredServer = tab) },
+                    onQuickRun = {
+                        state.selectDeviceTool(tool, preferredServer = tab)
+                        state.runDeviceToolFromForm(tool)
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ToolCardRow(state: StudioState, tool: String, selected: Boolean, onClick: () -> Unit) {
+private fun ToolCardRow(
+    state: StudioState,
+    tool: String,
+    selected: Boolean,
+    canOneTapRun: Boolean,
+    onClick: () -> Unit,
+    onQuickRun: () -> Unit
+) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
             .background(if (selected) P.panelAlt else Color.Transparent)
@@ -1284,12 +2186,27 @@ private fun ToolCardRow(state: StudioState, tool: String, selected: Boolean, onC
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(
-            com.autojs6.studio.bridge.McpToolLabels.name(tool), fontSize = 11.sp,
-            color = if (selected) P.accent else P.text, modifier = Modifier.weight(1f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        Text(tool, fontSize = 8.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f)) {
+            Text(
+                com.autojs6.studio.bridge.McpToolLabels.name(tool), fontSize = 11.sp,
+                color = if (selected) P.accent else P.text,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Text(tool, fontSize = 8.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (canOneTapRun) {
+            Text(
+                "▶ 运行",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (state.deviceToolRunning) P.textDim else P.accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(P.panelAlt)
+                    .clickable(enabled = !state.deviceToolRunning) { onQuickRun() }
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+            )
+        }
     }
 }
 

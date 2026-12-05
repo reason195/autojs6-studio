@@ -1,6 +1,9 @@
 package com.autojs6.studio.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -58,10 +61,20 @@ import com.autojs6.studio.ui.components.EmptyHint
 import com.autojs6.studio.ui.components.KV
 import com.autojs6.studio.ui.fields.InlineField
 import com.autojs6.studio.ui.fields.SearchField
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.heightIn
+import com.autojs6.studio.platform.BackHandler
+import com.autojs6.studio.ui.components.Divider
+import com.autojs6.studio.ui.components.rememberDecodedImage
 import com.autojs6.studio.ui.panes.SmallButton
 import com.autojs6.studio.ui.panes.TinyToggle
 
-/** Shared modal frame: full-screen scrim + a wide panel with a header slot. */
+/** Shared modal frame: full-screen scrim + a wide elevated card with a clean header slot. */
 @Composable
 private fun OverlayFrame(
     title: String,
@@ -70,35 +83,62 @@ private fun OverlayFrame(
     headerActions: @Composable (() -> Unit)? = null,
     body: @Composable (Modifier) -> Unit
 ) {
+    BackHandler(enabled = true) { onClose() }
+    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         Modifier.fillMaxSize().background(Palette.scrim).clickable(onClick = onClose),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            Modifier.widthIn(max = 1100.dp).fillMaxWidth(0.94f).fillMaxHeight(0.92f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Palette.panel)
-                .border(1.dp, Palette.border, RoundedCornerShape(10.dp))
-                .clickable(enabled = false) { }
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 1100.dp)
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.90f)
+                .clickable(interactionSource = cardInteraction, indication = null, onClick = { }),
+            shape = RoundedCornerShape(14.dp),
+            color = Palette.card,
+            border = BorderStroke(1.dp, Palette.borderSoft),
+            shadowElevation = 10.dp
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                Spacer(Modifier.width(8.dp))
-                Text(subtitle, fontSize = 10.5.sp, color = Palette.textDim)
-                Spacer(Modifier.weight(1f))
-                headerActions?.invoke()
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "✕", fontSize = 14.sp, color = Palette.textDim,
-                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onClose).padding(horizontal = 9.dp)
-                )
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            subtitle,
+                            fontSize = 11.5.sp,
+                            color = Palette.textDim,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    headerActions?.invoke()
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Palette.panelAlt)
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            tint = Palette.textDim,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Divider()
+                body(Modifier.weight(1f))
             }
-            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
-            body(Modifier.weight(1f))
         }
     }
 }
@@ -157,24 +197,47 @@ fun PickerOverlay(state: StudioState) {
                 }
             }
 
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                // tree / shot
-                Column(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .border(1.dp, Palette.borderSoft)
-                        .background(Palette.codeBg)
-                ) {
-                    if (s.view == PickerView.LIST) PickerTree(state, Modifier.fillMaxSize())
-                    else PickerShot(state, Modifier.fillMaxSize())
-                }
-                // detail
-                Column(
-                    Modifier.widthIn(min = 320.dp, max = 400.dp).fillMaxHeight()
-                        .border(1.dp, Palette.borderSoft)
-                        .padding(10.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    PickerDetail(state)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val wide = maxWidth >= 680.dp
+                if (wide) {
+                    Row(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight()
+                                .border(1.dp, Palette.borderSoft)
+                                .background(Palette.codeBg)
+                        ) {
+                            if (s.view == PickerView.LIST) PickerTree(state, Modifier.fillMaxSize())
+                            else PickerShot(state, Modifier.fillMaxSize())
+                        }
+                        Column(
+                            Modifier.widthIn(min = 320.dp, max = 400.dp).fillMaxHeight()
+                                .border(1.dp, Palette.borderSoft)
+                                .padding(10.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            PickerDetail(state)
+                        }
+                    }
+                } else {
+                    // 窄屏/手机端上下分栏，避免固定 320dp 详情栏把左侧树与截图压至 0 宽
+                    Column(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth()
+                                .border(1.dp, Palette.borderSoft)
+                                .background(Palette.codeBg)
+                        ) {
+                            if (s.view == PickerView.LIST) PickerTree(state, Modifier.fillMaxSize())
+                            else PickerShot(state, Modifier.fillMaxSize())
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                                .border(1.dp, Palette.borderSoft)
+                                .padding(10.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            PickerDetail(state)
+                        }
+                    }
                 }
             }
 
@@ -229,7 +292,7 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
             val isSel = s.selected === n
             Row(
                 Modifier.fillMaxWidth()
-                    .padding(start = (6 + n.depth * 12).dp, top = 2.dp, bottom = 2.dp, end = 6.dp)
+                    .padding(start = (6 + n.depth.coerceAtMost(10) * 10).dp, top = 2.dp, bottom = 2.dp, end = 6.dp)
                     .clip(RoundedCornerShape(4.dp))
                     .background(if (isSel) Palette.accent.copy(alpha = 0.18f) else Color.Transparent)
                     .clickable { state.pickerSelect(n) }
@@ -253,8 +316,9 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
 @Composable
 private fun PickerShot(state: StudioState, modifier: Modifier) {
     val s = state.pickerState
-    val dw = s.deviceWidth
-    val dh = s.deviceHeight
+    val dw = s.deviceWidth.coerceAtLeast(1)
+    val dh = s.deviceHeight.coerceAtLeast(1)
+    val visibleNodes = remember(s.nodes, s.query, s.onlyClickable) { s.visibleNodes }
 
     Column(modifier.verticalScroll(rememberScrollState()).padding(8.dp)) {
         val shotBase64 = s.shotBase64
@@ -263,9 +327,9 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
             SmallButton("重新截图") { state.pickerCapture() }
             return@Column
         }
-        val bitmap = remember(shotBase64) { runCatching { decodeBase64ToImage(shotBase64) }.getOrNull() }
+        val bitmap = rememberDecodedImage(shotBase64)
         if (bitmap == null) {
-            EmptyHint("截图解码失败（图片数据无效或格式不受支持）", Modifier.padding(8.dp))
+            EmptyHint("正在解码截图…", Modifier.padding(8.dp))
             SmallButton("重新截图") { state.pickerCapture() }
             return@Column
         }
@@ -274,25 +338,30 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
                 .clip(RoundedCornerShape(6.dp))
                 .background(Palette.panelAlt)
         ) {
-            // The image is letterboxed inside this box; map device coords onto the drawn area
-            // so hot zones and taps line up with the screenshot.
+            // 按真实截屏图片比例计算绘制区，确保绿框与触摸点位不因半屏弹窗或树截断发生偏移
             val density = LocalDensity.current
+            val bmpW = bitmap.width.coerceAtLeast(1)
+            val bmpH = bitmap.height.coerceAtLeast(1)
             val boxW = maxWidth
             val boxH = maxHeight
-            val scale = minOf(boxW / dw.dp, boxH / dh.dp)
-            val drawnW = dw.dp * scale
-            val drawnH = dh.dp * scale
+            val scale = minOf(boxW / bmpW.dp, boxH / bmpH.dp)
+            val drawnW = bmpW.dp * scale
+            val drawnH = bmpH.dp * scale
             val offsetX = (boxW - drawnW) / 2
             val offsetY = (boxH - drawnH) / 2
             val offsetXPx = with(density) { offsetX.toPx() }
             val offsetYPx = with(density) { offsetY.toPx() }
             val drawnWPx = with(density) { drawnW.toPx() }.coerceAtLeast(1f)
             val drawnHPx = with(density) { drawnH.toPx() }.coerceAtLeast(1f)
+            val thinStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }
+            val selStroke = remember(density) { Stroke(width = with(density) { 2.5.dp.toPx() }) }
             var dragStart by remember(shotBase64) { mutableStateOf<Offset?>(null) }
             var dragEnd by remember(shotBase64) { mutableStateOf<Offset?>(null) }
 
             fun toDevX(pxVal: Float) = ((pxVal - offsetXPx) / drawnWPx * dw).toInt().coerceIn(0, dw)
             fun toDevY(pyVal: Float) = ((pyVal - offsetYPx) / drawnHPx * dh).toInt().coerceIn(0, dh)
+            fun px(x: Int) = offsetX + drawnW * (x.toFloat() / dw)
+            fun py(y: Int) = offsetY + drawnH * (y.toFloat() / dh)
 
             androidx.compose.foundation.Image(
                 bitmap = bitmap,
@@ -302,34 +371,50 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
                 modifier = Modifier.fillMaxSize()
             )
 
-            fun px(x: Int) = offsetX + drawnW * (x.toFloat() / dw)
-            fun py(y: Int) = offsetY + drawnH * (y.toFloat() / dh)
+            // 使用 Canvas 高性能批量绘制 AutoJs6 经典荧光绿布局范围框 + 选中高亮
+            Canvas(Modifier.fillMaxSize()) {
+                val area = (dw.toFloat() * dh.toFloat()).coerceAtLeast(1f)
+                val green = Color(0xFF00E676)
+                val greenSoft = Color(0xB300E676)
 
-            // Hot zones for each visible node.
-            s.visibleNodes.forEach { n ->
-                val w = n.width.toFloat()
-                val h = n.height.toFloat()
-                val area = (dw * dh).toFloat().coerceAtLeast(1f)
-                if (w <= 0f || h <= 0f) return@forEach
-                if (n.text.isEmpty() && n.desc.isEmpty() && (w * h) / area > 0.85f) return@forEach
-                val isSel = s.selected === n
-                Box(
-                    Modifier
-                        .offset(x = px(n.left), y = py(n.top))
-                        .size(width = drawnW * (w / dw), height = drawnH * (h / dh))
-                        .border(
-                            if (isSel) 2.dp else 1.dp,
-                            if (isSel) Palette.accent else if (n.clickable) Palette.ok.copy(alpha = 0.75f) else Palette.info.copy(alpha = 0.45f),
-                            RoundedCornerShape(1.dp)
-                        )
-                )
+                visibleNodes.forEach { n ->
+                    val w = n.width.toFloat()
+                    val h = n.height.toFloat()
+                    if (w <= 0f || h <= 0f) return@forEach
+                    if (n.text.isEmpty() && n.desc.isEmpty() && (w * h) / area > 0.90f) return@forEach
+                    if (s.selected === n) return@forEach
+                    val l = offsetXPx + drawnWPx * (n.left.toFloat() / dw)
+                    val t = offsetYPx + drawnHPx * (n.top.toFloat() / dh)
+                    val rw = drawnWPx * (w / dw)
+                    val rh = drawnHPx * (h / dh)
+                    drawRect(
+                        color = if (n.clickable || n.text.isNotEmpty() || n.desc.isNotEmpty()) green else greenSoft,
+                        topLeft = Offset(l, t),
+                        size = Size(rw, rh),
+                        style = thinStroke
+                    )
+                }
+
+                s.selected?.let { sel ->
+                    if (sel.width > 0 && sel.height > 0) {
+                        val l = offsetXPx + drawnWPx * (sel.left.toFloat() / dw)
+                        val t = offsetYPx + drawnHPx * (sel.top.toFloat() / dh)
+                        val rw = drawnWPx * (sel.width.toFloat() / dw)
+                        val rh = drawnHPx * (sel.height.toFloat() / dh)
+                        drawRect(color = Palette.accent.copy(alpha = 0.22f), topLeft = Offset(l, t), size = Size(rw, rh))
+                        drawRect(color = Palette.accent, topLeft = Offset(l, t), size = Size(rw, rh), style = selStroke)
+                    }
+                }
             }
 
             // Tap anywhere on the screenshot or drag to drill into a sub-region.
             Box(
                 Modifier.fillMaxSize()
-                    .pointerInput(shotBase64, s.target?.kind, s.visibleNodes, offsetXPx, offsetYPx, drawnWPx, drawnHPx, dw, dh) {
+                    .pointerInput(shotBase64, s.target?.kind, visibleNodes, offsetXPx, offsetYPx, drawnWPx, drawnHPx, dw, dh) {
                         detectTapGestures { pos ->
+                            if (pos.x !in offsetXPx..(offsetXPx + drawnWPx) || pos.y !in offsetYPx..(offsetYPx + drawnHPx)) {
+                                return@detectTapGestures
+                            }
                             val dx = toDevX(pos.x)
                             val dy = toDevY(pos.y)
                             when (s.target?.kind) {
@@ -339,9 +424,10 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
                                     state.pickerCoord(dx, dy)
                                 }
                                 else -> {
-                                    val hit = s.visibleNodes.lastOrNull { n ->
-                                        dx >= n.left && dx <= n.right && dy >= n.top && dy <= n.bottom
-                                    }
+                                    // 面积最小的节点优先命中（避免被外层大容器抢占点击）
+                                    val hit = s.visibleNodes
+                                        .filter { n -> dx in n.left..n.right && dy in n.top..n.bottom && n.width > 0 && n.height > 0 }
+                                        .minByOrNull { it.width.toLong() * it.height.toLong() }
                                     if (hit != null) state.pickerSelect(hit) else state.pickerCoord(dx, dy)
                                 }
                             }
@@ -522,10 +608,25 @@ private fun PickerDetail(state: StudioState) {
     if (s.candidates.isEmpty()) {
         Text("正在生成候选…", fontSize = 10.5.sp, color = Palette.textDim)
     }
+    val compassHint = s.candidates.firstOrNull()?.compass.orEmpty()
+    if (compassHint.isNotEmpty()) {
+        Text(
+            "该节点本身不可点，将自动通过 compass(\"$compassHint\") 定位到可点击父容器。",
+            fontSize = 10.5.sp,
+            color = Palette.accent,
+            modifier = Modifier.padding(bottom = 6.dp)
+        )
+    }
     s.candidates.forEach { c ->
         CandidateRow(c, chosen = c === s.chosen) {
             state.applyPick(
-                PickResult(t.blockId, PickKind.SELECTOR, by = c.by, value = c.value)
+                PickResult(
+                    t.blockId,
+                    PickKind.SELECTOR,
+                    by = c.by,
+                    value = c.value,
+                    compass = c.compass.ifEmpty { null }
+                )
             )
         }
     }
@@ -545,14 +646,41 @@ private fun PickerDetail(state: StudioState) {
     Spacer(Modifier.height(10.dp))
     // 四个同等权重的按钮（填入积木 / 填入为表达式 / 填入兜底表达式 / 强制写入最稳候选）
     // 让「我到底该点哪个」变成一道选择题。默认动作只留一个，其余是备选。
-    var more by remember { mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        SmallButton("填入积木", primary = chosen != null) {
-            if (chosen != null) state.applyPick(PickResult(t.blockId, PickKind.SELECTOR, by = chosen.by, value = chosen.value))
+    var more by remember(sel) { mutableStateOf(false) }
+    val explainTarget = chosen ?: PickerLogic.bestOf(s.candidates)
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        SmallButton("填入积木", primary = chosen != null, enabled = chosen != null) {
+            if (chosen != null) {
+                state.applyPick(
+                    PickResult(
+                        t.blockId,
+                        PickKind.SELECTOR,
+                        by = chosen.by,
+                        value = chosen.value,
+                        compass = chosen.compass.ifEmpty { null }
+                    )
+                )
+            }
         }
-        // 备选填法不用弹出菜单：面板只有 320-400dp 宽，内联展开既不会被裁掉，
-        // 也能一眼看见三种写法分别是什么。
         SmallButton(if (more) "收起备选" else "其他填法…") { more = !more }
+        if (explainTarget != null) {
+            SmallButton(
+                if (state.pickerExplainBusy) "排查中…" else "排查匹配",
+                enabled = !state.pickerExplainBusy
+            ) { state.explainSelectorPair(explainTarget.by, explainTarget.value) }
+        }
+    }
+    if (state.pickerExplainResult.isNotBlank()) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            state.pickerExplainResult,
+            fontSize = 10.sp,
+            color = if (state.pickerExplainResult.contains("失败") || state.pickerExplainResult.contains("命中 0")) Palette.warn else Palette.info
+        )
     }
     if (more) {
         Spacer(Modifier.height(6.dp))
@@ -571,7 +699,17 @@ private fun PickerDetail(state: StudioState) {
         Spacer(Modifier.height(4.dp))
         SmallButton("强制写入分数最高的候选") {
             val best = PickerLogic.bestOf(s.candidates)
-            if (best != null) state.applyPick(PickResult(t.blockId, PickKind.SELECTOR, by = best.by, value = best.value))
+            if (best != null) {
+                state.applyPick(
+                    PickResult(
+                        t.blockId,
+                        PickKind.SELECTOR,
+                        by = best.by,
+                        value = best.value,
+                        compass = best.compass.ifEmpty { null }
+                    )
+                )
+            }
         }
     }
 }

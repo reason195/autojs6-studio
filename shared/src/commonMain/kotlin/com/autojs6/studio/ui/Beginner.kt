@@ -44,8 +44,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.model.Template
 import com.autojs6.studio.model.Templates
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.autojs6.studio.ui.components.Badge
 import com.autojs6.studio.ui.components.BadgeKind
+import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.panes.SmallButton
 
 /**
@@ -230,27 +241,29 @@ fun TemplateOverlay(state: StudioState) {
 
 @Composable
 private fun TemplateCard(template: Template, onPick: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(Palette.panelAlt)
-            .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
-            .clickable(onClick = onPick)
-            .padding(12.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = Palette.card,
+        border = BorderStroke(1.dp, Palette.borderSoft),
+        shadowElevation = 1.dp
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(template.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Palette.text)
-            Spacer(Modifier.width(8.dp))
-            if (template.needsDevice) {
-                Badge("需要手机", BadgeKind.WARN)
-            } else {
-                Badge("可直接运行", BadgeKind.OK)
+        Column(
+            Modifier.fillMaxWidth().clickable(onClick = onPick).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(template.title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                if (template.needsDevice) {
+                    Badge("需要手机", BadgeKind.WARN)
+                } else {
+                    Badge("可直接运行", BadgeKind.OK)
+                }
+                Spacer(Modifier.weight(1f))
+                Text("选用", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Palette.accent)
             }
-            Spacer(Modifier.weight(1f))
-            Text("用它 →", fontSize = 11.sp, color = Palette.accent)
+            Text(template.summary, fontSize = 12.sp, color = Palette.textDim, lineHeight = 18.sp)
         }
-        Spacer(Modifier.height(5.dp))
-        Text(template.summary, fontSize = 11.5.sp, color = Palette.textDim, lineHeight = 17.sp)
     }
 }
 
@@ -291,28 +304,34 @@ fun EmptyCanvasGuide(
 
 @Composable
 private fun NextStepCard(title: String, hint: String, onClick: () -> Unit) {
-    Row(
-        Modifier.widthIn(max = 460.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(Palette.panelAlt)
-            .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = Palette.card,
+        border = BorderStroke(1.dp, Palette.borderSoft),
+        shadowElevation = 1.dp
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Palette.text)
-            Spacer(Modifier.height(3.dp))
-            Text(hint, fontSize = 11.sp, color = Palette.textDim, lineHeight = 16.sp)
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Spacer(Modifier.height(3.dp))
+                Text(hint, fontSize = 11.5.sp, color = Palette.textDim, lineHeight = 17.sp)
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Palette.accent,
+                modifier = Modifier.size(20.dp)
+            )
         }
-        Text("›", fontSize = 18.sp, color = Palette.accent)
     }
 }
 
 /**
- * 快速开始（一键上手首页）：第一次打开就停在这里，也是顶栏「主页」常驻入口。
- * 视觉按现代引导页/空状态设计：Hero 大标题 + 副标题讲价值，卡片带阴影、圆角、
- * 渐变图标块与主次分明的操作按钮；真机一键生成卡片随连接状态变化。
+ * 快速开始首页：清爽直观的三条入口，去掉花哨厚重视觉。
  */
 @Composable
 fun QuickStart(state: StudioState) {
@@ -321,197 +340,184 @@ fun QuickStart(state: StudioState) {
         ?: state.deviceStatusText.removePrefix("真机：")
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.bg)) {
-        // 窄屏手机（横屏 360dp 左右）用紧凑节奏与更小卡内边距，桌面/大屏用宽松节奏。
         val compact = maxWidth < 480.dp
-        val heroSize = if (compact) 23.sp else 30.sp
-        val heroLine = if (compact) 31.sp else 38.sp
+        val heroSize = if (compact) 22.sp else 28.sp
+        val heroLine = if (compact) 30.sp else 36.sp
         val subSize = if (compact) 12.5.sp else 14.sp
-        val iconPad = if (compact) 11.dp else 18.dp
-        val iconSize = if (compact) 38.dp else 52.dp
-        val iconShape = if (compact) 10.dp else 13.dp
-        val hintSize = if (compact) 11.sp else 12.sp
-        // 引导页内容通常不到一屏：给内容块一个「至少一屏」的最小高度并垂直居中，
-        // 否则全部贴在顶部、下面空一大片（手机竖屏实测很失衡）。内容超过一屏时
-        // 高度自然由内容决定，滚动照旧。
+        val cardPad = if (compact) 14.dp else 18.dp
         val frameHeight = maxHeight
+
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Column(
-                Modifier.fillMaxWidth().heightIn(min = frameHeight),
+                Modifier.fillMaxWidth().heightIn(min = frameHeight).padding(horizontal = if (compact) 16.dp else 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+                Spacer(Modifier.height(if (compact) 16.dp else 24.dp))
 
-                // ── Hero 区：品牌小标 + 大标题 + 副标题 ──
-                Badge("分步搭建 · 不用写代码", BadgeKind.OK)
-            Spacer(Modifier.height(if (compact) 12.dp else 16.dp))
-            Text(
-                "像叠积木一样，做出你的第一个自动化脚本",
-                fontSize = heroSize, fontWeight = FontWeight.Bold, color = Palette.text,
-                lineHeight = heroLine, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 18.dp else 32.dp)
-            )
-            Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
-            Text(
-                "从模板开始、真机引导生成、或自己拼——三条路，选一条就走。",
-                fontSize = subSize, color = Palette.textDim,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 22.dp else 40.dp)
-            )
-            Spacer(Modifier.height(if (compact) 14.dp else 20.dp))
-
-            // 连接状态条：连上给绿勾，没连给提示，但不堵路
-            if (connected) {
-                Badge("真机已连接 · $deviceLabel", BadgeKind.OK)
-            } else {
-                Text("还没连真机？这条不着急，方案①先在模拟器里玩", fontSize = if (compact) 11.sp else 12.sp, color = Palette.textDim)
-            }
-
-            Spacer(Modifier.height(if (compact) 18.dp else 30.dp))
-
-            // ── 三张大卡片 ──
-            Column(Modifier.fillMaxWidth().widthIn(max = 660.dp), verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)) {
-                QuickStartCard(
-                    icon = "计",
-                    title = "从现成模板开始",
-                    tag = "最快 · 不需要手机",
-                    hint = "已经写好的脚本，点开就能在模拟器里运行；先看效果，再按需改文字。",
-                    actionLabel = "打开模板库",
-                    primary = true,
-                    accent = Palette.accent,
-                    iconSize = iconSize, iconShape = iconShape,
-                    compact = compact, hintSize = hintSize, iconPad = iconPad,
-                    onClick = { state.openFromQuickStart { state.openTemplates() } }
+                Badge("AutoJs6 Studio · 可视化自动化", BadgeKind.RUN)
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "像搭积木一样，做出你的自动化脚本",
+                    fontSize = heroSize,
+                    fontWeight = FontWeight.Bold,
+                    color = Palette.text,
+                    lineHeight = heroLine,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                QuickStartCard(
-                    icon = "机",
-                    title = "真机引导生成",
-                    tag = if (connected) "真机已连接 · 直接开始" else "需要连接 AutoJs6",
-                    hint = if (connected)
-                        "我读你真机当前页，你挑要点的按钮，一步步记成脚本。"
-                    else
-                        "连上 AutoJs6 后，我自动采集屏幕：打开 App → 等按钮出现 → 点它 → 生成脚本。",
-                    actionLabel = if (connected) "开始引导生成" else "去连接真机",
-                    primary = !connected,
-                    accent = Palette.info,
-                    iconSize = iconSize, iconShape = iconShape,
-                    compact = compact, hintSize = hintSize, iconPad = iconPad,
-                    onClick = {
-                        // 统一进分步搭建：由用户挑按钮，不再自动随机挑一个拼脚本。
-                        state.openFromQuickStart { state.openDeviceGuide() }
-                    }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "套用现成模板、真机分步引导、或自由拼接，选一种方式立即开始。",
+                    fontSize = subSize,
+                    color = Palette.textDim,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                QuickStartCard(
-                    icon = "⌗",
-                    title = "从头开始，自己拼",
-                    tag = "进阶玩法",
-                    hint = "点积木栏里的「点击控件」「等待」「滑动」，每点一个就加到画布上（宽屏在左侧，手机在下方）。",
-                    actionLabel = "打开空画布",
-                    primary = false,
-                    accent = Palette.textDim,
-                    iconSize = iconSize, iconShape = iconShape,
-                    compact = compact, hintSize = hintSize, iconPad = iconPad,
-                    onClick = { state.openFromQuickStart { /* 留空画布即可，空画布上已有下一步提示 */ } }
-                )
-            }
+                Spacer(Modifier.height(14.dp))
 
-            Spacer(Modifier.height(if (compact) 20.dp else 30.dp))
+                if (connected) {
+                    Badge("真机已连接 · $deviceLabel", BadgeKind.OK)
+                } else {
+                    Text(
+                        "尚未连接真机？可以先选模板在内置模拟器里体验",
+                        fontSize = 12.sp,
+                        color = Palette.textDim
+                    )
+                }
 
-            // ── 次要用例：不堵主路，但要能再看到 ──
-            Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("重看上手指南", fontSize = if (compact) 12.sp else 12.5.sp, color = Palette.accent,
-                    modifier = Modifier.height(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            state.openFromQuickStart { state.showGuide = true }
-                        }
-                        .padding(horizontal = 10.dp))
-                Box(Modifier.width(1.dp).height(14.dp).background(Palette.border))
-                Text("先随便逛逛", fontSize = if (compact) 12.sp else 12.5.sp, color = Palette.textDim,
-                    modifier = Modifier.height(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { state.dismissGuide() }
-                        .padding(horizontal = 10.dp))
-            }
-                Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+                Spacer(Modifier.height(if (compact) 20.dp else 28.dp))
+
+                Column(
+                    Modifier.fillMaxWidth().widthIn(max = 620.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    QuickStartCard(
+                        icon = Icons.AutoMirrored.Filled.List,
+                        title = "从现成模板开始",
+                        tag = "最快 · 免手机",
+                        hint = "内置多个现成脚本，打开即可在模拟手机试跑，按需微调文字即可使用。",
+                        actionLabel = "打开模板库",
+                        primary = true,
+                        accent = Palette.accent,
+                        cardPad = cardPad,
+                        onClick = { state.openFromQuickStart { state.openTemplates() } }
+                    )
+                    QuickStartCard(
+                        icon = Icons.Filled.Build,
+                        title = "真机分步引导",
+                        tag = if (connected) "已连接 · 可开始" else "需连 AutoJs6",
+                        hint = if (connected)
+                            "读取真机当前界面，点击要操作的按钮，逐步记录并生成脚本。"
+                        else
+                            "连接 AutoJs6 后自动采集屏幕控件，一步步带你搭出可运行脚本。",
+                        actionLabel = if (connected) "开始分步搭建" else "去连接真机",
+                        primary = !connected,
+                        accent = Palette.info,
+                        cardPad = cardPad,
+                        onClick = { state.openFromQuickStart { state.openDeviceGuide() } }
+                    )
+                    QuickStartCard(
+                        icon = Icons.Filled.Edit,
+                        title = "自由拼接画布",
+                        tag = "灵活定制",
+                        hint = "直接进入空画布，自由组合点击、等待、滑动和模块流程。",
+                        actionLabel = "进入工作台",
+                        primary = false,
+                        accent = Palette.textDim,
+                        cardPad = cardPad,
+                        onClick = { state.openFromQuickStart { } }
+                    )
+                }
+
+                Spacer(Modifier.height(22.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "5 步图文教程",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Palette.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { state.openFromQuickStart { state.showGuide = true } }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                    Box(Modifier.width(1.dp).height(14.dp).background(Palette.border))
+                    Text(
+                        "跳过，直接进入",
+                        fontSize = 12.5.sp,
+                        color = Palette.textDim,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { state.dismissGuide() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
             }
         }
     }
 }
 
-/**
- * 一张带层次感的入口卡片：渐变图标块 + 标题/标签/描述 + 主操作按钮。
- * primary=true 时卡片描边 + 按钮用强调色，视觉主次一眼可辨。
- * 窄屏（compact）下图标块变小、卡内边距变薄、描述字号略小，避免换行挤爆：
- * 原桌面版把行内按钮挤到 4~5 行文字塞进窄列，卡片被拉得 400dp+ 高。
- */
 @Composable
 private fun QuickStartCard(
-    icon: String,
+    icon: ImageVector,
     title: String,
     tag: String,
     hint: String,
     actionLabel: String,
     primary: Boolean,
     accent: Color,
-    iconSize: Dp,
-    iconShape: Dp,
-    compact: Boolean,
-    hintSize: TextUnit,
-    iconPad: Dp,
+    cardPad: Dp,
     onClick: () -> Unit
 ) {
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(if (compact) 11.dp else 14.dp),
-        colors = CardDefaults.cardColors(containerColor = Palette.panel),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = if (primary) 6.dp else 2.dp,
-            pressedElevation = 1.dp
-        ),
-        border = if (primary) androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.45f))
-                 else androidx.compose.foundation.BorderStroke(1.dp, Palette.borderSoft)
+        shape = RoundedCornerShape(14.dp),
+        color = Palette.card,
+        shadowElevation = if (primary) 3.dp else 1.dp,
+        border = BorderStroke(1.dp, if (primary) accent.copy(alpha = 0.45f) else Palette.borderSoft)
     ) {
         Column(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(iconPad),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(cardPad),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp)) {
-                // 渐变图标块：主卡片用强调色渐变，次级用灰
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Box(
-                    Modifier.size(iconSize).clip(RoundedCornerShape(iconShape))
-                        .background(
-                            if (primary)
-                                Brush.linearGradient(listOf(accent, accent.copy(alpha = 0.55f)))
-                            else
-                                Brush.linearGradient(listOf(Palette.panelAlt, Palette.borderSoft))
-                        ),
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(if (primary) accent.copy(alpha = 0.12f) else Palette.panelAlt),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        icon,
-                        fontSize = if (compact) 16.sp else 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (primary) Color.White else Palette.textDim
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (primary) accent else Palette.textDim,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, fontSize = if (compact) 13.sp else 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                        Spacer(Modifier.width(8.dp))
-                        val tagColor = if (primary) Palette.accent else Palette.textDim
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                        val tagColor = if (primary) accent else Palette.textDim
                         Text(
                             tag,
-                            fontSize = if (compact) 9.sp else 10.sp,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
                             color = tagColor,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(tagColor.copy(alpha = 0.12f))
-                                .padding(horizontal = if (compact) 5.dp else 6.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(tagColor.copy(alpha = 0.11f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
-                    Spacer(Modifier.height(if (compact) 3.dp else 5.dp))
-                    Text(hint, fontSize = hintSize, color = Palette.textDim, lineHeight = if (compact) 15.sp else 18.sp)
+                    Text(hint, fontSize = 12.sp, color = Palette.textDim, lineHeight = 17.sp)
                 }
             }
             Button(
@@ -520,12 +526,12 @@ private fun QuickStartCard(
                     containerColor = if (primary) Palette.accent else Palette.panelAlt,
                     contentColor = if (primary) Palette.onAccent else Palette.text
                 ),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = if (compact) 7.dp else 9.dp),
-                elevation = ButtonDefaults.buttonElevation(defaultElevation = if (primary) 3.dp else 0.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
                 shape = RoundedCornerShape(9.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 1.dp))
+                Text(actionLabel, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

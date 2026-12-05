@@ -13,7 +13,8 @@ class BridgeException(
 data class McpToolResult(
     val text: String,
     val content: List<McpContent> = emptyList(),
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val structuredContent: kotlinx.serialization.json.JsonObject? = null
 )
 
 data class McpContent(
@@ -36,6 +37,31 @@ data class UiFindResult(
     val nodesJson: String
 )
 
+/** AutoJs6 6.8.x 插件就绪状态（来自 device_info.plugins / pluginTools）。 */
+data class DevicePluginStatus(
+    val id: String,
+    val name: String,
+    val available: Boolean,
+    val activePlugins: List<String> = emptyList(),
+    val hint: String = ""
+)
+
+/** MCP Resource 元信息（如离线文档插件 `autojs6://docs/{+path}`）。 */
+data class McpResourceItem(
+    val uri: String,
+    val name: String,
+    val description: String = "",
+    val mimeType: String = ""
+)
+
+/** 设备工作区脚本/文件条目（来自 files_list / script_catalog）。 */
+data class DeviceScriptEntry(
+    val name: String,
+    val path: String,
+    val isDir: Boolean = false,
+    val size: Long = 0L
+)
+
 /** Device info shown on the 真机 page. */
 data class DeviceInfo(
     val manufacturer: String = "",
@@ -50,7 +76,8 @@ data class DeviceInfo(
     val time: String = "",
     /** True when AutoJs6's accessibility service is running — selectors never work without it. */
     val accessibilityReady: Boolean = false,
-    val batteryPercent: String = ""
+    val batteryPercent: String = "",
+    val plugins: List<DevicePluginStatus> = emptyList()
 ) {
     val label: String
         get() = listOf(manufacturer, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "未知设备" }

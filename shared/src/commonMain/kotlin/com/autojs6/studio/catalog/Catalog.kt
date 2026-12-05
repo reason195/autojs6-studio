@@ -209,6 +209,32 @@ object Catalog {
                 "\n    break;\n  } catch (e) {\n    log(\"第 \" + attempt + \" 次尝试失败: \" + e);\n" +
                 c.body(b, "catch", 2) + "\n    if (attempt === $n) throw e;\n    sleep($d);\n  }\n}"
         }
+        def(
+            "flowWhenPresent", "flow", "当出现控件 {value} 时执行（Flow）",
+            listOf(byParam(), text("value", "值", "关闭"), code("expr", "或表达式", ""), num("timeout", "等待毫秒", 1500.0)),
+            listOf(SlotDef("body", "命中时执行"))
+        ) { b, c ->
+            val n = c.newVar("flowNode")
+            val t = c.num(b, "timeout").toLong().coerceAtLeast(0)
+            val findCall = if (t == 0L) "findOnce()" else "findOne($t)"
+            "let $n = ${c.selector(b)}.$findCall;\nif ($n) {\n" + c.body(b, "body", 1) + "\n}"
+        }
+        def(
+            "flowRepeatUntil", "flow", "重复执行直到出现 {value}（最多 {max} 轮）",
+            listOf(byParam(), text("value", "终止控件", "已完成"), code("expr", "或表达式", ""), num("max", "最大轮数", 8.0), num("gapMs", "间隔毫秒", 1000.0)),
+            listOf(SlotDef("body", "每轮动作"))
+        ) { b, c ->
+            val max = c.num(b, "max").toLong().coerceIn(1, 200)
+            val gap = c.num(b, "gapMs").toLong().coerceAtLeast(0)
+            val ok = c.newVar("done")
+            val idx = c.newVar("ri")
+            val sel = c.selector(b)
+            "let $ok = $sel.exists();\nfor (let $idx = 0; !$ok && $idx < $max; $idx++) {\n" +
+                c.body(b, "body", 1) +
+                (if (gap > 0) "\n  sleep($gap);" else "") +
+                "\n  if ($sel.exists()) { $ok = true; break; }\n}\n" +
+                "if (!$ok) { log(\"flowRepeatUntil 达到最大轮数: $max\"); }"
+        }
     }
 
     // ===================== 应用与设备 =====================
@@ -256,6 +282,14 @@ object Catalog {
             val v = c.str(b, "var").ifEmpty { "r" }
             "let $v = shell(${c.quote(c.str(b, "cmd"))}, true);\nlog(String($v));"
         }
+        def(
+            "panguSpace", "app", "中英文排版加空格 → {var}（6.8+）",
+            listOf(text("var", "结果变量", "formatted"), expr("text", "原文本", "\"AutoJs6支持pangu排版\""))
+        ) { b, c ->
+            val v = c.ident(b, "var", "formatted")
+            val txt = c.str(b, "text").trim().trimEnd(';').ifEmpty { "\"\"" }
+            "let $v = (typeof pangu !== \"undefined\" && pangu && typeof pangu.spacingText === \"function\") ? pangu.spacingText(($txt)) : String(($txt));"
+        }
     }
 
     // ===================== UI 无障碍 =====================
@@ -272,13 +306,28 @@ object Catalog {
         }
         def(
             "clickNode", "ui", "点击控件 {value}",
-            listOf(byParam(), text("value", "值", "立即领奖"), code("expr", "或表达式", ""), num("timeout", "查找超时", 3000.0))
+            listOf(
+                byParam(),
+                text("value", "值", "立即领奖"),
+                code("expr", "或表达式", ""),
+                num("timeout", "查找超时", 3000.0),
+                text("compass", "相对路径(如 p2)", "")
+            )
         ) { b, c ->
             val n = c.newVar("node")
             val t = c.num(b, "timeout").toLong()
             val v = c.str(b, "value")
-            "let $n = ${c.selector(b)}.findOne($t);\nif ($n) {\n  $n.click();\n  log(\"点击: \" + ${c.quote(v)});\n}" +
-                " else {\n  log(\"未找到控件: \" + ${c.quote(v)});\n}"
+            val compass = c.str(b, "compass").trim()
+            if (compass.isEmpty()) {
+                "let $n = ${c.selector(b)}.findOne($t);\nif ($n) {\n  $n.click();\n  log(\"点击: \" + ${c.quote(v)});\n}" +
+                    " else {\n  log(\"未找到控件: \" + ${c.quote(v)});\n}"
+            } else {
+                val anchor = c.newVar("anchor")
+                "let $anchor = ${c.selector(b)}.findOne($t);\n" +
+                    "let $n = $anchor ? ($anchor.compass(${c.quote(compass)}) || $anchor) : null;\n" +
+                    "if ($n) {\n  $n.click();\n  log(\"点击: \" + ${c.quote(v)});\n}" +
+                    " else {\n  log(\"未找到控件: \" + ${c.quote(v)});\n}"
+            }
         }
         def(
             "longClickNode", "ui", "长按控件 {value}",
@@ -359,7 +408,8 @@ object Catalog {
                 sel(
                     "key", "按键", "back", listOf(
                         SelectOption("back", "返回"), SelectOption("home", "Home"),
-                        SelectOption("recents", "任务键"), SelectOption("menu", "菜单")
+                        SelectOption("recents", "任务键"), SelectOption("menu", "菜单"),
+                        SelectOption("notifications", "通知栏")
                     )
                 )
             )
@@ -369,6 +419,7 @@ object Catalog {
                 "home" -> "home();"
                 "recents" -> "recents();"
                 "menu" -> "KeyCode(\"KEYCODE_MENU\");"
+                "notifications" -> "notifications();"
                 else -> "back();"
             }
         }
@@ -391,6 +442,96 @@ object Catalog {
         def("ocrText", "vision", "OCR 识别屏幕 → {var}", listOf(text("var", "结果变量", "txt"))) { b, c ->
             val v = c.str(b, "var").ifEmpty { "txt" }
             "let $v = ocr.recognizeText(images.captureScreen());\nlog(\"OCR: \" + $v);"
+        }
+        def(
+            "ocrSelect", "vision", "OCR 多引擎识别（{engine}）→ {var}（6.8+）",
+            listOf(
+                sel(
+                    "engine", "OCR 引擎", "auto",
+                    listOf(
+                        SelectOption("auto", "自动选择"),
+                        SelectOption("mlkit", "ML Kit OCR"),
+                        SelectOption("paddle", "Paddle OCR"),
+                        SelectOption("rapid", "Rapid OCR")
+                    )
+                ),
+                text("var", "结果变量", "ocrTxt")
+            )
+        ) { b, c ->
+            val v = c.ident(b, "var", "ocrTxt")
+            val rawEng = c.str(b, "engine").trim()
+            val eng = if (rawEng in setOf("auto", "mlkit", "paddle", "rapid")) rawEng else "auto"
+            val modeLine = if (eng != "auto") {
+                "if (typeof ocr !== \"undefined\" && ocr && typeof ocr.mode === \"function\") { ocr.mode(${c.quote(eng)}); }\n"
+            } else {
+                ""
+            }
+            val labelPrefix = c.quote("OCR[$eng]: ")
+            "${modeLine}let $v = (typeof ocr !== \"undefined\" && ocr && typeof ocr.recognizeText === \"function\") ? ocr.recognizeText(images.captureScreen()) : \"\";\nlog($labelPrefix + $v);"
+        }
+        def(
+            "findColor", "vision", "区域找色 {color} → {var}",
+            listOf(
+                text("var", "结果变量", "ptColor"),
+                text("color", "颜色", "#FF3B30"),
+                num("th", "容差 (0~255)", 16.0)
+            )
+        ) { b, c ->
+            val v = c.ident(b, "var", "ptColor")
+            val col = c.quote(c.str(b, "color").trim().ifEmpty { "#FF3B30" })
+            val th = c.num(b, "th").toLong().coerceIn(0, 255)
+            "let $v = images.findColor(images.captureScreen(), $col, { threshold: $th });\n" +
+                "if ($v) { log(\"找到颜色: \" + $v.x + \",\" + $v.y); } else { log(\"未找到颜色: \" + $col); }"
+        }
+        def(
+            "findMultiColors", "vision", "多点找色 {firstColor} → {var}",
+            listOf(
+                text("var", "结果变量", "ptMulti"),
+                text("firstColor", "基准颜色", "#FF3B30"),
+                expr("offsets", "偏移色点", "[[10, 0, \"#FFFFFF\"]]"),
+                num("th", "容差 (0~255)", 16.0)
+            )
+        ) { b, c ->
+            val v = c.ident(b, "var", "ptMulti")
+            val col = c.quote(c.str(b, "firstColor").trim().ifEmpty { "#FF3B30" })
+            val offsets = c.str(b, "offsets").trim().trimEnd(';').ifEmpty { "[]" }
+            val th = c.num(b, "th").toLong().coerceIn(0, 255)
+            "let $v = images.findMultiColors(images.captureScreen(), $col, ($offsets), { threshold: $th });\n" +
+                "if ($v) { log(\"多点找色命中: \" + $v.x + \",\" + $v.y); } else { log(\"多点找色未命中\"); }"
+        }
+        def(
+            "barcodeDetect", "vision", "识别条码 / 二维码 → {var}（6.8+ 插件）",
+            listOf(text("var", "结果变量", "codes"))
+        ) { b, c ->
+            val v = c.ident(b, "var", "codes")
+            "let $v = (typeof barcode !== \"undefined\" && barcode && typeof barcode.detect === \"function\") ? (barcode.detect(images.captureScreen()) || []) : [];\n" +
+                "log(\"条码数: \" + (Array.isArray($v) ? $v.length : 0));"
+        }
+        def(
+            "yoloDetect", "vision", "YOLO 目标检测 {modelDir} → {var}（6.8+ 插件）",
+            listOf(
+                text("modelDir", "模型目录", "./models/yolo11n"),
+                text("var", "结果变量", "yoloDets"),
+                num("conf", "最低置信度", 0.25)
+            )
+        ) { b, c ->
+            val v = c.ident(b, "var", "yoloDets")
+            val yd = c.newVar("yd")
+            val yi = c.newVar("yi")
+            val dir = c.quote(c.str(b, "modelDir").trim().ifEmpty { "./models/yolo11n" })
+            val conf = c.num(b, "conf").let { if (it.isFinite()) it else 0.25 }.coerceIn(0.01, 0.99)
+            "let $v = [];\n" +
+                "if (typeof yolo !== \"undefined\" && yolo && typeof yolo.load === \"function\") {\n" +
+                "  let $yd = null;\n" +
+                "  try {\n" +
+                "    $yd = yolo.load(files.path($dir), { component: \"io.github.supermonster003.autojs6.plugin.yolo.ncnn/.provider.YoloProviderService\", device: \"cpu\", threads: 4, decoderId: \"ultralytics-detect\", timeoutMillis: 120000 });\n" +
+                "    let $yi = images.captureScreen();\n" +
+                "    $v = ($yi ? $yd.detect($yi, { confidence: $conf, iouThreshold: 0.45, maxDetections: 100 }) : null) || [];\n" +
+                "    log(\"YOLO 命中数: \" + (Array.isArray($v) ? $v.length : 0));\n" +
+                "  } finally {\n" +
+                "    if ($yd) $yd.close();\n" +
+                "  }\n" +
+                "}"
         }
         def("saveScreen", "vision", "截图保存到 {path}", listOf(text("path", "路径", "/sdcard/autojs6/shot.png"))) { b, c ->
             val p = c.str(b, "path")
@@ -730,14 +871,17 @@ object Catalog {
             listOf(
                 sel("by", "定位方式", "text", byOpts),
                 sel("match", "匹配模式", "contains", matchOpts),
-                text("value", "目标文案", "去完成")
+                text("value", "目标文案", "去完成"),
+                text("compass", "相对路径(如 p2)", "")
             )
         ) { b, c ->
             val by = c.quote(c.str(b, "by").ifEmpty { "text" })
             val match = c.quote(c.str(b, "match").ifEmpty { "contains" })
             val value = c.quote(c.str(b, "value"))
+            val compass = c.str(b, "compass").trim()
+            val compassPart = if (compass.isEmpty()) "" else ", compass: ${c.quote(compass)}"
             listOf(
-                "var _r = \$kit.click({ by: $by, match: $match, value: $value, filters: { inScreen: true } });",
+                "var _r = \$kit.click({ by: $by, match: $match, value: $value$compassPart, filters: { inScreen: true } });",
                 "if (!_r || !_r.ok) {",
                 "  if (_r && (_r.reason === \"guard\" || _r.reason === \"abort\")) { \$kit.finish(\"failed\"); exit(); }",
                 "  if (_r && _r.reason === \"skip\") { \$kit.log(\"⤼ 跳过需人工任务: \" + $value); }",

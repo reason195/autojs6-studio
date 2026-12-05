@@ -437,6 +437,108 @@ class StepFlowTest {
         }
     }
 
+    @Test
+    fun enteringStepFullscreenResetsStaleReviewStageWhenEmpty() {
+        val s = state()
+        try {
+            s.stepperGoToStage(4)
+            s.stepperSkipOptionalStage()
+            assertEquals(4, s.stepWizardStage)
+
+            s.enterStepFullscreen()
+            assertEquals(0, s.stepWizardStage, "无步骤时进入分步搭建必须归位到阶段 0，不能直跳第 5 步")
+            assertFalse(s.stepStatus.startsWith("已跳过可选阶段"))
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun nodeTapStepInfersTargetAppAndBuildsLaunchBlocks() {
+        val s = state()
+        try {
+            // 用户跳过「① 目标 App」直接录了带 pkg 的节点点击
+            setEntries(
+                s,
+                listOf(
+                    com.autojs6.studio.step.NodeTapStep(
+                        id = "n1",
+                        by = "text",
+                        value = "立即签到",
+                        pkg = "com.example.shop"
+                    )
+                )
+            )
+            val preview = s.stepperBuildPreviewProject()
+            assertTrue(preview != null, "应根据节点包名自动补齐目标 App")
+            assertEquals("com.example.shop", s.stepTargetPkg)
+            val types = preview.root.children["body"].orEmpty().map { it.type }
+            assertTrue("kitBoot" in types && "kitLaunch" in types, "生成的脚本必须补齐打开目标 App 积木：$types")
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun extractDeepLinksPrioritizesCustomSchemesAndDecodesQueryLinks() {
+        val flows = kotlinx.serialization.json.buildJsonArray {
+            add(kotlinx.serialization.json.buildJsonObject {
+                put("url", kotlinx.serialization.json.JsonPrimitive("https://static.example.com/app.js"))
+            })
+            add(kotlinx.serialization.json.buildJsonObject {
+                put("url", kotlinx.serialization.json.JsonPrimitive("https://m.example.com/active/signin.html"))
+            })
+            add(kotlinx.serialization.json.buildJsonObject {
+                put(
+                    "url",
+                    kotlinx.serialization.json.JsonPrimitive(
+                        "https://api.example.com/jump?target=openapp.jdmobile%3A%2F%2Fvirtual%3Fparams%3D123"
+                    )
+                )
+            })
+            add(kotlinx.serialization.json.buildJsonObject {
+                put("location", kotlinx.serialization.json.JsonPrimitive("tbopen://m.taobao.com/tbopen/index.html"))
+            })
+        }
+        val links = com.autojs6.studio.ui.extractDeepLinksFromFlows(flows)
+        assertEquals(3, links.size, "应过滤静态资源并提取 2 条自定义 scheme + 1 条活动页：$links")
+        assertTrue(com.autojs6.studio.ui.isCustomDeepLinkScheme(links[0]), "第一条应为自定义 scheme：${links[0]}")
+        assertTrue(com.autojs6.studio.ui.isCustomDeepLinkScheme(links[1]), "第二条应为自定义 scheme：${links[1]}")
+        assertEquals("https://m.example.com/active/signin.html", links[2])
+    }
+
+    @Test
+    fun selectDeviceToolAutoFillsRecommendedDefaults() {
+        val s = state()
+        try {
+            s.deviceToolNames = listOf("console_tail", "ocr_recognize")
+            s.deviceToolSchemas = mapOf(
+                "console_tail" to kotlinx.serialization.json.buildJsonObject {
+                    put("properties", kotlinx.serialization.json.buildJsonObject {
+                        put("lines", kotlinx.serialization.json.buildJsonObject {
+                            put("type", kotlinx.serialization.json.JsonPrimitive("integer"))
+                        })
+                    })
+                },
+                "ocr_recognize" to kotlinx.serialization.json.buildJsonObject {
+                    put("properties", kotlinx.serialization.json.buildJsonObject {
+                        put("image", kotlinx.serialization.json.buildJsonObject {
+                            put("type", kotlinx.serialization.json.JsonPrimitive("string"))
+                        })
+                    })
+                }
+            )
+
+            s.selectDeviceTool("console_tail")
+            assertEquals("30", s.deviceToolParamValues["lines"])
+
+            s.selectDeviceTool("ocr_recognize")
+            assertEquals("screen", s.deviceToolParamValues["image"])
+        } finally {
+            s.dispose()
+        }
+    }
+
     private class TestPlatform : com.autojs6.studio.platform.Platform {
         override val name = "stepflow-test"
         override val supportsFileDialogs = false

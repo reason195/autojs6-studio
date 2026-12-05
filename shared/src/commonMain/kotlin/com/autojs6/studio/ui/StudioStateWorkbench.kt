@@ -431,15 +431,15 @@ import kotlinx.serialization.json.put
             stepStatus = "正在抓取页面 layouts…"
             try {
                 applyBridgeConfig()
+                ensureStepTargetAppFromForeground()
                 val dump = withContext(Dispatchers.Default) {
-                    bridge.uiDumpJson(maxNodes = 400, maxDepth = 32, visibleOnly = true)
+                    bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32, visibleOnly = true)
                 }
-                stepLayoutNodes = parseLayoutNodes(dump)
-                stepLayoutsText = layoutNodesToText(stepLayoutNodes)
-                stepStatus = if (stepLayoutNodes.isEmpty())
-                    "已抓取，但没解析到带 text/desc/id 的节点：确认目标页在前台、无障碍已开启。"
+                syncStepLayoutSnapshot(dump)
+                stepStatus = if (stepAllBoundsNodes.isEmpty())
+                    "已抓取，但没解析到布局节点：确认目标页在前台、无障碍已开启。"
                 else
-                    "已抓取 ${stepLayoutNodes.size} 个节点：点下方任意一行即可真机点击并记一步。"
+                    "已抓取 ${stepAllBoundsNodes.size} 个布局框（${stepLayoutNodes.count { it.locatable }} 个带文案）：去「选择节点」直接点框。"
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -482,16 +482,120 @@ import kotlinx.serialization.json.put
         return path.isNotBlank() && !path.contains('.') && u.length < 200
     }
 
+    /** 判断一个 URL 是否为自定义 App Scheme 深链（如 openapp.jdmobile://、tbopen://、weixin://）。 */
+    internal fun isCustomDeepLinkScheme(url: String): Boolean {
+        val u = url.trim()
+        val m = Regex("^([a-z][a-z0-9+.\\-]{1,30})://", RegexOption.IGNORE_CASE).find(u) ?: return false
+        val scheme = m.groupValues[1].lowercase()
+        return scheme !in setOf(
+            "http", "https", "data", "javascript", "mailto", "tel", "about",
+            "file", "blob", "ws", "wss", "chrome", "content", "ftp"
+        )
+    }
+
+    /** 轻量 URL 解码：只为把 query/JSON 里编码后的 `scheme%3A%2F%2F...` 还原出来识别深链。 */
+    private fun decodePercentLightweight(raw: String): String {
+        if (!raw.contains('%')) return raw
+        val sb = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch == '%' && i + 2 < raw.length) {
+                val hex = raw.substring(i + 1, i + 3).toIntOrNull(16)
+                if (hex != null && hex in 0x20..0x7E) {
+                    sb.append(hex.toChar())
+                    i += 3
+                    continue
+                }
+            }
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
+    }
+
+    private val SCHEME_START_REGEX = Regex(
+        """(?<![a-zA-Z0-9+.\-])([a-zA-Z][a-zA-Z0-9+.\-]{1,30})://"""
+    )
+
+    private val QUERY_OR_DELIM_REGEX = Regex("""[\s"'<>\\`\]})&,;]+""")
+
+    /**
+     * 从 ProxyPin flows 数组提取深链候选：
+     * 1. 自定义 App Scheme（如 openapp.jdmobile://、tbopen://、snssdk1128:// 等）优先排在最前；
+     *    会同时扫描 url/requestUrl/location/redirectUrl/deepLink 及 query/JSON 里的编码深链；
+     * 2. 其次收录页面型 HTTP(S) 活动页/详情页（过滤静态资源与纯接口）。
+     */
+    internal fun extractDeepLinksFromFlows(flows: JsonArray, maxCount: Int = 20): List<String> {
+        fun str(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
+        val customSchemes = LinkedHashSet<String>()
+        val pageUrls = LinkedHashSet<String>()
+
+        fun considerCandidate(raw: String) {
+            val u = raw.trim().trimEnd(',', ';', '"', '\'', ')')
+            if (u.isEmpty() || u.length > 600) return
+            when {
+                isCustomDeepLinkScheme(u) -> customSchemes += u
+                isPageLikeUrl(u) -> pageUrls += u
+            }
+        }
+
+        fun scanCustomSchemes(text: String) {
+            // 先按常见分隔符拆段再逐段解码：既避免前面的 https:// 吞并 query 里的自定义 scheme，
+            // 也避免把外层 &other=1 混进内层编码深链。
+            val pieces = buildList {
+                add(text)
+                QUERY_OR_DELIM_REGEX.split(text).forEach { part ->
+                    if (part.isNotBlank()) {
+                        add(part)
+                        val eq = part.indexOf('=')
+                        if (eq in 1 until part.length - 1) {
+                            add(part.substring(eq + 1))
+                        }
+                    }
+                }
+            }
+            pieces.forEach { piece ->
+                val decoded = decodePercentLightweight(piece)
+                SCHEME_START_REGEX.findAll(decoded).forEach { m ->
+                    val scheme = m.groupValues[1]
+                    if (isCustomDeepLinkScheme("$scheme://x")) {
+                        val rest = decoded.substring(m.range.first)
+                        val end = rest.indexOfFirst { it.isWhitespace() || it in "\"'<>\\`]}" }
+                        val candidate = if (end > 0) rest.substring(0, end) else rest
+                        considerCandidate(candidate)
+                    }
+                }
+            }
+        }
+
+        flows.forEach { el ->
+            val o = el as? JsonObject ?: return@forEach
+            val directFields = listOf("deepLink", "scheme", "location", "redirectUrl", "url", "requestUrl")
+            directFields.forEach { k ->
+                val v = str(o, k)
+                if (v.isNotBlank()) {
+                    considerCandidate(v)
+                    scanCustomSchemes(v)
+                }
+            }
+            scanCustomSchemes(o.toString())
+        }
+        val merged = LinkedHashSet<String>()
+        merged += customSchemes
+        merged += pageUrls
+        return merged.toList().take(maxCount)
+    }
+
     /**
      * 从 ProxyPin 抓包筛出「当前页面的深链」候选：直接读 ProxyPin 的 list_flows，
-     * 取最像页面（非静态资源/接口）的 URL，近实时的排前面。用户点一个即 am start 直达。
-     * 这样不必手填深链——深链来自手机当前正在访问的页面。
+     * 优先提取自定义 App Scheme（含重定向与编码参数中的深链），其次收录活动页/详情页 URL。
      */
     fun StudioState.stepperFetchDeepLinksFromProxyPin() {
         if (stepDeepLinkBusy) return
         scope.launch {
             stepDeepLinkBusy = true
-            stepDeepLinkStatus = "正在从 ProxyPin 抓取当前页面的深链…"
+            stepDeepLinkStatus = "正在从 ProxyPin 提取深链与活动页…"
             try {
                 val effectiveTransport = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
                     McpTransport.HTTP_JSONRPC
@@ -500,7 +604,7 @@ import kotlinx.serialization.json.put
                     proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
                 }
                 val resp = withContext(Dispatchers.Default) {
-                    proxyPin.listHttpFlows(domain = proxyPinDomainFilter, limit = 100, transport = effectiveTransport, devMode = devMode)
+                    proxyPin.listHttpFlows(domain = proxyPinDomainFilter, limit = 120, transport = effectiveTransport, devMode = devMode)
                 }
                 if (!resp.ok) {
                     stepDeepLinks = emptyList()
@@ -508,18 +612,14 @@ import kotlinx.serialization.json.put
                     return@launch
                 }
                 val flows = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
-                fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                val seen = LinkedHashSet<String>()
-                flows.forEach { el ->
-                    val o = el as? JsonObject ?: return@forEach
-                    val url = s(o, "url").ifBlank { s(o, "requestUrl") }
-                    if (url.isNotBlank() && isPageLikeUrl(url)) seen += url
-                }
-                stepDeepLinks = seen.toList().take(12)
+                val extracted = extractDeepLinksFromFlows(flows, maxCount = 20)
+                val schemeCount = extracted.count { isCustomDeepLinkScheme(it) }
+                stepDeepLinks = extracted
                 stepDeepLinkStatus = when {
-                    flows.isEmpty() -> "ProxyPin 里没读到抓包：先在手机 ProxyPin 抓一次当前页（打开目标页再返回），再点一次。"
-                    stepDeepLinks.isEmpty() -> "读到 ${flows.size} 条包，但没有像页面的深链：可能是纯接口流量；请先在手机上打开目标页再抓一次。"
-                    else -> "抓到 ${stepDeepLinks.size} 个页面深链候选：点一个即作为「打开深链」积木插入脚本（生成时先直达该页）。"
+                    flows.isEmpty() -> "ProxyPin 里暂无抓包：先在手机开启 ProxyPin 抓包并打开目标页面，再点「一键抓取深链」。"
+                    stepDeepLinks.isEmpty() -> "读到 ${flows.size} 条流量，未发现深链或活动页：可清空域名过滤，或在目标 App 内触发分享/活动入口后再抓。"
+                    schemeCount > 0 -> "抓到 ${stepDeepLinks.size} 条深链（含 $schemeCount 条 App Scheme）：可直接真机试跳或插入画布。"
+                    else -> "抓到 ${stepDeepLinks.size} 条活动页深链：可直接真机试跳、插入画布或加入分步搭建。"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -530,6 +630,53 @@ import kotlinx.serialization.json.put
                 stepDeepLinkBusy = false
             }
         }
+    }
+
+    /** 在真机上直接试跳深链（优先走 AutoJs6 app.openUrl，无需 root/shell 权限；失败回退 am start）。 */
+    fun StudioState.testDeepLinkOnDevice(url: String) {
+        val link = url.trim()
+        if (link.isEmpty()) return
+        if (stepDeepLinkBusy) return
+        scope.launch {
+            stepDeepLinkBusy = true
+            val short = if (link.length > 48) link.take(46) + "…" else link
+            stepDeepLinkStatus = "正在真机试跳：$short"
+            try {
+                applyBridgeConfig()
+                val jsCode = "app.openUrl(${com.autojs6.studio.catalog.Js.quote(link)});"
+                val runRes = runSuspendCatching {
+                    withContext(Dispatchers.Default) {
+                        bridge.runScript(source = jsCode, name = "deeplink_test.js")
+                    }
+                }.getOrNull()
+                if (runRes == null) {
+                    withContext(Dispatchers.Default) {
+                        bridge.shellExec("am start -a android.intent.action.VIEW -d \"$link\"")
+                    }
+                }
+                stepDeepLinkStatus = "✓ 已在真机触发跳转：$short"
+                toast("已触发深链跳转")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                stepDeepLinkStatus = "真机试跳失败：${e.message}"
+                toast("深链试跳失败：${e.message}")
+            } finally {
+                stepDeepLinkBusy = false
+            }
+        }
+    }
+
+    /** 把抓到的深链直接作为「打开深链（openUrl）」积木插入当前画布。 */
+    fun StudioState.insertDeepLinkBlockToCanvas(url: String) {
+        val link = url.trim()
+        if (link.isEmpty()) return
+        val blk = repo.addBlock("openUrl")
+        repo.updateParam(blk.id, "url", ParamValue.Text(link), snapshot = false)
+        commit()
+        val short = if (link.length > 40) link.take(38) + "…" else link
+        stepDeepLinkStatus = "✓ 已插入画布「打开链接」积木：$short"
+        toast("已插入画布：$short")
     }
 
     /**
@@ -780,6 +927,29 @@ import kotlinx.serialization.json.put
     fun StudioState.toolParamPresets(toolName: String, p: ToolParamField): List<String> {
         if (p.options.isNotEmpty()) return p.options
         val presets = LinkedHashSet<String>()
+        // 历史值优先：同工具之前填过的参数放最前
+        val history = deviceToolParamHistory[historyKey(toolName, p.name)].orEmpty()
+        presets += history
+
+        // 按高频参数名给出开箱即用的推荐默认值，减少手填成本
+        val lowerName = p.name.lowercase()
+        when (lowerName) {
+            "lines" -> presets += listOf("30", "50", "100")
+            "limit", "maxcount", "count" -> presets += listOf("20", "50", "100")
+            "maxnodes" -> presets += listOf("200", "400")
+            "maxdepth" -> presets += listOf("24", "32")
+            "visibleonly" -> presets += listOf("true", "false")
+            "image" -> presets += listOf("screen")
+            "quality" -> presets += listOf("65", "80")
+            "maxwidth" -> presets += listOf("720", "1080")
+            "timeout", "timeoutms" -> presets += listOf("3000", "5000", "10000")
+            "key" -> presets += listOf("back", "home", "recents")
+            "direction" -> presets += listOf("forward", "backward")
+            "path", "dir", "directory" -> presets += listOf("/sdcard/脚本", "/sdcard")
+            "packagename", "pkg" -> if (stepTargetPkg.isNotBlank()) presets += stepTargetPkg
+            "domain", "host" -> if (proxyPinDomainFilter.isNotBlank()) presets += proxyPinDomainFilter
+        }
+
         when (p.type.lowercase()) {
             "boolean" -> { presets += "true"; presets += "false" }
             "number", "integer" -> presets += listOf("0", "1", "10", "100", "30000", "60000")
@@ -787,10 +957,32 @@ import kotlinx.serialization.json.put
                 presets += listOf("", "{}", "[]")
             }
         }
-        // 加历史值：同工具之前填过的参数优先（键含工具名，防跨工具串值）
-        val history = deviceToolParamHistory[historyKey(toolName, p.name)].orEmpty()
-        presets += history
         return presets.toList()
+    }
+
+    /** 为参数选一个开箱即用的推荐默认值（仅在安全、确定有意义的场景自动填入）。 */
+    internal fun StudioState.recommendedParamDefault(toolName: String, p: ToolParamField): String? {
+        val historyFirst = deviceToolParamHistory[historyKey(toolName, p.name)]?.firstOrNull()?.trim()
+        if (!historyFirst.isNullOrEmpty()) return historyFirst
+        if (p.options.isNotEmpty()) return p.options.first()
+        val lowerName = p.name.lowercase()
+        return when (lowerName) {
+            "lines" -> "30"
+            "limit", "maxcount", "count" -> "20"
+            "maxnodes" -> "200"
+            "maxdepth" -> "24"
+            "visibleonly" -> "true"
+            "image" -> "screen"
+            "quality" -> "65"
+            "maxwidth" -> "720"
+            "timeout", "timeoutms" -> "3000"
+            "key" -> "back"
+            "direction" -> "forward"
+            "path", "dir", "directory" -> if (toolName.startsWith("files_")) "/sdcard/脚本" else null
+            "packagename", "pkg" -> stepTargetPkg.takeIf { it.isNotBlank() }
+            "domain", "host" -> proxyPinDomainFilter.takeIf { it.isNotBlank() }
+            else -> null
+        }
     }
 
     /** 记录工具参数填过的值（内存，重启即清，仅用于下拉预置）。 */
@@ -806,12 +998,33 @@ import kotlinx.serialization.json.put
         if (list.size > 6) list.removeAt(list.size - 1)
     }
 
-    /** 从下拉列表选中工具名：清掉上一个工具的参数表单，避免串参数。 */
-    fun StudioState.selectDeviceTool(name: String) {
+    /** 从下拉列表选中工具名：切好来源并自动预填推荐默认参数，做到点开即可直接运行。 */
+    fun StudioState.selectDeviceTool(name: String, preferredServer: String? = null) {
         deviceToolNameDraft = name
-        deviceToolServer = if (name in proxyPinToolNames && name !in deviceToolNames) "proxypin" else "autojs"
-        deviceToolParamValues = emptyMap()
+        deviceToolServer = when {
+            preferredServer != null -> preferredServer
+            name in proxyPinToolNames && name !in deviceToolNames -> "proxypin"
+            else -> "autojs"
+        }
+        val defaults = LinkedHashMap<String, String>()
+        toolParamsFor(name).forEach { p ->
+            recommendedParamDefault(name, p)?.let { defaults[p.name] = it }
+        }
+        deviceToolParamValues = defaults
         deviceToolArgsDraft = "{}"
+    }
+
+    /** 一键傻瓜式执行指定服务器的 MCP 工具（免手填参数，直接回显脱敏结果）。 */
+    fun StudioState.runQuickMcpTool(
+        server: String,
+        tool: String,
+        argsObj: JsonObject = buildJsonObject {}
+    ) {
+        if (deviceToolRunning) return
+        deviceToolServer = server
+        deviceToolNameDraft = tool
+        deviceToolArgsDraft = argsObj.toString()
+        runDeviceToolJson(tool, argsObj)
     }
 
     /** 当前选中工具的说明：按来源服务器取对应描述。 */

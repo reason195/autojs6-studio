@@ -54,6 +54,10 @@ class GenContext(
     /** JSON.stringify equivalent — used everywhere the original wrote `c.q(...)`. */
     fun quote(text: String?): String = Js.quote(text ?: "")
 
+    /** 读取并去除首尾空白的标识符参数，与 CodeGen 的 `.trim()` 校验保持一致。 */
+    fun ident(block: Block, key: String, fallback: String): String =
+        str(block, key).trim().ifEmpty { fallback }
+
     fun newVar(prefix: String = "v"): String {
         counter += 1
         return "_" + prefix + counter

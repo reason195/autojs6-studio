@@ -9,21 +9,25 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.IBinder
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.autojs6.studio.ui.markFloatingBarRunning
-import com.autojs6.studio.ui.quickPressKey
-import com.autojs6.studio.ui.quickScroll
 import com.autojs6.studio.ui.StudioState
+import com.autojs6.studio.ui.markFloatingBarRunning
+import com.autojs6.studio.ui.stepperQuickPressKey
+import com.autojs6.studio.ui.stepperQuickScroll
+import com.autojs6.studio.ui.stepperRecognize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,22 +36,31 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
- * 悬浮控制条：浮在别的 App 上面，用来操作**目标设备**（AutoJs6 那台），
- * 这样在魅族上看别的界面时也能继续按返回/滑动一加，不用切回 Studio。
+ * 悬浮控制条：浮在别的 App 上面，用来操作**目标设备**（AutoJs6 那台）。
  *
- * 注意它操作的是远程目标设备，不是本机——本机的触摸由系统自己处理。
- * 悬浮条只借用本机的悬浮窗权限来放按钮。
+ * 支持「展开面板 ↔ 圆形悬浮球」一键切换、松手贴边与边界防越界、
+ * 遥控按键/滑动按需记入「分步搭建」脚本步骤、一键识屏、以及一键返回 Studio。
  */
 class FloatingControlService : Service() {
 
     private lateinit var wm: WindowManager
-    private var root: View? = null
+    private var root: FrameLayout? = null
+    private var expandedPanel: LinearLayout? = null
+    private var collapsedBall: TextView? = null
     private var statusView: TextView? = null
+    private var recordChip: TextView? = null
     private var params: WindowManager.LayoutParams? = null
     private var scope: CoroutineScope? = null
     private var statusJob: Job? = null
+
+    /** 当前是否折叠成圆形悬浮球。 */
+    private var collapsed: Boolean = false
+
+    /** 遥控按键与滑动是否同时记入分步搭建步骤。 */
+    private var recordToScript: Boolean = true
 
     /**
      * 本实例的代号。快速 stop→start 时旧实例的 onDestroy 可能晚于新实例的 onCreate，
@@ -87,8 +100,6 @@ class FloatingControlService : Service() {
             watchOverlayPermission()
             report(true, "悬浮条已开启：切到别的 App 也能控制目标设备")
         } catch (e: Exception) {
-            // 前台服务启动限制、WindowManager 拒绝 addView、通知渠道异常等都在这里收口：
-            // 必须把失败回报给 UI，否则开关会停留在「已开启」。
             Log.w(TAG, "悬浮条创建失败", e)
             report(false, "悬浮条开启失败：${e.message ?: e.javaClass.simpleName}")
             stopSelf()
@@ -104,7 +115,6 @@ class FloatingControlService : Service() {
             appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
             appOps?.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, overlayOpListener)
         }.onFailure {
-            // 监听失败不阻止悬浮条本身；onResume 里还有一次兜底检查。
             Log.w(TAG, "监听悬浮窗权限失败", it)
         }
     }
@@ -112,8 +122,6 @@ class FloatingControlService : Service() {
     override fun onDestroy() {
         val wasRunning = running
         val isCurrent = myToken != 0L && myToken == instanceToken
-        // 旧实例的 onDestroy 可能晚于新实例的 onCreate；只有当前实例能清 running，
-        // 否则会把刚启动的新悬浮条标成未运行。
         if (isCurrent) running = false
         runCatching { appOps?.stopWatchingMode(overlayOpListener) }
         appOps = null
@@ -121,13 +129,13 @@ class FloatingControlService : Service() {
         scope?.cancel()
         root?.let { v -> runCatching { wm.removeView(v) } }
         root = null
+        expandedPanel = null
+        collapsedBall = null
         statusView = null
+        recordChip = null
         if (isCurrent) {
-            // 只有真正显示过悬浮条的实例才回写「已关闭」；创建失败时 running=false，
-            // 此时保留 onCreate 里写好的失败原因，不能被「已关闭」覆盖。
-            // 权限被撤销时系统只是隐藏窗口，具体原因由宿主 onResume 回写，这里不要覆盖。
             if (wasRunning && Settings.canDrawOverlays(this)) report(false, "悬浮条已关闭")
-            instanceToken++ // 让本实例后续回调失效
+            instanceToken++
         }
         super.onDestroy()
     }
@@ -141,42 +149,6 @@ class FloatingControlService : Service() {
     // ---- overlay -------------------------------------------------------------
 
     private fun showOverlay() {
-        val pad = dp(6)
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(0xF2181B22.toInt())
-                setStroke(dp(1), 0x66FFFFFF)
-            }
-            setPadding(pad, dp(4), pad, dp(4))
-        }
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        row.addView(chip("←") { act("返回") { quickPressKey("back", "返回") } })
-        row.addView(chip("⌂") { act("主页") { quickPressKey("home", "主页") } })
-        row.addView(chip("▣") { act("最近任务") { quickPressKey("recents", "最近任务") } })
-        row.addView(chip("⌃") { act("页面上滑") { quickScroll(false, "页面上滑") } })
-        row.addView(chip("⌄") { act("页面下滑") { quickScroll(true, "页面下滑") } })
-        row.addView(chip("✕", accent = true) { stopSelf() })
-
-        statusView = TextView(this).apply {
-            setTextColor(0xFFB9C2D0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            maxWidth = dp(200)
-            text = "控制目标设备"
-            setPadding(dp(6), dp(2), dp(6), 0)
-        }
-
-        container.addView(row)
-        container.addView(statusView)
-
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -190,8 +162,189 @@ class FloatingControlService : Service() {
             y = dp(120)
         }
 
-        // 拖动：按住非按钮区域移动悬浮条
-        container.setOnTouchListener(object : View.OnTouchListener {
+        val container = FrameLayout(this)
+
+        // 1) 展开态悬浮控制面板：顶栏（拖动/折叠/关闭）+ 遥控排 + 录制与联动排
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumWidth = dp(268)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(0xF5191C24.toInt())
+                setStroke(dp(1), 0x80E09F5A.toInt())
+            }
+            elevation = dp(8).toFloat()
+            setPadding(dp(9), dp(7), dp(9), dp(8))
+        }
+
+        // 顶栏（按住整条顶栏均可拖动）
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(5))
+        }
+
+        val badge = TextView(this).apply {
+            text = "A6"
+            setTextColor(0xFF1A1410.toInt())
+            setTypeface(null, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0xFFE09F5A.toInt())
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener { toggleCollapsed() }
+        }
+
+        statusView = TextView(this).apply {
+            setTextColor(0xFFD6DCE8.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            maxWidth = dp(176)
+            text = "已连接 · 控制目标设备"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            }
+        }
+
+        val collapseBtn = headerIcon("—") { toggleCollapsed() }
+        val closeBtn = headerIcon("✕", danger = true) { stopSelf() }
+
+        header.addView(badge)
+        header.addView(statusView)
+        header.addView(collapseBtn)
+        header.addView(closeBtn)
+
+        // 第一排：遥控按键（返回 / 主页 / 最近 / 上滑 / 下滑）
+        val navRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        navRow.addView(navButton("←", "返回") {
+            act("返回") { stepperQuickPressKey("back", "返回", recordToScript = recordToScript) }
+        })
+        navRow.addView(navButton("⌂", "主页") {
+            act("主页") { stepperQuickPressKey("home", "主页", recordToScript = recordToScript) }
+        })
+        navRow.addView(navButton("▣", "最近") {
+            act("最近任务") { stepperQuickPressKey("recents", "最近任务", recordToScript = recordToScript) }
+        })
+        navRow.addView(navButton("⌃", "上滑") {
+            act("页面上滑") { stepperQuickScroll(false, "页面上滑", recordToScript = recordToScript) }
+        })
+        navRow.addView(navButton("⌄", "下滑", last = true) {
+            act("页面下滑") { stepperQuickScroll(true, "页面下滑", recordToScript = recordToScript) }
+        })
+
+        // 第二排：录制开关 + 一键识屏 + 返回 Studio
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(5), 0, 0)
+        }
+        val recBtn = actionChip("● 记步骤", active = true) {
+            recordToScript = !recordToScript
+            refreshRecordChip()
+        }
+        recordChip = recBtn
+        actionRow.addView(recBtn)
+        actionRow.addView(actionChip("识屏") {
+            act("识别页面") { stepperRecognize() }
+        })
+        actionRow.addView(actionChip("回 Studio", last = true) {
+            bringStudioToFront()
+        })
+
+        panel.addView(header)
+        panel.addView(navRow)
+        panel.addView(actionRow)
+
+        // 2) 折叠态悬浮球：46dp 圆形胶囊，拖动贴边，轻点展开
+        val ball = TextView(this).apply {
+            text = "A6"
+            setTextColor(0xFFFFF4E6.toInt())
+            setTypeface(null, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            background = buildBallBackground()
+            elevation = dp(8).toFloat()
+            layoutParams = FrameLayout.LayoutParams(dp(46), dp(46))
+            visibility = View.GONE
+        }
+
+        container.addView(panel)
+        container.addView(ball)
+
+        // 拖动绑定：展开态按住顶栏或空白区域拖动；折叠态拖动悬浮球且松手贴边，轻点展开
+        attachDrag(header, container, lp, snapToEdge = false)
+        attachDrag(panel, container, lp, snapToEdge = false)
+        attachDrag(ball, container, lp, snapToEdge = true, onTap = { toggleCollapsed() })
+
+        // 测试注入点：真机上 addView 抛 BadTokenException / 厂商拦截无法稳定复现，
+        // instrumentation 覆盖它来验证这条失败路径确实会收口并停掉服务。
+        (overlayAdder ?: { v: View, p: WindowManager.LayoutParams -> wm.addView(v, p) })(container, lp)
+        root = container
+        expandedPanel = panel
+        collapsedBall = ball
+        params = lp
+        refreshRecordChip()
+        watchStatus()
+        running = true
+    }
+
+    private fun buildBallBackground(): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(0xF5191C24.toInt())
+        setStroke(dp(2), if (recordToScript) 0xFF52C48A.toInt() else 0xFFE09F5A.toInt())
+    }
+
+    private fun toggleCollapsed() {
+        collapsed = !collapsed
+        expandedPanel?.visibility = if (collapsed) View.GONE else View.VISIBLE
+        collapsedBall?.visibility = if (collapsed) View.VISIBLE else View.GONE
+        collapsedBall?.background = buildBallBackground()
+        val lp = params ?: return
+        val v = root ?: return
+        clampPosition(lp, snapToEdge = collapsed)
+        runCatching { wm.updateViewLayout(v, lp) }
+    }
+
+    private fun refreshRecordChip() {
+        val chip = recordChip ?: return
+        chip.text = if (recordToScript) "● 记步骤" else "○ 仅控制"
+        chip.setTextColor(if (recordToScript) 0xFF7BE8B0.toInt() else 0xFFB8C0CE.toInt())
+        chip.background = GradientDrawable().apply {
+            cornerRadius = dp(9).toFloat()
+            setColor(if (recordToScript) 0x3334B578 else 0x26FFFFFF)
+            if (recordToScript) setStroke(dp(1), 0x8052C48A.toInt())
+        }
+        collapsedBall?.background = buildBallBackground()
+    }
+
+    private fun bringStudioToFront() {
+        runCatching {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            startActivity(intent)
+        }.onFailure {
+            statusView?.text = "返回 Studio 失败：${it.message}"
+        }
+    }
+
+    private fun attachDrag(
+        target: View,
+        overlayRoot: View,
+        lp: WindowManager.LayoutParams,
+        snapToEdge: Boolean,
+        onTap: (() -> Unit)? = null
+    ) {
+        target.setOnTouchListener(object : View.OnTouchListener {
             private var downX = 0f
             private var downY = 0f
             private var startX = 0
@@ -201,68 +354,132 @@ class FloatingControlService : Service() {
             override fun onTouch(v: View, e: MotionEvent): Boolean {
                 when (e.action) {
                     MotionEvent.ACTION_DOWN -> {
-                        downX = e.rawX; downY = e.rawY
-                        startX = lp.x; startY = lp.y
+                        downX = e.rawX
+                        downY = e.rawY
+                        startX = lp.x
+                        startY = lp.y
                         dragging = false
                         return true
                     }
                     MotionEvent.ACTION_MOVE -> {
                         val dx = (e.rawX - downX).toInt()
                         val dy = (e.rawY - downY).toInt()
-                        if (!dragging && (kotlin.math.abs(dx) > dp(6) || kotlin.math.abs(dy) > dp(6))) dragging = true
+                        if (!dragging && (abs(dx) > dp(6) || abs(dy) > dp(6))) dragging = true
                         if (dragging) {
                             lp.x = startX + dx
                             lp.y = startY + dy
-                            runCatching { wm.updateViewLayout(container, lp) }
+                            clampPosition(lp, snapToEdge = false)
+                            runCatching { wm.updateViewLayout(overlayRoot, lp) }
                         }
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
+                        if (dragging) {
+                            clampPosition(lp, snapToEdge = snapToEdge)
+                            runCatching { wm.updateViewLayout(overlayRoot, lp) }
+                        } else {
+                            onTap?.invoke()
+                        }
                         return true
                     }
                 }
                 return false
             }
         })
-
-        // 测试注入点：真机上 addView 抛 BadTokenException / 厂商拦截无法稳定复现，
-        // instrumentation 覆盖它来验证这条失败路径确实会收口并停掉服务。
-        (overlayAdder ?: { v: View, p: WindowManager.LayoutParams -> wm.addView(v, p) })(container, lp)
-        root = container
-        params = lp
-        // 先确认状态轮询也建好，再标记 running；这样 onCreate 里任何一步抛错都不会
-        // 留下「running=true 但悬浮条不存在」的中间态。
-        watchStatus()
-        running = true
     }
 
-    private fun chip(label: String, accent: Boolean = false, onClick: () -> Unit): TextView =
+    /** 限制悬浮窗停留在屏幕安全区内；折叠为球时松手自动吸附左/右边。 */
+    private fun clampPosition(lp: WindowManager.LayoutParams, snapToEdge: Boolean) {
+        val dm = resources.displayMetrics
+        val margin = dp(8)
+        val estWidth = if (collapsed) dp(46) else (expandedPanel?.width?.takeIf { it > 0 } ?: dp(250))
+        val estHeight = if (collapsed) dp(46) else (expandedPanel?.height?.takeIf { it > 0 } ?: dp(112))
+        val maxX = (dm.widthPixels - estWidth - margin).coerceAtLeast(margin)
+        val maxY = (dm.heightPixels - estHeight - dp(32)).coerceAtLeast(dp(24))
+        lp.x = lp.x.coerceIn(margin, maxX)
+        lp.y = lp.y.coerceIn(dp(24), maxY)
+        if (snapToEdge) {
+            val mid = dm.widthPixels / 2
+            lp.x = if (lp.x + estWidth / 2 < mid) margin else maxX
+        }
+    }
+
+    private fun headerIcon(label: String, danger: Boolean = false, onClick: () -> Unit): TextView =
         TextView(this).apply {
             text = label
-            setTextColor(if (accent) 0xFFFF8A80.toInt() else Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(if (danger) 0xFFFF8A80.toInt() else 0xFFD0D6E2.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             gravity = Gravity.CENTER
-            // 6 个按钮要塞进一条窄条：单格 28dp，超了就会被系统裁掉最后几个。
-            val size = dp(28)
-            minWidth = size
-            minHeight = dp(30)
-            setPadding(dp(4), 0, dp(4), 0)
             background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                setColor(0x33FFFFFF)
+                cornerRadius = dp(7).toFloat()
+                setColor(if (danger) 0x33FF6B6B else 0x24FFFFFF)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(22)).apply {
+                marginStart = dp(4)
             }
             isClickable = true
             setOnClickListener { onClick() }
         }
 
-    /** 执行一次控制并刷新底部状态；目标设备没连上时给出人话提示。 */
+    private fun navButton(icon: String, sub: String, last: Boolean = false, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0x28FFFFFF)
+            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                if (!last) marginEnd = dp(5)
+            }
+            addView(TextView(context).apply {
+                text = icon
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+            })
+            addView(TextView(context).apply {
+                text = sub
+                setTextColor(0xFFAAB3C2.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+            })
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun actionChip(
+        label: String,
+        active: Boolean = false,
+        last: Boolean = false,
+        onClick: () -> Unit
+    ): TextView = TextView(this).apply {
+        text = label
+        setTextColor(if (active) 0xFF7BE8B0.toInt() else 0xFFF2F5FA.toInt())
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        gravity = Gravity.CENTER
+        setPadding(dp(8), dp(5), dp(8), dp(5))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(9).toFloat()
+            setColor(if (active) 0x3334B578 else 0x26FFFFFF)
+        }
+        layoutParams = LinearLayout.LayoutParams(0, dp(28), 1f).apply {
+            if (!last) marginEnd = dp(5)
+        }
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    /** 执行一次控制并刷新顶部状态；目标设备没连上时给出人话提示。 */
     private fun act(label: String, block: StudioState.() -> Unit) {
         val state = StudioRuntime.state
         if (state == null) {
             statusView?.text = "Studio 已关闭，先在 Studio 里连接设备"
             return
         }
-        statusView?.text = "正在执行：$label…"
+        statusView?.text = "执行中：$label…"
         runCatching { state.block() }.onFailure {
             statusView?.text = "$label 失败：${it.message}"
         }
@@ -275,9 +492,15 @@ class FloatingControlService : Service() {
                 val st = StudioRuntime.state
                 statusView?.text = when {
                     st == null -> "Studio 已关闭"
-                    st.quickControlStatus.isNotBlank() -> st.quickControlStatus
-                    st.quickControlForeground.isNotBlank() -> st.quickControlForeground.replace("\n", " · ")
-                    else -> "控制目标设备"
+                    st.quickControlStatus.isNotBlank() && !st.quickControlStatus.startsWith("准备就绪") ->
+                        st.quickControlStatus
+                    st.stepTargetApp.isNotBlank() ->
+                        "${st.stepTargetApp} · 已录 ${st.stepEntries.size} 步"
+                    st.deviceInfo != null ->
+                        "${st.deviceInfo?.model?.ifBlank { "已连接设备" }} · 已录 ${st.stepEntries.size} 步"
+                    st.quickControlForeground.isNotBlank() ->
+                        st.quickControlForeground.replace("\n", " · ")
+                    else -> "控制目标设备 · 已录 ${st.stepEntries.size} 步"
                 }
                 delay(700)
             }
@@ -294,7 +517,7 @@ class FloatingControlService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setContentTitle("悬浮控制条已开启")
-            .setContentText("可操作目标设备：返回 / 主页 / 最近任务 / 上下滑")
+            .setContentText("支持遥控目标设备、记入分步脚本、识屏与悬浮球折叠")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .build()
@@ -319,11 +542,6 @@ class FloatingControlService : Service() {
         @Volatile
         internal var overlayAdder: ((View, WindowManager.LayoutParams) -> Unit)? = null
 
-        /**
-         * 只负责把启动请求交给系统。返回 false 表示系统当场拒绝（后台启动限制、
-         * 缺少前台服务权限等），调用方必须把失败回报给 UI；服务真正创建成功/失败
-         * 由 [report] 异步回写。
-         */
         fun start(ctx: Context): Boolean = runCatching {
             ctx.startForegroundService(Intent(ctx, FloatingControlService::class.java))
             true
@@ -332,10 +550,6 @@ class FloatingControlService : Service() {
             false
         }
 
-        /**
-         * 返回 false 表示系统调用本身抛错（极少数厂商限制）；服务本来就没在运行时
-         * `stopService` 返回 false 不算失败，因此这里只把异常视为失败。
-         */
         fun stop(ctx: Context): Boolean = runCatching {
             ctx.stopService(Intent(ctx, FloatingControlService::class.java))
             true

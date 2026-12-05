@@ -392,8 +392,17 @@ class SimRuntime(
         put(o, "parent") { _, _ -> null }
         put(o, "child") { _, _ -> null }
         put(o, "children") { _, s -> arrayOfStrings(s, emptyList()) }
+        put(o, "compass") { args, _ ->
+            log("debug", "compass(${jsStr(args.getOrNull(0))}) -> ${node.label}")
+            o
+        }
         put(o, "toString") { _, _ -> "[node ${node.label}]" }
         return o
+    }
+
+    private fun jsStr(v: Any?): String = when {
+        v == null || v === org.mozilla.javascript.Undefined.instance -> ""
+        else -> Context.toString(v)
     }
 
     private fun installSelectors(s: ScriptableObject) {
@@ -540,6 +549,7 @@ class SimRuntime(
         put(s, "back") { _, _ -> synchronized(state.logs) { state.back() }; publishRender(); null }
         put(s, "home") { _, _ -> synchronized(state.logs) { state.home() }; publishRender(); null }
         put(s, "recents") { _, _ -> log("info", "任务键"); null }
+        put(s, "notifications") { _, _ -> log("info", "打开通知栏"); null }
         put(s, "KeyCode") { a, _ -> log("info", "按键 ${a.getOrNull(0)}"); true }
         put(s, "press") { a, _ ->
             if (a.size >= 2 && a.getOrNull(0) is Number && a.getOrNull(1) is Number) {
@@ -654,6 +664,7 @@ class SimRuntime(
             true
         }
         put(filesObj, "remove") { a, _ -> files.remove(a.getOrNull(0)?.toString()); true }
+        put(filesObj, "path") { a, _ -> jsStr(a.getOrNull(0)) }
         put(filesObj, "listDir") { a, sc ->
             val prefix = a.getOrNull(0)?.toString() ?: ""
             arrayOfStrings(sc, files.keys.filter { it.startsWith(prefix) })
@@ -747,7 +758,9 @@ class SimRuntime(
             img
         }
         put(images, "findImage") { _, _ -> null }
+        put(images, "findColor") { _, _ -> null }
         put(images, "findMultiColors") { _, _ -> null }
+        put(images, "recycle") { _, _ -> null }
         put(images, "save") { a, _ -> log("info", "截图已保存 ${a.getOrNull(1)}"); true }
         ScriptableObject.putProperty(s, "images", images)
 
@@ -788,7 +801,17 @@ class SimRuntime(
                 if (own) Context.exit()
             }
         }
-        put(ocr, "mode") { _, _ -> null }
+        var currentOcrMode = "auto"
+        put(ocr, "mode") { a, _ ->
+            val arg = a.getOrNull(0)
+            if (arg == null || arg === org.mozilla.javascript.Undefined.instance) {
+                currentOcrMode
+            } else {
+                currentOcrMode = jsStr(arg)
+                log("debug", "ocr.mode($currentOcrMode)")
+                currentOcrMode
+            }
+        }
         put(ocr, "recognizeTextFromImage") { _, sc ->
             // Must go through makeArray: Context.newArray rejects a String[] (it insists on
             // component type Object), so the previous toTypedArray() call always threw.
@@ -796,13 +819,44 @@ class SimRuntime(
         }
         ScriptableObject.putProperty(s, "ocr", ocr)
 
+        // 6.8.x 条码插件 & Pangu 文本间距模块模拟桩
+        val barcodeObj = NativeObject()
+        put(barcodeObj, "detect") { _, sc ->
+            log("debug", "barcode.detect()")
+            makeArray(sc, emptyList())
+        }
+        ScriptableObject.putProperty(s, "barcode", barcodeObj)
+
+        val panguObj = NativeObject()
+        put(panguObj, "spacingText") { a, _ ->
+            val raw = jsStr(a.getOrNull(0))
+            raw.replace(Regex("""([\u4e00-\u9fff])([A-Za-z0-9])"""), "$1 $2")
+                .replace(Regex("""([A-Za-z0-9])([\u4e00-\u9fff])"""), "$1 $2")
+        }
+        ScriptableObject.putProperty(s, "pangu", panguObj)
+
+        val yoloObj = NativeObject()
+        put(yoloObj, "load") { a, _ ->
+            val dir = jsStr(a.getOrNull(0)).trim()
+            if (dir.isEmpty()) throw Context.reportRuntimeError("YOLO_MODEL_INVALID: modelDir is empty")
+            log("debug", "yolo.load($dir)")
+            var closed = false
+            val det = NativeObject()
+            put(det, "detect") { _, sc ->
+                if (closed) throw Context.reportRuntimeError("YOLO_SESSION_CLOSED: detector already closed")
+                makeArray(sc, emptyList())
+            }
+            put(det, "close") { _, _ -> closed = true; null }
+            det
+        }
+        ScriptableObject.putProperty(s, "yolo", yoloObj)
+
         val threads = NativeObject()
         put(threads, "start") { a, sc ->
             val f = a.getOrNull(0)
             if (f is Function) {
                 // L14: the callback runs synchronously in the simulator (no real thread).
-                // Say so, and rethrow SimExit so exit() inside the "thread" still ends the script
-                // instead of being swallowed by the generic catch below.
+                // Say so, and rethrow SimExit / SimAbort (including WrappedException) so exit()/stop still take effect.
                 log("info", "模拟器中 threads.start 同步执行回调")
                 val own = cx == null
                 val ctx = cx ?: Context.enter()
@@ -810,6 +864,14 @@ class SimRuntime(
                     f.call(ctx, sc, sc, emptyArray())
                 } catch (e: SimExit) {
                     throw e
+                } catch (e: SimAbort) {
+                    throw e
+                } catch (e: org.mozilla.javascript.WrappedException) {
+                    when (val w = e.wrappedException) {
+                        is SimExit -> throw w
+                        is SimAbort -> throw w
+                        else -> log("error", "子线程异常：${w.message ?: e.message}")
+                    }
                 } catch (e: Exception) {
                     log("error", "子线程异常：${e.message}")
                 } finally {

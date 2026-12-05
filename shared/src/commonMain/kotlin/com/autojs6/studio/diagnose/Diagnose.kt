@@ -1,5 +1,6 @@
 package com.autojs6.studio.diagnose
 
+import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Project
@@ -19,10 +20,12 @@ data class Issue(
 object Diagnose {
 
     private val containerTypes = setOf(
-        "if", "forRange", "forOf", "whileGuard", "tryCatch", "funcDef", "threadStart", "retry", "jdTaskLoop"
+        "if", "forRange", "forOf", "whileGuard", "tryCatch", "funcDef", "threadStart", "retry", "jdTaskLoop",
+        "flowWhenPresent", "flowRepeatUntil"
     )
     private val uiTypes = setOf(
-        "clickNode", "longClickNode", "setTextNode", "waitText", "scrollNode", "nodeTextVar", "existsVar"
+        "clickNode", "longClickNode", "setTextNode", "waitText", "scrollNode", "nodeTextVar", "existsVar",
+        "flowWhenPresent", "flowRepeatUntil"
     )
 
     val identifierParams: Map<String, List<String>> = mapOf(
@@ -32,7 +35,10 @@ object Diagnose {
         "tryCatch" to listOf("err"),
         "currentPkgVar" to listOf("name"), "clipGet" to listOf("name"),
         "shellCmd" to listOf("var"), "nodeTextVar" to listOf("var"), "existsVar" to listOf("var"),
-        "findImage" to listOf("var"), "ocrText" to listOf("var"), "filesRead" to listOf("var"),
+        "findImage" to listOf("var"), "findColor" to listOf("var"), "findMultiColors" to listOf("var"),
+        "ocrText" to listOf("var"), "ocrSelect" to listOf("var"), "barcodeDetect" to listOf("var"), "yoloDetect" to listOf("var"),
+        "panguSpace" to listOf("var"),
+        "filesRead" to listOf("var"),
         "filesExistsVar" to listOf("var"), "storageGet" to listOf("var"),
         "httpGet" to listOf("var"), "httpPostJson" to listOf("var"),
         "timerStart" to listOf("var"), "timerLap" to listOf("var"),
@@ -57,9 +63,12 @@ object Diagnose {
         return items
     }
 
-    fun scan(project: Project): List<Issue> {
+    fun scan(project: Project): List<Issue> = scan(project, deviceInfo = null)
+
+    fun scan(project: Project, deviceInfo: DeviceInfo?): List<Issue> {
         val issues = mutableListOf<Issue>()
         val items = collect(project)
+        val pluginStatusMap = deviceInfo?.plugins.orEmpty().associateBy { it.id.lowercase() }
 
         fun add(level: Level, title: String, hint: String = "", it: Item? = null) {
             issues += Issue(
@@ -173,6 +182,77 @@ object Diagnose {
                         }
                     }
                 }
+                "rawJs" -> {
+                    val rawCode = s("code")
+                    if (rawCode.isNotBlank()) {
+                        val stripped = stripJsCommentsAndStrings(rawCode)
+                        // 6.8.0+ Rhino 严格对齐 ECMAScript 规范：const 变量重新赋值将直接抛出 TypeError
+                        val constNames = Regex("""(?:^|[;{(\s])const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=""")
+                            .findAll(stripped).map { it.groupValues[1] }.toSet()
+                        constNames.forEach { cname ->
+                            val esc = Regex.escape(cname)
+                            // 排除 `==`、`===` 与箭头函数 `=>`，覆盖 `=`、复合赋值及前后置 `++`/`--`
+                            val assignRe = Regex("""(?<!\.)\b$esc\s*(?:=(?![=>])|[+\-*/%&|^]=|\*\*=?|<<=|>>=|>>>=|\?\?=|\+\+|--)""")
+                            val prefixIncRe = Regex("""(?:\+\+|--)\s*$esc\b""")
+                            // 去除自身的 `const cname =` 声明再检测后续赋值
+                            val withoutDecl = stripped.replace(Regex("""(?:^|[;{(\s])const\s+$esc\s*="""), " ")
+                            if (assignRe.containsMatchIn(withoutDecl) || prefixIncRe.containsMatchIn(withoutDecl)) {
+                                add(
+                                    Level.WARN,
+                                    "const 变量「$cname」疑似被重新赋值",
+                                    "AutoJs6 6.8.0+ Rhino 已遵循标准 ES 规范，对 const 重新赋值会直接抛出 TypeError；请改为 let",
+                                    it
+                                )
+                            }
+                        }
+                        if (pluginStatusMap.isNotEmpty()) {
+                            val ocrMissing = pluginStatusMap["ocr"]?.available == false
+                            if (ocrMissing && Regex("""\bocr\.""").containsMatchIn(stripped)) {
+                                add(Level.WARN, "脚本调用了 ocr，但真机未安装 OCR 插件", "请在手机 AutoJs6 → 插件中心安装 OCR 插件", it)
+                            }
+                            val cvMissing = pluginStatusMap["opencv"]?.available == false
+                            if (cvMissing && Regex("""images\.(findImage|findColor|findMultiColors|matchTemplate)""").containsMatchIn(stripped)) {
+                                add(Level.WARN, "脚本调用了找图/找色，但真机未安装 OpenCV 插件", "请在手机 AutoJs6 → 插件中心安装 OpenCV 插件", it)
+                            }
+                            val barcodeMissing = pluginStatusMap["barcode"]?.available == false
+                            if (barcodeMissing && Regex("""\bbarcode\.""").containsMatchIn(stripped)) {
+                                add(Level.WARN, "脚本调用了条码识别，但真机未安装 Barcode 插件", "请在手机 AutoJs6 → 插件中心安装 ML Kit Barcode 插件", it)
+                            }
+                            val yoloMissing = isYoloPluginMissing(pluginStatusMap)
+                            if (yoloMissing && Regex("""\byolo\.(load|detect)\b""").containsMatchIn(stripped)) {
+                                add(Level.WARN, "脚本调用了 yolo.load，但真机未启用 YOLO NCNN 插件", "请在手机 AutoJs6 → 插件中心安装并启用 YOLO NCNN 插件", it)
+                            }
+                        }
+                    }
+                }
+                "ocrText", "ocrSelect" -> {
+                    if (pluginStatusMap["ocr"]?.available == false) {
+                        add(Level.WARN, "真机未安装 OCR 插件", "AutoJs6 6.8+ 起 OCR 已插件化；请在手机「插件中心」安装 ML Kit / Paddle / Rapid OCR 插件", it)
+                    }
+                }
+                "findImage", "findColor", "findMultiColors" -> {
+                    if (pluginStatusMap["opencv"]?.available == false) {
+                        add(Level.WARN, "真机未安装 OpenCV 插件", "AutoJs6 6.8+ 起找图/找色依赖 OpenCV 插件；请在手机「插件中心」安装", it)
+                    }
+                }
+                "barcodeDetect" -> {
+                    if (pluginStatusMap["barcode"]?.available == false) {
+                        add(Level.WARN, "真机未安装 Barcode 条码插件", "请在手机 AutoJs6「插件中心」安装 ML Kit Barcode 插件", it)
+                    }
+                }
+                "yoloDetect" -> {
+                    if (isYoloPluginMissing(pluginStatusMap)) {
+                        add(Level.WARN, "真机未启用 YOLO NCNN 插件", "请在手机 AutoJs6「插件中心」安装并手动授权启用 YOLO NCNN 插件", it)
+                    }
+                    if (s("modelDir").isBlank()) {
+                        add(Level.ERROR, "YOLO 模型目录为空", "填写包含 model.json / model.ncnn.param / model.ncnn.bin 的目录路径（如 ./models/yolo11n）", it)
+                    }
+                }
+                "flowWhenPresent", "flowRepeatUntil" -> {
+                    if (s("value").isBlank() && s("expr").isBlank()) {
+                        add(Level.ERROR, "Flow 条件控件定位值为空", "填写目标控件文本/desc/id，或表达式", it)
+                    }
+                }
             }
 
             if (b.type.startsWith("kit") && b.type != "kitBoot" && items.none { x -> x.b.type == "kitBoot" }) {
@@ -181,15 +261,16 @@ object Diagnose {
 
             // N-L9：Kit 和 $kit 是运行时保留名，用户不能用这些名字定义变量/函数
             val reservedKitNames = setOf("Kit", "\$kit")
-            if (b.type in setOf("varSet", "varAssign") && s("name") in reservedKitNames) {
-                add(Level.ERROR, "变量名 ${s("name")} 是护栏运行时保留名", "Kit 和 \$kit 由 kitBoot 创建，请使用其他名称", it)
-            }
-            if (b.type == "funcDef" && s("name") in reservedKitNames) {
-                add(Level.ERROR, "函数名 ${s("name")} 是护栏运行时保留名", "Kit 和 \$kit 由 kitBoot 创建，请使用其他名称", it)
+            identifierParams[b.type].orEmpty().forEach { key ->
+                val ident = s(key).trim()
+                if (ident in reservedKitNames) {
+                    val label = if (b.type == "funcDef") "函数名" else "变量名"
+                    add(Level.ERROR, "$label $ident 是护栏运行时保留名", "Kit 和 \$kit 由 kitBoot 创建，请使用其他名称", it)
+                }
             }
 
             if (b.type in containerTypes && b.children.values.all { it.isEmpty() }) {
-                add(Level.WARN, "容器积木是空的", "空容器不产生任何代码，拖入子积木后再运行", it)
+                add(Level.WARN, "容器积木是空的", "容器内没有子积木，执行时会空跑或仅做条件等待", it)
             }
         }
 
@@ -220,6 +301,9 @@ object Diagnose {
             else {
                 val prev = seenClean.put(cleaned, name)
                 if (prev != null) add(Level.ERROR, "模块名冲突：$prev / $name", "两者清洗后都变成 $cleaned，会生成同名函数互相覆盖")
+            }
+            if (m.args.isNotBlank() && !isJsIdentifierList(m.args)) {
+                add(Level.ERROR, "模块「$name」参数列表不合法：${m.args}", "参数应为逗号分隔的合法 JS 变量名，例如 title, count")
             }
             if (m.children["body"].isNullOrEmpty()) add(Level.INFO, "模块「$name」是空的", "空模块可以占位，但调用它什么也不做")
         }
@@ -285,5 +369,66 @@ object Diagnose {
     fun blockLabel(block: Block): String {
         val def = Catalog.byType(block.type) ?: return block.type
         return Catalog.cleanName(def)
+    }
+
+    /**
+     * 判断 YOLO 插件是否缺失：
+     *  - 若真机回报了 6.8+ 插件列表但未找到可用的 yolo 条目（或明确为 available = false），即提示缺失。
+     */
+    private fun isYoloPluginMissing(pluginStatusMap: Map<String, com.autojs6.studio.bridge.DevicePluginStatus>): Boolean {
+        if (pluginStatusMap.isEmpty()) return false
+        val matched = pluginStatusMap.values.filter { st ->
+            st.id.equals("yolo", ignoreCase = true) ||
+                st.id.startsWith("yolo", ignoreCase = true) ||
+                st.activePlugins.any { it.contains("yolo", ignoreCase = true) }
+        }
+        return matched.isEmpty() || matched.none { it.available }
+    }
+
+    /**
+     * 剥离 JS 行注释、块注释与单/双/反引号字符串内容（保留换行符），
+     * 避免对注释和字符串内的 `const` 或 `ocr.`/`yolo.` 产生误报。
+     */
+    internal fun stripJsCommentsAndStrings(code: String): String {
+        val sb = StringBuilder(code.length)
+        var i = 0
+        val n = code.length
+        while (i < n) {
+            val ch = code[i]
+            val next = if (i + 1 < n) code[i + 1] else '\u0000'
+            when {
+                ch == '/' && next == '/' -> {
+                    i += 2
+                    while (i < n && code[i] != '\n') i++
+                }
+                ch == '/' && next == '*' -> {
+                    i += 2
+                    while (i + 1 < n && !(code[i] == '*' && code[i + 1] == '/')) {
+                        if (code[i] == '\n') sb.append('\n')
+                        i++
+                    }
+                    i = (i + 2).coerceAtMost(n)
+                }
+                ch == '"' || ch == '\'' || ch == '`' -> {
+                    val q = ch
+                    sb.append(' ')
+                    i++
+                    while (i < n && code[i] != q) {
+                        if (code[i] == '\\' && i + 1 < n) {
+                            i += 2
+                        } else {
+                            if (code[i] == '\n') sb.append('\n')
+                            i++
+                        }
+                    }
+                    if (i < n) i++
+                }
+                else -> {
+                    sb.append(ch)
+                    i++
+                }
+            }
+        }
+        return sb.toString()
     }
 }

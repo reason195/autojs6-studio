@@ -61,7 +61,7 @@ class McpClient(
 
     private val authByUrl = mutableMapOf<String, String>()
 
-    var protocolVersion: String = DEFAULT_PROTOCOL_VERSION
+    @Volatile var protocolVersion: String = DEFAULT_PROTOCOL_VERSION
 
     val currentUrl: String get() = url
     val isReady: Boolean get() = ready
@@ -312,9 +312,11 @@ class McpClient(
 
         // 401 is a token problem, not a network one: say so instead of "no response".
         if (response.status.value == 401) {
-            // 失败响应里的 mcp-session-id 不可信；同时丢弃可能已经绑定旧令牌的会话
-            ready = false
-            sessionId = ""
+            // 仅当 epoch 匹配时才清理会话，避免切设备后的在途 401 误清新设备会话
+            if (epochAtSend < 0L || epochAtSend == epoch) {
+                ready = false
+                sessionId = ""
+            }
             val msg = if (label == "手机 AutoJs6") {
                 "手机拒绝了令牌（401）。请在手机的 AutoJs6 → 插件 → MCP Server → 设置里复制当前的" +
                     "「令牌 / Token」，粘贴到这里的令牌框；令牌在重新配对后会变，旧的一定会被拒。"
@@ -350,14 +352,21 @@ class McpClient(
                 // Read event-by-event and stop as soon as one carries a JSON-RPC payload.
                 readFirstSsePayload(response, target, timeoutMs)
             } else {
-                readBodyCapped(response)
+                withTimeout(timeoutMs) { readBodyCapped(response) }
             }
         } catch (e: BridgeException) {
             throw e
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            throw BridgeException(timeoutMessage(target, timeoutMs), "TIMEOUT")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw BridgeException(timeoutMessage(target, timeoutMs), "TIMEOUT")
+            val isTimeout = e::class.simpleName.orEmpty().contains("Timeout", ignoreCase = true) ||
+                e.message.orEmpty().contains("timeout", ignoreCase = true)
+            if (isTimeout) {
+                throw BridgeException(timeoutMessage(target, timeoutMs), "TIMEOUT")
+            }
+            throw BridgeException("$label 连接中断或读取失败（${redactUrl(target)}）：${e.message ?: e::class.simpleName}", "NETWORK")
         }
         // The payload may arrive with a leading `:` comment frame; SseFrames handles framing.
         val text = if (isSse && body.isNotBlank()) {
@@ -495,7 +504,7 @@ class McpClient(
             ?: throw BridgeException("MCP 响应不是 JSON 对象：${response.toString().take(120)}", "BAD_RESPONSE")
         // M10: a progress notification or a server request read off the SSE stream is not
         // our answer. Say so instead of treating a missing `result` as success.
-        val respId = (obj["id"] as? JsonPrimitive)?.content
+        val respId = (obj["id"] as? JsonPrimitive)?.contentOrNullSafe()
         if (respId != null && respId != id.toString()) {
             throw BridgeException("MCP 响应 id 不匹配（期望 $id，收到 $respId）", "BAD_RESPONSE")
         }
@@ -503,7 +512,8 @@ class McpClient(
             throw BridgeException("收到的是服务端通知而不是结果：${obj["method"] ?: obj.toString().take(80)}", "BAD_RESPONSE")
         }
         (obj["error"] as? JsonObject)?.let { err ->
-            throw BridgeException(err["message"]?.jsonPrimitive?.content ?: err.toString(), "RPC_ERROR")
+            val msg = (err["message"] as? JsonPrimitive)?.contentOrNullSafe() ?: err.toString()
+            throw BridgeException(msg, "RPC_ERROR")
         }
         return obj["result"] ?: JsonPrimitive("")
     }
@@ -533,7 +543,7 @@ class McpClient(
         )
         val obj = res.requireObject("initialize")
         (obj["error"] as? JsonObject)?.let {
-            throw BridgeException(it["message"]?.jsonPrimitive?.content ?: "initialize 失败", "RPC_ERROR")
+            throw BridgeException((it["message"] as? JsonPrimitive)?.contentOrNullSafe() ?: "initialize 失败", "RPC_ERROR")
         }
         val result = obj["result"]
         // 服务端可能降级/升级到它支持的版本；只有形如 YYYY-MM-DD 的值才可信
@@ -572,19 +582,20 @@ class McpClient(
         val contents = (result["content"] as? JsonArray)?.mapNotNull { el ->
             val c = el as? JsonObject ?: return@mapNotNull null
             McpContent(
-                type = c["type"]?.jsonPrimitive?.content ?: "",
-                text = c["text"]?.jsonPrimitive?.contentOrNullSafe(),
-                data = c["data"]?.jsonPrimitive?.contentOrNullSafe(),
-                mimeType = c["mimeType"]?.jsonPrimitive?.contentOrNullSafe()
+                type = (c["type"] as? JsonPrimitive)?.contentOrNullSafe() ?: "",
+                text = (c["text"] as? JsonPrimitive)?.contentOrNullSafe(),
+                data = (c["data"] as? JsonPrimitive)?.contentOrNullSafe(),
+                mimeType = (c["mimeType"] as? JsonPrimitive)?.contentOrNullSafe()
             )
         }.orEmpty()
 
+        val structured = result["structuredContent"] as? JsonObject
         val text = contents.mapNotNull { it.text }.joinToString("\n")
-        val isError = (result["isError"] as? JsonPrimitive)?.content?.toBoolean() ?: false
+        val isError = (result["isError"] as? JsonPrimitive)?.contentOrNullSafe()?.toBoolean() ?: false
         // Protocol-level failures arrive as tool errors (pairing window, rate limit,
         // bad argument). Turning them into BridgeException gives the UI an actionable code.
         if (isError) throw classifyToolError(name, text)
-        return McpToolResult(text = text, content = contents, isError = false)
+        return McpToolResult(text = text, content = contents, isError = false, structuredContent = structured)
     }
 
     suspend fun listTools(timeoutMs: Long = 15_000, cursor: String? = null): JsonElement {
@@ -621,20 +632,61 @@ class McpClient(
         val build = root["build"] as? JsonObject
         val host = root["host"] as? JsonObject
         val acc = root["accessibility"] as? JsonObject
-        val plugins = root["plugins"] as? JsonObject
-        val families = plugins?.get("families") as? JsonArray
+        val pluginsObj = root["plugins"] as? JsonObject
+        val families = pluginsObj?.get("families") as? JsonArray
+        val parsedPlugins = mutableListOf<DevicePluginStatus>()
 
         val pluginNames = families?.mapNotNull { fam ->
             val f = fam as? JsonObject ?: return@mapNotNull null
+            val famId = f.text("id")
+            val famName = f.text("name").ifBlank { famId }
+            val famStatus = f.text("status")
+            val famHint = f.text("hint")
             val list = f["plugins"] as? JsonArray
             val enabled = list?.mapNotNull { p ->
                 val po = p as? JsonObject ?: return@mapNotNull null
-                if (po["enabled"]?.jsonPrimitive?.content == "true") {
-                    po.text("packageName").substringAfterLast('.')
+                if ((po["enabled"] as? JsonPrimitive)?.contentOrNullSafe() == "true") {
+                    val pkgTail = po.text("packageName").substringAfterLast('.')
+                    val ver = po.text("versionName")
+                    val entry = if (ver.isNotBlank()) "$pkgTail $ver".trim() else pkgTail
+                    entry.takeIf { it.isNotBlank() }
                 } else null
             }.orEmpty()
-            if (enabled.isEmpty()) null else f.text("id") + "(" + enabled.size + ")"
+            if (famId.isNotBlank()) {
+                val isAvail = famStatus == "available" ||
+                    (famStatus != "incompatible" && famStatus != "error" && famStatus != "not_installed" && famStatus != "disabled" && enabled.isNotEmpty())
+                parsedPlugins += DevicePluginStatus(
+                    id = famId,
+                    name = famName,
+                    available = isAvail,
+                    activePlugins = enabled,
+                    hint = famHint
+                )
+            }
+            if (enabled.isEmpty()) null else famId + "(" + enabled.size + ")"
         }.orEmpty()
+
+        val pluginTools = (root["pluginTools"] as? JsonObject)?.get("plugins") as? JsonArray
+        pluginTools?.forEach { item ->
+            val po = item as? JsonObject ?: return@forEach
+            val pkgName = po.text("packageName")
+            val rawShort = po.text("shortName").ifBlank { pkgName.substringAfterLast('.') }
+            val normalizedId = if (pkgName.contains(".yolo.", ignoreCase = true) || rawShort.contains("yolo", ignoreCase = true)) {
+                "yolo"
+            } else {
+                rawShort
+            }
+            val status = po.text("status")
+            if (normalizedId.isNotBlank() && parsedPlugins.none { it.id.equals(normalizedId, ignoreCase = true) }) {
+                parsedPlugins += DevicePluginStatus(
+                    id = normalizedId,
+                    name = rawShort.ifBlank { normalizedId }.uppercase(),
+                    available = status == "available",
+                    activePlugins = listOfNotNull(pkgName.takeIf { it.isNotBlank() }),
+                    hint = po.text("trust")
+                )
+            }
+        }
 
         return DeviceInfo(
             manufacturer = build?.text("manufacturer")?.ifEmpty { build.text("brand") }
@@ -648,8 +700,9 @@ class McpClient(
             pluginId = host?.text("packageName") ?: root.text("pluginId"),
             process = host?.text("processName") ?: root.text("process"),
             time = root.text("time"),
-            accessibilityReady = acc?.get("operational")?.jsonPrimitive?.content == "true",
-            batteryPercent = (root["battery"] as? JsonObject)?.text("percent").orEmpty()
+            accessibilityReady = (acc?.get("operational") as? JsonPrimitive)?.contentOrNullSafe() == "true",
+            batteryPercent = (root["battery"] as? JsonObject)?.text("percent").orEmpty(),
+            plugins = parsedPlugins
         )
     }
     suspend fun runScript(source: String, name: String): String {
@@ -710,6 +763,41 @@ class McpClient(
             ?: throw BridgeException("ui_dump 返回内容不是合法 JSON", "BAD_RESPONSE")
     }
 
+    /**
+     * 增强采集：先拉取 `ui_dump(visibleOnly=true, maxNodes=400, maxDepth=32)` 保留完整层级树
+     *（用于计算 `compass("pN")` 父级可点击容器与子级可点击关系），再容错补充拉取
+     * `ui_find(descMatches=".+")` 和 `ui_find(textMatches=".+")`，把因 400 节点上限截断
+     * 或父容器 `visibleToUser=false` 被跳过子树而遗漏的节点补齐到 `supplementNodes`。
+     */
+    suspend fun uiDumpSupplemented(
+        maxNodes: Int = 400,
+        maxDepth: Int = 32,
+        timeoutMs: Long = 15_000,
+        visibleOnly: Boolean = true
+    ): JsonObject {
+        val base = uiDumpJson(maxNodes = maxNodes, maxDepth = maxDepth, timeoutMs = timeoutMs, visibleOnly = visibleOnly)
+        val extra = mutableListOf<JsonElement>()
+        val findTimeout = minOf(timeoutMs, 8_000L)
+        // 容错补充：即使旧版 MCP 插件或临时超时也不影响主 dump 结果（透传 CancellationException）
+        try {
+            val descRes = uiFind(buildJsonObject { put("descMatches", ".+") }, limit = 100, timeoutMs = findTimeout)
+            extra += parseNodes(descRes.nodesJson)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { }
+        try {
+            val textRes = uiFind(buildJsonObject { put("textMatches", ".+") }, limit = 100, timeoutMs = findTimeout)
+            extra += parseNodes(textRes.nodesJson)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) { }
+        if (extra.isEmpty()) return base
+        val merged = LinkedHashMap<String, JsonElement>(base.size + 1)
+        merged.putAll(base)
+        merged["supplementNodes"] = JsonArray(extra)
+        return JsonObject(merged)
+    }
+
     suspend fun uiDumpText(maxNodes: Int = 120, maxDepth: Int = 20): String =
         callTool("ui_dump", buildJsonObject {
             put("format", "text")
@@ -717,17 +805,18 @@ class McpClient(
             put("maxDepth", maxDepth)
         }).text
 
-    suspend fun uiFind(selector: JsonObject, limit: Int = 20): UiFindResult {
+    suspend fun uiFind(selector: JsonObject, limit: Int = 20, timeoutMs: Long = 15_000): UiFindResult {
         val r = callTool("ui_find", buildJsonObject {
             put("selector", selector)
             put("limit", limit)
-        })
-        val o = runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
+        }, timeoutMs)
+        val o = r.structuredContent
+            ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
             ?: return UiFindResult(0, 0, false, r.text)
         return UiFindResult(
-            count = o["count"]?.jsonPrimitive?.intOrNull ?: 0,
-            returned = o["returned"]?.jsonPrimitive?.intOrNull ?: 0,
-            truncated = o["truncated"]?.jsonPrimitive?.content?.toBoolean() ?: false,
+            count = (o["count"] as? JsonPrimitive)?.intOrNull ?: 0,
+            returned = (o["returned"] as? JsonPrimitive)?.intOrNull ?: 0,
+            truncated = (o["truncated"] as? JsonPrimitive)?.contentOrNullSafe()?.toBoolean() ?: false,
             nodesJson = o["nodes"]?.toString() ?: "[]"
         )
     }
@@ -737,10 +826,14 @@ class McpClient(
 
     suspend fun currentWindow(timeoutMs: Long = 15_000): WindowInfo {
         val r = callTool("ui_current_window", timeoutMs = timeoutMs)
-        val o = runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull() ?: return WindowInfo()
+        val o = r.structuredContent
+            ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
+            ?: return WindowInfo()
         return WindowInfo(
-            packageName = o["packageName"]?.jsonPrimitive?.contentOrNullSafe() ?: o["package"]?.jsonPrimitive?.contentOrNullSafe().orEmpty(),
-            activityName = o["activityName"]?.jsonPrimitive?.contentOrNullSafe() ?: o["activity"]?.jsonPrimitive?.contentOrNullSafe().orEmpty()
+            packageName = (o["packageName"] as? JsonPrimitive)?.contentOrNullSafe()
+                ?: (o["package"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty(),
+            activityName = (o["activityName"] as? JsonPrimitive)?.contentOrNullSafe()
+                ?: (o["activity"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
         )
     }
 
@@ -904,6 +997,173 @@ class McpClient(
     }
 
     suspend fun shellExec(cmd: String): String = callTool("shell_exec", buildJsonObject { put("cmd", cmd) }).text
+
+    /** 调用 device_ensure_accessibility 一键请求手机开启无障碍服务。 */
+    suspend fun ensureAccessibility(timeoutMs: Long = 15_000): McpToolResult =
+        callTool("device_ensure_accessibility", buildJsonObject { }, timeoutMs)
+
+    /** 调用 6.8.x OCR 插件识别当前屏幕文字。 */
+    suspend fun ocrRecognize(engine: String = "auto", timeoutMs: Long = 65_000): String {
+        val safeEngine = engine.trim().takeIf { it in setOf("auto", "mlkit", "paddle", "rapid") } ?: "auto"
+        val toolTimeout = (timeoutMs - 5_000L).coerceIn(5_000L, 300_000L)
+        return callTool("ocr_recognize", buildJsonObject {
+            put("image", "screen")
+            put("engine", safeEngine)
+            put("timeoutMs", toolTimeout)
+        }, timeoutMs).text
+    }
+
+    /** 调用 YOLO 插件检测当前屏幕目标，优先返回 structuredContent，兼容纯文本行格式封装为 rawText。 */
+    suspend fun yoloDetect(model: String = "models/yolo11n", confidence: Double = 0.25, timeoutMs: Long = 35_000): JsonObject {
+        val safeModel = model.trim()
+        if (safeModel.isEmpty()) throw BridgeException("YOLO 模型目录不能为空（例如 models/yolo11n）", "INVALID_ARGUMENTS")
+        val safeConf = (if (confidence.isFinite()) confidence else 0.25).coerceIn(0.0, 1.0)
+        val r = callTool("yolo_detect", buildJsonObject {
+            put("image", "screen")
+            put("model", safeModel)
+            put("confidence", safeConf)
+            put("maxDetections", 20)
+        }, timeoutMs)
+        return r.structuredContent
+            ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
+            ?: buildJsonObject { put("rawText", r.text) }
+    }
+
+    /** 调用 OpenCV 插件在当前屏幕上查找指定颜色。 */
+    suspend fun opencvFindColor(color: String, threshold: Int = 16, timeoutMs: Long = 15_000): JsonObject {
+        val safeColor = color.trim().ifEmpty { throw BridgeException("颜色值不能为空", "INVALID_ARGUMENTS") }
+        val r = callTool("opencv_find_color", buildJsonObject {
+            put("image", "screen")
+            put("color", safeColor)
+            put("threshold", threshold.coerceIn(0, 255))
+        }, timeoutMs)
+        return r.structuredContent
+            ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
+            ?: buildJsonObject { put("rawText", r.text) }
+    }
+
+    /** 列出 AutoJs6 工作区文件/目录（files_list）。 */
+    suspend fun filesList(path: String = "", recursive: Boolean = false, timeoutMs: Long = 15_000): List<DeviceScriptEntry> {
+        val r = callTool("files_list", buildJsonObject {
+            if (path.isNotBlank()) put("path", path)
+            put("recursive", recursive)
+            put("maxEntries", 200)
+        }, timeoutMs)
+        val root = r.structuredContent
+            ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
+            ?: return emptyList()
+        val arr = (root["entries"] as? JsonArray) ?: (root["files"] as? JsonArray) ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val p = (o["path"] as? JsonPrimitive)?.contentOrNullSafe()
+                ?: (o["name"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
+            if (p.isBlank()) return@mapNotNull null
+            val name = (o["name"] as? JsonPrimitive)?.contentOrNullSafe()?.takeIf { it.isNotBlank() }
+                ?: p.substringAfterLast('/')
+            val isDir = (o["isDirectory"] as? JsonPrimitive)?.contentOrNullSafe() == "true" ||
+                (o["isDir"] as? JsonPrimitive)?.contentOrNullSafe() == "true" ||
+                (o["type"] as? JsonPrimitive)?.contentOrNullSafe() == "directory"
+            val size = (o["size"] as? JsonPrimitive)?.contentOrNullSafe()?.toLongOrNull() ?: 0L
+            DeviceScriptEntry(name = name, path = p, isDir = isDir, size = size)
+        }
+    }
+
+    /** 写入文本文件到手机 AutoJs6 工作区（files_write）。 */
+    suspend fun filesWrite(path: String, content: String, overwrite: Boolean = true, timeoutMs: Long = 15_000): String {
+        val clean = path.trim()
+        if (clean.isEmpty() || clean.startsWith("/") || clean.contains('\\') || clean.split('/').any { it == ".." || it.isEmpty() }) {
+            throw BridgeException("无效的工作区相对路径：$path", "INVALID_ARGUMENTS")
+        }
+        return callTool("files_write", buildJsonObject {
+            put("path", clean)
+            put("content", content)
+            put("overwrite", overwrite)
+            put("createDirs", true)
+        }, timeoutMs).text
+    }
+
+    /** 运行手机 AutoJs6 工作区已有脚本文件（script_run_file）。 */
+    suspend fun scriptRunFile(path: String, timeoutMs: Long = 70_000): String {
+        val toolTimeout = (timeoutMs - 5_000L).coerceIn(5_000L, 300_000L)
+        return callTool("script_run_file", buildJsonObject {
+            put("path", path)
+            put("captureConsole", true)
+            put("timeoutMs", toolTimeout)
+        }, timeoutMs).text
+    }
+
+    /** 列出手机侧已注册脚本目录（script_catalog）。 */
+    suspend fun scriptCatalog(query: String = "", timeoutMs: Long = 15_000): List<Pair<String, String>> {
+        val r = callTool("script_catalog", buildJsonObject {
+            val q = query.trim().take(256)
+            if (q.isNotEmpty()) put("query", q)
+            put("limit", 50)
+        }, timeoutMs)
+        val root = r.structuredContent
+            ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
+            ?: return emptyList()
+        val arr = (root["scripts"] as? JsonArray) ?: (root["items"] as? JsonArray) ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = (o["name"] as? JsonPrimitive)?.contentOrNullSafe()
+                ?: (o["id"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
+            val desc = (o["description"] as? JsonPrimitive)?.contentOrNullSafe()
+                ?: (o["path"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
+            if (name.isBlank()) null else name to desc
+        }
+    }
+
+    /** 读取 MCP 服务端暴露的静态资源列表（resources/list，如 AutoJs6 离线文档目录）。 */
+    suspend fun listResources(timeoutMs: Long = 12_000, cursor: String? = null): List<McpResourceItem> {
+        ensureReady()
+        val res = rpc("resources/list", buildJsonObject {
+            if (!cursor.isNullOrBlank()) put("cursor", cursor)
+        }, timeoutMs).requireObject("resources/list")
+        val arr = res["resources"] as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val uri = (o["uri"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
+            if (uri.isBlank()) return@mapNotNull null
+            McpResourceItem(
+                uri = uri,
+                name = (o["name"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty().ifBlank { uri },
+                description = (o["description"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty(),
+                mimeType = (o["mimeType"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
+            )
+        }
+    }
+
+    /** 读取 MCP 资源模板列表（resources/templates/list，如 `autojs6://docs/{+path}`）。 */
+    suspend fun listResourceTemplates(timeoutMs: Long = 12_000, cursor: String? = null): List<McpResourceItem> {
+        ensureReady()
+        val res = rpc("resources/templates/list", buildJsonObject {
+            if (!cursor.isNullOrBlank()) put("cursor", cursor)
+        }, timeoutMs).requireObject("resources/templates/list")
+        val arr = res["resourceTemplates"] as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val uri = (o["uriTemplate"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
+            if (uri.isBlank()) return@mapNotNull null
+            McpResourceItem(
+                uri = uri,
+                name = (o["name"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty().ifBlank { uri },
+                description = (o["description"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty(),
+                mimeType = (o["mimeType"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
+            )
+        }
+    }
+
+    /** 读取指定 URI 的 MCP 资源正文（resources/read，如 `autojs6://docs/yolo.html`）。 */
+    suspend fun readResource(uri: String, timeoutMs: Long = 15_000): String {
+        val cleanUri = uri.trim()
+        if (cleanUri.isEmpty()) throw BridgeException("资源 URI 不能为空", "INVALID_ARGUMENTS")
+        ensureReady()
+        val res = rpc("resources/read", buildJsonObject { put("uri", cleanUri) }, timeoutMs).requireObject("resources/read")
+        val contents = res["contents"] as? JsonArray ?: return ""
+        return contents.mapNotNull { el ->
+            (el as? JsonObject)?.get("text")?.let { (it as? JsonPrimitive)?.contentOrNullSafe() }
+        }.joinToString("\n\n")
+    }
 }
 
 /**

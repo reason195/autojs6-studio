@@ -59,7 +59,8 @@ class GeneratedSyntaxTest {
             "id", "className", "bounds", "exists", "findOne", "parent", "child", "string", "json",
             "get", "put", "create", "read", "write", "append", "ensureDir", "launchPackage",
             "openUrl", "kill", "keepScreenOn", "vibrate", "requestScreenCapture", "captureScreen",
-            "save", "recognizeText", "findImage", "start", "shutDownAll", "show", "hide", "clear",
+            "save", "recycle", "path", "load", "recognizeText", "mode", "findImage", "findColor", "findMultiColors", "detect",
+            "spacingText", "start", "shutDownAll", "show", "hide", "clear",
             "log", "info", "warn", "error", "close", "length", "statusCode", "body", "forEach"
         )) {
             ScriptableObject.putProperty(o, name, fn)
@@ -75,10 +76,10 @@ class GeneratedSyntaxTest {
     private fun installPermissiveGlobals(cx: Context, scope: ScriptableObject) {
         val proxy = chainable()
         val globals = arrayOf(
-            "auto", "console", "device", "app", "images", "ocr", "files", "storages", "http",
+            "auto", "console", "device", "app", "images", "ocr", "barcode", "pangu", "yolo", "files", "storages", "http",
             "threads", "engines", "text", "desc", "id", "className", "textContains",
             "descContains", "textMatches", "descMatches", "idMatches", "classNameMatches",
-            "shell", "gesture", "press", "KeyCode", "click", "longClick", "swipe", "back", "home", "recents", "exit",
+            "shell", "gesture", "press", "KeyCode", "click", "longClick", "swipe", "back", "home", "recents", "notifications", "exit",
             "toast", "log", "sleep", "currentPackage", "currentActivity", "waitForPackage",
             "waitForActivity", "setClip", "getClip", "doTask", "task", "t0", "setTimeout",
             "clearTimeout", "setInterval"

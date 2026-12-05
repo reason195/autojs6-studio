@@ -487,6 +487,54 @@ class StudioState(
     /** 解析成可点击列表的界面节点（text/desc/id/bounds），点一行 = 真机点击 + 记一步。 */
     var stepLayoutNodes by mutableStateOf<List<LayoutNode>>(emptyList())
         internal set
+    /** 全量布局范围节点（含无文案容器），用于「布局范围分析」一格一格叠加绘制。 */
+    var stepAllBoundsNodes by mutableStateOf<List<LayoutNode>>(emptyList())
+        internal set
+    /** 识别页面时同步抓取的真机截屏（Base64 JPEG），作为布局范围分析底图。 */
+    var stepScreenshotBase64 by mutableStateOf<String?>(null)
+        internal set
+    var stepScreenWidth by mutableStateOf(1080)
+        internal set
+    var stepScreenHeight by mutableStateOf(2376)
+        internal set
+    /** 6.8.1 新增：分步布局范围调用 ui_explain_selector 后的真机诊断说明。 */
+    var stepExplainResult by mutableStateOf("")
+        internal set
+    /** 6.8.1 新增：控件拾取器独立的真机选择器诊断说明与状态（避免与分步搭建串味）。 */
+    var pickerExplainResult by mutableStateOf("")
+        internal set
+    var pickerExplainBusy by mutableStateOf(false)
+        internal set
+    /** 6.8.1 新增：阶段 2/3 YOLO 视觉辅助检测状态。 */
+    var stepYoloBusy by mutableStateOf(false)
+        internal set
+    var stepYoloModelDir by mutableStateOf("models/yolo11n")
+        internal set
+    /** 6.8.1 新增：连接页一键开启无障碍的进行中状态。 */
+    var accessibilityFixBusy by mutableStateOf(false)
+        internal set
+    /** 设备端工作区脚本浏览器状态（files_list / script_catalog / files_read / files_write / script_run_file）。 */
+    var deviceScriptsDialogOpen by mutableStateOf(false)
+        internal set
+    var deviceScriptsLoading by mutableStateOf(false)
+        internal set
+    var deviceScripts by mutableStateOf<List<com.autojs6.studio.bridge.DeviceScriptEntry>>(emptyList())
+        internal set
+    var deviceScriptsStatus by mutableStateOf("")
+        internal set
+    var devicePushPath by mutableStateOf("")
+        internal set
+    /** 离线文档 MCP Resource (`autojs6://docs/{+path}`) 检索与阅读状态。 */
+    var deviceDocsQuery by mutableStateOf("uiSelectorType")
+        internal set
+    var deviceDocsLoading by mutableStateOf(false)
+        internal set
+    var deviceDocsList by mutableStateOf<List<com.autojs6.studio.bridge.McpResourceItem>>(emptyList())
+        internal set
+    var deviceDocContent by mutableStateOf("")
+        internal set
+    var deviceDocStatus by mutableStateOf("")
+        internal set
     /** 从 ProxyPin 抓包筛出的「当前页面深链」候选；点一个会作为「打开深链」积木插入脚本。 */
     var stepDeepLinks by mutableStateOf<List<String>>(emptyList())
         internal set
@@ -579,8 +627,9 @@ class StudioState(
 
         val defaultUrl = com.autojs6.studio.config.AppConfig.defaultUrl
         val projectUrl = repo.current.bridge.url
+        val savedUrl = savedBridge?.first?.takeIf { it.isNotBlank() }
         bridgeUrl = when {
-            !savedBridge?.first.isNullOrBlank() -> savedBridge!!.first
+            savedUrl != null -> savedUrl
             projectUrl.isNotBlank() && projectUrl != defaultUrl -> projectUrl
             // 兼容旧版本：若尚未有独立桥接配置文件且仅记住了一台设备令牌，优先恢复该设备地址
             rememberToken && bridge.authMap().size == 1 -> bridge.authMap().keys.first()
@@ -748,6 +797,15 @@ class StudioState(
         mobileSheet = MobileSheet.DEVICE
     }
 
+    /** 进入分步搭建前校验阶段：若无已录步骤且停留在空审查页或空会话，自动归位到阶段 0（目标 App），避免一打开就落在「⑤ 审查生成」。 */
+    private fun normalizeStepStageOnEnter() {
+        val noData = stepEntries.isEmpty() && stepAllBoundsNodes.isEmpty() && stepLayoutNodes.isEmpty()
+        if (noData || (stepWizardStage == 4 && stepEntries.isEmpty())) {
+            stepWizardStage = if (stepAllBoundsNodes.isNotEmpty() || stepLayoutNodes.isNotEmpty()) 2 else 0
+            if (stepStatus.startsWith("已跳过可选阶段")) stepStatus = ""
+        }
+    }
+
     /** 快速开始 → 真机入口：已连接直接进「分步搭建」，未连接才落到连接页。
      *  手机端落在「引导生成」独立分栏（PANE 分栏已不含真机页签）；宽屏落在右侧真机面板。 */
     fun openDeviceGuide() {
@@ -758,6 +816,7 @@ class StudioState(
         // 手机端：直接切「引导生成」分栏（DevicePane），不再走「面板」分栏——
         // 「面板」页签里没有真机项，pane 停在 DEVICE 会让内容与页签脱节（旧残留）。
         mobileSheet = MobileSheet.DEVICE
+        if (deviceTab == "guide") normalizeStepStageOnEnter()
         // 已连接时直接进入全屏搭建；未连接仍先落到连接页，连上后再点「分步搭建」进入。
         stepFullscreen = deviceTab == "guide"
     }
@@ -768,10 +827,11 @@ class StudioState(
         pane = Pane.DEVICE
         mobileSheet = MobileSheet.DEVICE
         deviceTab = "guide"
+        normalizeStepStageOnEnter()
         stepFullscreen = true
     }
 
-    /** 退出全屏，回到正常布局的「分步搭建」子标签。 */
+    /** 退出全屏，回到真机子标签（仍保持当前子标签，方便嵌入浏览或切到连接/工具）。 */
     fun exitStepFullscreen() {
         stepFullscreen = false
     }
@@ -799,7 +859,8 @@ class StudioState(
             msg.contains("空的") || msg.contains("请先") || msg.contains("不能") ||
             msg.contains("不可撤销")
         val duration = if (important) 3500L else 1800L
-        scope.launch {
+        toastJob?.cancel()
+        toastJob = scope.launch {
             delay(duration)
             if (toastText.value == msg) toastText.value = null
         }
@@ -837,7 +898,7 @@ class StudioState(
         diagJob?.cancel()
         diagJob = scope.launch {
             delay(200)
-            issues = Diagnose.scan(repo.current) + Diagnose.fromRun(lastRun)
+            issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
         }
     }
 
@@ -903,8 +964,16 @@ class StudioState(
     var proxyPinImportText by mutableStateOf("")
     internal var pickerJob: Job? = null
     internal var auditJob: Job? = null
-    /** 单步助手（识别/点击/深链/OCR/布局）的当前任务；关闭面板时必须取消，避免后台继续操作真机。 */
+    internal var connectJob: Job? = null
+    internal var connectSeq: Long = 0L
+    internal var toastJob: Job? = null
+    internal var explainJob: Job? = null
+    internal var deviceScriptsJob: Job? = null
+    internal var deviceDocsIndexJob: Job? = null
+    internal var deviceDocReadJob: Job? = null
+    /** 单步助手（识别/点击/深链/OCR/布局/YOLO）的当前任务与代次；关闭面板时必须取消。 */
     internal var stepperJob: Job? = null
+    internal var stepperToken: Long = 0L
     internal val effectiveMcpTransport: McpTransport
         get() = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
             McpTransport.HTTP_JSONRPC
@@ -914,8 +983,28 @@ class StudioState(
     val platformRef: Platform get() = platform
 }
 
-/** 单步助手的协程统一出入口：新任务先取消上一个，保证关闭面板能真正停手。 */
+/** 取消在途单步助手任务并安全复位状态锁（递增代次，阻止旧协程 finally 误解新任务锁）。 */
+internal fun StudioState.cancelStepper() {
+    stepperToken++
+    stepperJob?.cancel()
+    stepperJob = null
+    stepBusy = false
+    stepYoloBusy = false
+    stepWaitInProgress = false
+}
+
+/** 单步助手的协程统一出入口：新任务先取消上一个，保证关闭面板能真正停手且旧任务 finally 不踩踏新任务锁。 */
 internal fun StudioState.launchStepper(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+    stepperToken++
     stepperJob?.cancel()
     stepperJob = scope.launch(block = block)
+}
+
+/** 协程安全的 runCatching：始终透传 CancellationException，避免取消失效或旧任务写回脏状态。 */
+internal inline fun <T> runSuspendCatching(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: Throwable) {
+    Result.failure(e)
 }
