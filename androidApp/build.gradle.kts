@@ -27,7 +27,7 @@ android {
         minSdk = 26
         targetSdk = 35
         // versionCode 必须随 versionName 一起涨，否则覆盖安装会被系统当成同一版。
-        versionCode = 6
+        versionCode = 7
         versionName = providers.gradleProperty("a6studio.version").get()
         // 悬浮条服务生命周期用 instrumentation 测试锁住（权限授予/撤销、addView 失败）。
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
