@@ -49,6 +49,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.autojs6.studio.diagnose.DiagSummary
+import com.autojs6.studio.diagnose.Diagnose
+import com.autojs6.studio.diagnose.Issue
 import com.autojs6.studio.diagnose.Level
 import com.autojs6.studio.store.ProjectRepo
 import com.autojs6.studio.catalog.Catalog
@@ -199,8 +202,11 @@ fun TestPane(state: StudioState, modifier: Modifier = Modifier) {
 @Composable
 fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean = false) {
     val issues = state.issues
-    val errors = issues.count { it.level == Level.ERROR }
-    val warns = issues.count { it.level == Level.WARN }
+    val summary = remember(issues) { Diagnose.summarize(issues) }
+    var onlyFixable by remember { mutableStateOf(false) }
+    val shownIssues = remember(issues, onlyFixable) {
+        if (onlyFixable) issues.filter { it.canAutoFix } else issues
+    }
 
     Column(modifier) {
         Row(
@@ -208,19 +214,28 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (beginner) "这里会告诉你哪里可能跑不通" else "静态诊断 + 运行后诊断",
+                if (beginner) "脚本健康检查" else "静态诊断 + 运行后诊断",
                 fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.textDim
             )
             Spacer(Modifier.weight(1f))
             Badge(
-                if (errors > 0) "$errors 错误 · $warns 警告" else if (warns > 0) "$warns 警告" else "无问题",
-                if (errors > 0) BadgeKind.ERR else if (warns > 0) BadgeKind.WARN else BadgeKind.OK
+                if (summary.errors > 0) "${summary.errors} 错误 · ${summary.warns} 建议"
+                else if (summary.warns > 0) "${summary.warns} 建议"
+                else "健康",
+                if (summary.errors > 0) BadgeKind.ERR else if (summary.warns > 0) BadgeKind.WARN else BadgeKind.OK
             )
         }
+        DiagHealthSummaryCard(
+            summary = summary,
+            onlyFixable = onlyFixable,
+            onToggleFilter = { onlyFixable = it },
+            onFixAll = { state.applyAllDiagAutoFixes() },
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        )
         LazyColumn(
             Modifier.weight(1f).padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp)
         ) {
             if (issues.isEmpty()) {
                 item {
@@ -235,68 +250,198 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                         SmallButton("切到运行页", primary = true) { state.showPane(Pane.RUN) }
                     }
                 }
-            }
-            if (issues.isNotEmpty()) {
+            } else if (shownIssues.isEmpty()) {
                 item {
-                    Text(
-                        "点击带「→」的条目可直达对应积木",
-                        fontSize = 11.sp, color = P.textDim,
-                        modifier = Modifier.padding(bottom = 2.dp)
+                    EmptyStateCard(
+                        title = "暂无可一键修复的问题",
+                        subtitle = "剩下的问题需要按提示手动调整对应积木，点击「全部」即可查看。"
+                    ) {
+                        SmallButton("查看全部 (${issues.size})") { onlyFixable = false }
+                    }
+                }
+            } else {
+                items(count = shownIssues.size) { i ->
+                    val issue = shownIssues[i]
+                    DiagIssueCard(
+                        issue = issue,
+                        beginner = beginner,
+                        onLocate = { blockId ->
+                            state.repo.scopeOfBlock(blockId)?.let { targetScope ->
+                                if (state.repo.currentScope != targetScope) state.repo.setScope(targetScope)
+                            }
+                            state.repo.select(blockId)
+                            state.mobileSheet = com.autojs6.studio.ui.MobileSheet.CANVAS
+                            state.toast("已跳到对应积木，改完可切回「工作台 → 诊断」复查")
+                        },
+                        onQuickFix = { state.applyDiagQuickFix(issue) }
                     )
                 }
             }
-            items(count = issues.size) { i ->
-                val issue = issues[i]
-                val color = when (issue.level) {
-                    Level.ERROR -> P.err
-                    Level.WARN -> P.warn
-                    Level.INFO -> P.info
+        }
+    }
+}
+
+@Composable
+private fun DiagHealthSummaryCard(
+    summary: DiagSummary,
+    onlyFixable: Boolean,
+    onToggleFilter: (Boolean) -> Unit,
+    onFixAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accentColor = when {
+        summary.errors > 0 -> P.err
+        summary.warns > 0 -> P.warn
+        else -> P.ok
+    }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(accentColor.copy(alpha = 0.08f))
+            .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    if (summary.healthy) "✓ 通过 · 脚本状态良好" else "健康检查：${summary.headline}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = P.text
+                )
+                Text(
+                    when {
+                        summary.fixable > 0 -> "共 ${summary.fixable} 项支持一键自动修好，修复前会自动保留撤销记录。"
+                        summary.total > 0 -> "点击下方问题卡片的「定位积木 →」可直接跳到画布修改。"
+                        else -> "未检测到阻断错误或隐患，可以放心运行。"
+                    },
+                    fontSize = 11.sp,
+                    color = P.textDim
+                )
+            }
+            if (summary.fixable > 0) {
+                SmallButton(
+                    label = "✨ 一键修复全部 (${summary.fixable})",
+                    primary = true,
+                    onClick = onFixAll
+                )
+            }
+        }
+        if (summary.total > 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DiagFilterChip(
+                    text = "全部 (${summary.total})",
+                    selected = !onlyFixable,
+                    onClick = { onToggleFilter(false) }
+                )
+                DiagFilterChip(
+                    text = "仅可修复 (${summary.fixable})",
+                    selected = onlyFixable,
+                    onClick = { onToggleFilter(true) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagFilterChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val bg = if (selected) P.accent.copy(alpha = 0.16f) else P.panelAlt
+    val border = if (selected) P.accent.copy(alpha = 0.5f) else P.border
+    val fg = if (selected) P.accent else P.textDim
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = fg,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
+private fun DiagIssueCard(
+    issue: Issue,
+    beginner: Boolean,
+    onLocate: (String) -> Unit,
+    onQuickFix: () -> Unit
+) {
+    val color = when (issue.level) {
+        Level.ERROR -> P.err
+        Level.WARN -> P.warn
+        Level.INFO -> P.info
+    }
+    val levelLabel = when (issue.level) {
+        Level.ERROR -> "错误"
+        Level.WARN -> "建议"
+        Level.INFO -> "提示"
+    }
+    val titleText = if (beginner) BeginnerCopy.issueTitle(issue.title) else issue.title
+    val detailText = when {
+        beginner -> BeginnerCopy.issueHint(issue.title, issue.plainReason.ifBlank { issue.hint })
+        issue.plainReason.isNotBlank() && issue.hint.isNotBlank() -> "${issue.plainReason}\n${issue.hint}"
+        issue.plainReason.isNotBlank() -> issue.plainReason
+        else -> issue.hint
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(color.copy(alpha = 0.08f))
+            .border(1.dp, color.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+            .then(if (issue.blockId != null) Modifier.clickable { onLocate(issue.blockId) } else Modifier)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                levelLabel,
+                fontSize = 10.sp,
+                color = color,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(color.copy(alpha = 0.14f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(titleText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                if (detailText.isNotBlank()) {
+                    Text(detailText, fontSize = 11.sp, color = P.textDim, lineHeight = 16.sp)
                 }
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(color.copy(alpha = 0.08f))
-                        .clickable {
-                            issue.blockId?.let { id ->
-                                state.repo.scopeOfBlock(id)?.let { targetScope ->
-                                    if (state.repo.currentScope != targetScope) state.repo.setScope(targetScope)
-                                }
-                                state.repo.select(id)
-                                state.mobileSheet = com.autojs6.studio.ui.MobileSheet.CANVAS
-                                state.toast("已跳到对应积木，改完可切回「工作台 → 诊断」复查")
-                            }
-                        }
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Text(
-                        when (issue.level) {
-                            Level.ERROR -> "错误"
-                            Level.WARN -> "警告"
-                            Level.INFO -> "提示"
-                        },
-                        fontSize = 10.sp,
-                        color = color,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.width(34.dp)
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            if (beginner) BeginnerCopy.issueTitle(issue.title) else issue.title,
-                            fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.text
-                        )
-                        if (issue.hint.isNotEmpty()) {
-                            Text(
-                                if (beginner) BeginnerCopy.issueHint(issue.title, issue.hint) else issue.hint,
-                                fontSize = 11.sp, color = P.textDim, lineHeight = 16.sp
-                            )
-                        }
-                        if (issue.loc.isNotEmpty()) Text(issue.loc, fontSize = 10.sp, color = P.textDim.copy(alpha = 0.65f))
-                    }
-                    if (issue.blockId != null) {
-                        Spacer(Modifier.width(6.dp))
-                        Text("→", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = P.accent)
-                    }
+                if (issue.loc.isNotBlank()) {
+                    Text(issue.loc, fontSize = 10.sp, color = P.textDim.copy(alpha = 0.7f))
+                }
+            }
+        }
+        val fix = issue.quickFix
+        if (fix != null || issue.blockId != null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (issue.blockId != null) {
+                    SmallButton("定位积木 →") { onLocate(issue.blockId) }
+                }
+                if (fix != null) {
+                    if (issue.blockId != null) Spacer(Modifier.width(8.dp))
+                    SmallButton("✨ ${fix.label}", primary = true, onClick = onQuickFix)
                 }
             }
         }

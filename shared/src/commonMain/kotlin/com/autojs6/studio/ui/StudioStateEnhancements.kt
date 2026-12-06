@@ -1,6 +1,8 @@
 package com.autojs6.studio.ui
 
 import com.autojs6.studio.catalog.CodeGen
+import com.autojs6.studio.diagnose.Diagnose
+import com.autojs6.studio.diagnose.Issue
 import com.autojs6.studio.importer.ScriptImporter
 import com.autojs6.studio.security.Redaction
 import kotlinx.coroutines.Dispatchers
@@ -630,4 +632,40 @@ fun StudioState.readDeviceDoc(rawPath: String) {
             deviceDocsLoading = false
         }
     }
+}
+
+// ---- 诊断一键自动修复（支持单条修复与批量一键修复全部，均带撤销快照）----
+
+fun StudioState.applyDiagQuickFix(issue: Issue) {
+    val fix = issue.quickFix
+    if (fix == null) {
+        toast("该问题需要手动修改，点击卡片可直达对应积木")
+        return
+    }
+    val fixed = Diagnose.applyQuickFix(repo.current, issue)
+    if (fixed == null || fixed == repo.current) {
+        toast("当前积木已满足要求或暂无法自动修复")
+        issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
+        return
+    }
+    repo.snapshot("诊断修复：${fix.label}")
+    repo.setProjectDirect(fixed)
+    refreshCode()
+    issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
+    reportSaveFailure()
+    toast("✓ 已修复：${fix.label}（可随时撤销）")
+}
+
+fun StudioState.applyAllDiagAutoFixes() {
+    val (fixed, count) = Diagnose.applyAllAutoFixes(repo.current, deviceInfo)
+    if (count <= 0 || fixed == repo.current) {
+        toast("当前没有可自动修复的问题")
+        return
+    }
+    repo.snapshot("诊断一键修复全部")
+    repo.setProjectDirect(fixed)
+    refreshCode()
+    issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
+    reportSaveFailure()
+    toast("✓ 已一键修复 $count 项问题（可随时撤销）")
 }
