@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,7 +55,9 @@ import com.autojs6.studio.ui.components.Badge
 import com.autojs6.studio.ui.components.CollapsibleCard
 import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.EmptyHint
+import com.autojs6.studio.ui.components.EmptyStateCard
 import com.autojs6.studio.ui.components.SectionTabs
+import com.autojs6.studio.ui.components.StudioCard
 import com.autojs6.studio.ui.components.badgeKindOf
 
 @Composable
@@ -205,6 +208,30 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
 
         if (!state.sendToDevice) {
             SimPhone(state)
+        } else if (!deviceReady) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                StudioCard(
+                    accentBorder = P.warn.copy(alpha = 0.45f),
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    Text(
+                        "真机尚未连接",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = P.text
+                    )
+                    Text(
+                        "需先在「真机 → 连接」配置 AutoJs6 MCP 地址并连上手机，才能将脚本直接发送到真机执行。",
+                        fontSize = 11.5.sp,
+                        color = P.textDim,
+                        lineHeight = 17.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SmallButton("去连接真机", primary = true) { state.openDeviceConnection() }
+                        SmallButton("切回模拟手机") { state.sendToDevice = false }
+                    }
+                }
+            }
         }
 
         Divider()
@@ -260,7 +287,16 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
-        LogList(if (state.sendToDevice) state.deviceLog else state.runLogs, Modifier.weight(1f), beginner = beginner)
+        LogList(
+            logs = if (state.sendToDevice) state.deviceLog else state.runLogs,
+            modifier = Modifier.weight(1f),
+            beginner = beginner,
+            emptyHintText = if (state.sendToDevice) {
+                "暂无真机日志，发送运行后将在此实时显示手机端输出。"
+            } else {
+                "暂无运行日志，点顶栏「▶ 运行」即可在模拟手机中试跑并查看输出。"
+            }
+        )
     }
 }
 
@@ -299,12 +335,24 @@ private fun SimPhone(state: StudioState) {
                         .padding(10.dp)
                 ) {
                     if (state.simNodes.isEmpty()) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text(
-                                "点顶栏「运行」预览模拟效果",
-                                fontSize = 11.5.sp,
-                                color = P.textDim
-                            )
+                        Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    "内置模拟手机就绪",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = P.text
+                                )
+                                Text(
+                                    "点顶栏「▶ 运行」即可在沙盒中模拟点击与流程，不会操作真机。",
+                                    fontSize = 11.sp,
+                                    color = P.textDim,
+                                    lineHeight = 16.sp
+                                )
+                            }
                         }
                     } else {
                         state.simNodes.forEach { node ->
@@ -353,7 +401,8 @@ private fun SimPhone(state: StudioState) {
 fun LogList(
     logs: List<LogEntry>,
     modifier: Modifier = Modifier,
-    beginner: Boolean = false
+    beginner: Boolean = false,
+    emptyHintText: String = "暂无日志"
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(logs.size) {
@@ -363,10 +412,10 @@ fun LogList(
         modifier.fillMaxWidth().background(P.codeBg).padding(horizontal = 10.dp),
         state = listState,
         contentPadding = PaddingValues(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         if (logs.isEmpty()) {
-            item { EmptyHint("暂无日志") }
+            item { EmptyHint(emptyHintText) }
         }
         items(count = logs.size) { i ->
             val l = logs[i]
@@ -377,11 +426,12 @@ fun LogList(
                 "debug" -> P.textDim
                 else -> P.text
             }
-            Row(Modifier.padding(vertical = 1.dp)) {
+            Row(Modifier.padding(vertical = 1.5.dp)) {
                 if (l.t > 0) {
                     Text(
                         "[${l.t}]",
                         fontSize = 10.sp,
+                        lineHeight = 16.sp,
                         color = P.textDim.copy(alpha = 0.6f),
                         fontFamily = FontFamily.Monospace
                     )
@@ -390,6 +440,7 @@ fun LogList(
                 Text(
                     if (beginner) BeginnerCopy.logLine(l.msg) else l.msg,
                     fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
                     color = color,
                     fontFamily = FontFamily.Monospace
                 )
@@ -404,12 +455,13 @@ fun TinyToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val pressed by interaction.collectIsPressedAsState()
     Row(
         Modifier
+            .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (pressed) P.panelAlt else Color.Transparent)
             .clickable(interactionSource = interaction, indication = null) { onChange(!checked) }
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Box(
             Modifier

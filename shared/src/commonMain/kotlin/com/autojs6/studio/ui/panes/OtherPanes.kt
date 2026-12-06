@@ -71,6 +71,7 @@ import com.autojs6.studio.ui.components.Chip
 import com.autojs6.studio.ui.components.CollapsibleCard
 import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.EmptyHint
+import com.autojs6.studio.ui.components.EmptyStateCard
 import com.autojs6.studio.ui.components.KV
 import com.autojs6.studio.ui.components.SectionTabs
 import com.autojs6.studio.ui.components.StudioCard
@@ -85,27 +86,38 @@ fun TestPane(state: StudioState, modifier: Modifier = Modifier) {
     val project = state.repo.current
     Column(modifier) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("测试用例", fontSize = 11.sp, color = P.textDim)
+            Text("测试用例", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
             Spacer(Modifier.weight(1f))
             SmallButton("+ 用例") { state.repo.addTest(); state.commit() }
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(6.dp))
             if (state.testsRunning) SmallButton("■ 停止", primary = true) { state.stopRun() }
             else SmallButton("运行全部", primary = true) { state.runTests() }
         }
 
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        LazyColumn(
+            Modifier.weight(1f).padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
             if (project.tests.isEmpty()) {
-                item { EmptyHint("还没有用例，点右上「+ 用例」") }
+                item {
+                    EmptyStateCard(
+                        title = "还没有测试用例",
+                        subtitle = "用内置断言（\$setScreen / \$run / assert）验证脚本分支逻辑，改完积木一键回归。"
+                    ) {
+                        SmallButton("+ 新建用例", primary = true) { state.repo.addTest(); state.commit() }
+                    }
+                }
             }
             if (project.tests.isNotEmpty()) {
                 item {
                     Text(
                         "可用：\$setScreen / \$state / \$run / \$log / assert",
-                        fontSize = 9.5.sp, color = P.textDim,
-                        modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)
+                        fontSize = 10.5.sp, color = P.textDim,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
                     )
                 }
             }
@@ -115,12 +127,7 @@ fun TestPane(state: StudioState, modifier: Modifier = Modifier) {
                 var code by remember(t.id, t.code) { mutableStateOf(t.code) }
                 val result = state.testResults.firstOrNull { it.id == t.id }
 
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(P.panelAlt)
-                        .padding(8.dp)
-                ) {
+                StudioCard(contentPadding = PaddingValues(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Chip("T${i + 1}", P.accent)
                         Spacer(Modifier.width(6.dp))
@@ -197,12 +204,12 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
 
     Column(modifier) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 if (beginner) "这里会告诉你哪里可能跑不通" else "静态诊断 + 运行后诊断",
-                fontSize = 11.sp, color = P.textDim
+                fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.textDim
             )
             Spacer(Modifier.weight(1f))
             Badge(
@@ -210,21 +217,31 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                 if (errors > 0) BadgeKind.ERR else if (warns > 0) BadgeKind.WARN else BadgeKind.OK
             )
         }
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        LazyColumn(
+            Modifier.weight(1f).padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(bottom = 12.dp)
+        ) {
             if (issues.isEmpty()) {
                 item {
-                    EmptyHint(
-                        if (beginner) "目前没发现问题，可以直接点「▶ 运行」试试。改完积木再回来检查一次就行。"
-                        else "没有发现问题。改完积木记得跑一遍「测试」和「运行」。"
-                    )
+                    EmptyStateCard(
+                        title = "检查通过，暂未发现问题",
+                        subtitle = if (beginner) {
+                            "当前积木配置完整，可以直接点「运行」试试；修改积木后再回来检查一次即可。"
+                        } else {
+                            "静态检查未发现隐患。修改积木或运行后可随时回来复查。"
+                        }
+                    ) {
+                        SmallButton("切到运行页", primary = true) { state.showPane(Pane.RUN) }
+                    }
                 }
             }
             if (issues.isNotEmpty()) {
                 item {
                     Text(
-                        "点带积木位置的行跳到对应积木；改完再回来检查一次",
-                        fontSize = 10.sp, color = P.textDim,
-                        modifier = Modifier.padding(bottom = 6.dp)
+                        "点击带「→」的条目可直达对应积木",
+                        fontSize = 11.sp, color = P.textDim,
+                        modifier = Modifier.padding(bottom = 2.dp)
                     )
                 }
             }
@@ -236,9 +253,9 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                     Level.INFO -> P.info
                 }
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(color.copy(alpha = 0.07f))
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(color.copy(alpha = 0.08f))
                         .clickable {
                             issue.blockId?.let { id ->
                                 state.repo.scopeOfBlock(id)?.let { targetScope ->
@@ -246,10 +263,11 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                                 }
                                 state.repo.select(id)
                                 state.mobileSheet = com.autojs6.studio.ui.MobileSheet.CANVAS
-                                state.toast("已跳到对应积木，改完可切回「面板 → 诊断」复查")
+                                state.toast("已跳到对应积木，改完可切回「工作台 → 诊断」复查")
                             }
                         }
-                        .padding(9.dp)
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
                     Text(
                         when (issue.level) {
@@ -257,28 +275,27 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                             Level.WARN -> "警告"
                             Level.INFO -> "提示"
                         },
-                        fontSize = 9.5.sp,
+                        fontSize = 10.sp,
                         color = color,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.width(30.dp)
+                        modifier = Modifier.width(34.dp)
                     )
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             if (beginner) BeginnerCopy.issueTitle(issue.title) else issue.title,
-                            fontSize = 11.5.sp, color = P.text
+                            fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.text
                         )
                         if (issue.hint.isNotEmpty()) {
                             Text(
                                 if (beginner) BeginnerCopy.issueHint(issue.title, issue.hint) else issue.hint,
-                                fontSize = 10.5.sp, color = P.textDim, lineHeight = 15.sp
+                                fontSize = 11.sp, color = P.textDim, lineHeight = 16.sp
                             )
                         }
-                        if (issue.loc.isNotEmpty()) Text(issue.loc, fontSize = 9.5.sp, color = P.textDim.copy(alpha = 0.6f))
+                        if (issue.loc.isNotEmpty()) Text(issue.loc, fontSize = 10.sp, color = P.textDim.copy(alpha = 0.65f))
                     }
-                    // 可跳转的行给「→」提示；点项目级问题（无 blockId）不跳，去掉误导。
                     if (issue.blockId != null) {
-                        Spacer(Modifier.width(4.dp))
-                        Text("→", fontSize = 13.sp, color = P.accent)
+                        Spacer(Modifier.width(6.dp))
+                        Text("→", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = P.accent)
                     }
                 }
             }
@@ -801,16 +818,33 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                         Text(state.deviceToolsText, fontSize = 9.5.sp, color = P.textDim)
                     }
                     if (state.deviceToolNames.isEmpty() && state.proxyPinToolNames.isEmpty()) {
-                        Text("还没有工具列表：先点上面的「刷新工具」。", fontSize = 10.sp, color = P.textDim)
+                        Spacer(Modifier.height(8.dp))
+                        EmptyStateCard(
+                            title = "还没有工具列表",
+                            subtitle = if (connected) {
+                                "点击「刷新工具」即可拉取真机 AutoJs6 与 ProxyPin 的可用工具。"
+                            } else {
+                                "需先在「连接」页连上 AutoJs6 真机或 ProxyPin 抓包服务，才能使用真机工具。"
+                            }
+                        ) {
+                            SmallButton(
+                                if (state.deviceToolRunning) "加载中…" else "刷新工具",
+                                primary = connected,
+                                enabled = !state.deviceToolRunning
+                            ) { state.listDeviceTools() }
+                            if (!connected) {
+                                SmallButton("去连接真机", primary = true) { state.deviceTab = "connect" }
+                            }
+                        }
                     }
                     if (state.deviceToolNames.isNotEmpty() || state.proxyPinToolNames.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         // 傻瓜式一键常用快捷区：无需展开工具树，也不用填任何 JSON 参数。
                         Column(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(P.panelAlt).padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(P.panelAlt).padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("⚡ 一键常用（点一下直接执行，免填参数）", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                            Text("⚡ 一键常用（点一下直接执行，免填参数）", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
                             if (state.deviceToolNames.isNotEmpty()) {
                                 Text("AutoJs6 真机", fontSize = 9.5.sp, color = P.textDim)
                                 androidx.compose.foundation.layout.FlowRow(
@@ -1569,161 +1603,167 @@ fun HelpPane(
     onGuide: () -> Unit = {},
     onTemplates: () -> Unit = {}
 ) {
-    Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         if (beginner) {
-            HelpSection("三步做出第一个脚本")
-            HelpItem("1. 点顶栏「⋯」→「模板库」，选一个最接近你想法的现成脚本。")
-            HelpItem("2. 点蓝色「▶ 运行」，在内置模拟手机里看效果——不会碰你真实的手机。")
-            HelpItem("3. 想改成你自己的：点画布上的积木卡片，把里面的文字改成你屏幕上真实看到的字。")
-
-            HelpSection("积木怎么用")
-            HelpItem("积木 = 一个个动作。宽屏在左侧、手机在画布下方，点一下就会加到画布。")
-            HelpItem("「点击控件 立即领取」= 找到屏幕上写着「立即领取」的按钮并点它。")
-            HelpItem("「等待 1000 毫秒」= 停 1 秒，等页面加载完。")
-            HelpItem("「重复 10 次」= 把里面的动作做 10 遍。")
-
-            HelpSection("找不到要点的按钮？")
-            HelpItem("先截图看一眼屏幕上真实写着什么，字要一模一样（连空格都算）。")
-            HelpItem("连着手机时，点积木上的 ⌖ 可以直接从屏幕上点选，不用自己打。")
-            HelpItem("实在找不到，把「点击控件」换成「点击坐标」，在截图上传坐标（换手机会失效）。")
-
-            HelpSection("跑不通怎么办")
-            HelpItem("点「⋯」→「检查问题」，它会用人话告诉你哪里可能不行。")
-            HelpItem("看下面的日志：最后一行就是停下来的地方。")
-            HelpItem("常见的三种：字写错了、页面还没加载完就点了、按钮在下一屏要往下滑。")
-
-            HelpSection("想上真手机跑")
-            HelpItem("先在模拟器里跑通，再考虑真机——真机上出错更难排查。")
-            HelpItem("真机需要在手机装 AutoJs6 并打开「插件中心 → MCP Server」。")
-
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallButton("5 步图文教程") { onGuide() }
-                SmallButton("打开模板库") { onTemplates() }
+            StudioCard {
+                HelpSection("三步做出第一个脚本")
+                HelpItem("1. 点顶栏「⋯」→「模板库」，选一个最接近你想法的现成脚本。")
+                HelpItem("2. 点蓝色「▶ 运行」，在内置模拟手机里看效果——不会碰你真实的手机。")
+                HelpItem("3. 想改成你自己的：点画布上的积木卡片，把里面的文字改成屏幕上真实看到的字。")
+                Spacer(Modifier.height(4.dp))
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SmallButton("5 步图文教程", primary = true) { onGuide() }
+                    SmallButton("打开模板库") { onTemplates() }
+                }
             }
-            Spacer(Modifier.height(10.dp))
+
+            StudioCard {
+                HelpSection("积木与找控件小贴士")
+                HelpItem("积木 = 一个个动作。宽屏在左侧、手机在右下角「+ 添加积木」，点一下加到画布。")
+                HelpItem("「点击控件 立即领取」= 找到屏幕上写着「立即领取」的按钮并点它。")
+                HelpItem("连着手机时，点积木上的「拾取」可直接从屏幕上点选控件，不用自己打字。")
+                HelpItem("跑不通时点「检查问题」或看日志最后一行，常见原因是字写错或没等加载完。")
+            }
+
             Text(
-                "想看到代码、连接真机、录制操作？点顶栏「⋯」→「切换到完整模式」。",
-                fontSize = 10.5.sp, color = P.textDim
+                "想查看代码、连接真机、录制操作？点顶栏「⋯」→「切换到完整模式」。",
+                fontSize = 11.sp, color = P.textDim,
+                modifier = Modifier.padding(horizontal = 4.dp)
             )
             return@Column
         }
 
-        HelpSection("怎么用")
-        HelpItem("1. 点积木（宽屏在左侧、手机在下方）追加到画布；点积木卡片选中，「面板 → 代码」里实时出代码并高亮对应行。")
-        HelpItem("2. 点「运行」在内置模拟设备上执行生成的脚本；勾选「发送到真机」则调用 AutoJs6。")
-        HelpItem("3. 「⋯」→「跑一遍测试」跑用例；「诊断」查静态风险与运行日志问题。")
-        HelpItem("4. 「我的模块」把一组积木固化为可复用函数。")
-        HelpItem("5. 积木参数旁的 ⌖ 从真机界面树点选控件，验唯一后写回选择器或坐标。")
-        HelpItem("6. 「⋯」→「选择器体检」(F8) 逐个校验项目里所有选择器；「录制操作」(F9) 把手机操作转成积木。")
+        StudioCard {
+            HelpSection("快速上手")
+            HelpItem("1. 点积木（宽屏在左侧、手机在右下角）追加到画布；选中积木可在「代码」页高亮对应行。")
+            HelpItem("2. 点「运行」默认在内置模拟手机执行；切换「发送到真机」则调用 AutoJs6。")
+            HelpItem("3. 积木参数旁的「拾取」可从真机界面树点选控件，验唯一后写回选择器或坐标。")
+            HelpItem("4. 「⋯」→「选择器体检」(F8) 批量校验选择器；「真机操作录制」(F9) 把点击转成积木。")
+            Spacer(Modifier.height(2.dp))
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SmallButton("5 步图文教程") { onGuide() }
+                SmallButton("打开模板库") { onTemplates() }
+            }
+        }
 
-        HelpSection("快捷键")
-        HelpItem("F5 运行 · Shift+F5 停止 · F6 测试 · F7 诊断 · F8 体检 · F9 录制")
-        HelpItem("Ctrl+S 保存 · Ctrl+Z 撤销 · Ctrl+E 导出 JS · Ctrl+K 搜索积木")
-        HelpItem("Delete 删除选中积木 · Esc 关闭面板/取消选中")
+        StudioCard {
+            HelpSection("快捷键")
+            HelpItem("F5 运行 · Shift+F5 停止 · F6 测试 · F7 诊断 · F8 体检 · F9 录制")
+            HelpItem("Ctrl+S 保存 · Ctrl+Z 撤销 · Ctrl+E 导出 JS · Ctrl+K 搜索积木")
+            HelpItem("Delete 删除选中积木 · Esc 关闭面板/取消选中")
+        }
 
-        HelpSection("边界")
-        HelpItem("内置模拟器用 Rhino 执行生成的脚本（与 AutoJs6 同引擎），覆盖常用 API 的行为近似；真机差异（H5 渲染时机、无障碍树刷新、厂商弹窗）只能在真机上验证。")
-        HelpItem("真机调用依赖 AutoJs6 MCP 插件与网络可达，失败时保留模拟运行能力。")
-        HelpItem("生成的是标准 AutoJs6（Rhino）脚本，可直接导入 AutoJs6 运行。")
-
-        HelpSection("真机录制的限制（实测）")
-        HelpItem("一旦脚本常驻触摸监听，同进程的 MCP Server 就不再应答，所以录制期不通信：操作完在手机上停止脚本，再点「读取并生成」。")
-        HelpItem("部分机型系统不把触摸事件分发给无障碍服务，录不到内容；此时改用 ⌖ 拾取器或「导入文件」。")
+        var boundaryOpen by remember { mutableStateOf(false) }
+        CollapsibleCard(
+            title = "模拟器边界与真机录制说明",
+            subtitle = "Rhino 模拟引擎差异与无障碍监听限制",
+            expanded = boundaryOpen,
+            onToggle = { boundaryOpen = !boundaryOpen }
+        ) {
+            HelpItem("内置模拟器用 Rhino 执行脚本，覆盖常用 API；H5 渲染时机、厂商弹窗等需在真机验证。")
+            HelpItem("生成的是标准 AutoJs6（Rhino）脚本，可直接导出并导入 AutoJs6 运行。")
+            HelpItem("真机录制期间脚本常驻触摸监听时 MCP 暂不应答：操作完请在手机停止脚本再点「读取并生成」。")
+            HelpItem("部分机型不向无障碍服务分发触摸事件，若录不到请改用「拾取」或「导入 JS 脚本」。")
+        }
 
         if (state != null) {
-            HelpSection("AutoJs6 6.8+ 离线文档速查（MCP Resource）")
-            HelpItem("官方 6.8.1 已归档，新文档主站：https://supermonster003.github.io/AutoJs6-Documentation/")
-            HelpItem("若手机已启用「离线文档」插件，可在下方直接通过 autojs6://docs/{+path} 查询真机本地文档：")
-            Spacer(Modifier.height(6.dp))
-            InlineField(
-                value = state.deviceDocsQuery,
-                onValueChange = { state.deviceDocsQuery = it },
-                placeholder = "模块路径，如 uiSelectorType / image / ocr / flow / pangu / yolo",
-                mono = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(6.dp))
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SmallButton(if (state.deviceDocsLoading) "读取中…" else "查询文档", primary = true, enabled = !state.deviceDocsLoading) {
-                    state.readDeviceDoc(state.deviceDocsQuery)
-                }
-                SmallButton("刷新索引", enabled = !state.deviceDocsLoading) {
-                    state.loadDeviceDocsIndex()
-                }
-                if (state.deviceDocContent.isNotBlank()) {
-                    SmallButton("复制正文") {
-                        state.platformRef.copyToClipboard(state.deviceDocContent)
-                        state.toast("已复制离线文档正文")
-                    }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                listOf("uiSelectorType", "image", "ocr", "flow", "pangu", "yolo", "barcode", "upgradeTo68").forEach { topic ->
-                    SmallButton(topic, enabled = !state.deviceDocsLoading) {
-                        state.deviceDocsQuery = topic
-                        state.readDeviceDoc(topic)
-                    }
-                }
-            }
-            val indexedDocItems = remember(state.deviceDocsList) {
-                state.deviceDocsList
-                    .filter { it.uri.startsWith("autojs6://docs/") && !it.uri.contains("{") }
-                    .take(24)
-            }
-            if (indexedDocItems.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text("真机离线文档索引（前 ${indexedDocItems.size} 项，点选即查）：", fontSize = 9.5.sp, color = P.textDim)
+            StudioCard {
+                HelpSection("AutoJs6 6.8+ 离线文档速查（MCP Resource）")
+                HelpItem("官方 6.8.1 已归档，文档主站：https://supermonster003.github.io/AutoJs6-Documentation/")
+                HelpItem("若手机已启用「离线文档」插件，可直接通过 autojs6://docs/{+path} 查询真机本地文档：")
                 Spacer(Modifier.height(4.dp))
+                InlineField(
+                    value = state.deviceDocsQuery,
+                    onValueChange = { state.deviceDocsQuery = it },
+                    placeholder = "模块路径，如 uiSelectorType / image / ocr / flow / pangu / yolo",
+                    mono = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SmallButton(if (state.deviceDocsLoading) "读取中…" else "查询文档", primary = true, enabled = !state.deviceDocsLoading) {
+                        state.readDeviceDoc(state.deviceDocsQuery)
+                    }
+                    SmallButton("刷新索引", enabled = !state.deviceDocsLoading) {
+                        state.loadDeviceDocsIndex()
+                    }
+                    if (state.deviceDocContent.isNotBlank()) {
+                        SmallButton("复制正文") {
+                            state.platformRef.copyToClipboard(state.deviceDocContent)
+                            state.toast("已复制离线文档正文")
+                        }
+                    }
+                }
                 androidx.compose.foundation.layout.FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    indexedDocItems.forEach { item ->
-                        val shortLabel = item.uri.removePrefix("autojs6://docs/").removeSuffix(".html").removeSuffix(".md")
-                        SmallButton(shortLabel, enabled = !state.deviceDocsLoading) {
-                            state.deviceDocsQuery = shortLabel
-                            state.readDeviceDoc(item.uri)
+                    listOf("uiSelectorType", "image", "ocr", "flow", "pangu", "yolo", "barcode", "upgradeTo68").forEach { topic ->
+                        SmallButton(topic, enabled = !state.deviceDocsLoading) {
+                            state.deviceDocsQuery = topic
+                            state.readDeviceDoc(topic)
                         }
                     }
                 }
-            }
-            if (state.deviceDocStatus.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                val isErr = state.deviceDocStatus.contains("失败") || state.deviceDocStatus.contains("未暴露") || state.deviceDocStatus.contains("为空")
-                Text(
-                    state.deviceDocStatus,
-                    fontSize = 10.sp,
-                    color = when {
-                        state.deviceDocStatus.startsWith("✓") -> P.ok
-                        isErr -> P.warn
-                        else -> P.info
+                val indexedDocItems = remember(state.deviceDocsList) {
+                    state.deviceDocsList
+                        .filter { it.uri.startsWith("autojs6://docs/") && !it.uri.contains("{") }
+                        .take(24)
+                }
+                if (indexedDocItems.isNotEmpty()) {
+                    Text("真机离线文档索引（前 ${indexedDocItems.size} 项，点选即查）：", fontSize = 10.5.sp, color = P.textDim)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        indexedDocItems.forEach { item ->
+                            val shortLabel = item.uri.removePrefix("autojs6://docs/").removeSuffix(".html").removeSuffix(".md")
+                            SmallButton(shortLabel, enabled = !state.deviceDocsLoading) {
+                                state.deviceDocsQuery = shortLabel
+                                state.readDeviceDoc(item.uri)
+                            }
+                        }
                     }
-                )
-            }
-            if (state.deviceDocContent.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                androidx.compose.foundation.text.selection.SelectionContainer {
+                }
+                if (state.deviceDocStatus.isNotBlank()) {
+                    val isErr = state.deviceDocStatus.contains("失败") || state.deviceDocStatus.contains("未暴露") || state.deviceDocStatus.contains("为空")
                     Text(
-                        state.deviceDocContent,
+                        state.deviceDocStatus,
                         fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = P.text,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(P.codeBg)
-                            .verticalScroll(rememberScrollState())
-                            .padding(10.dp)
+                        color = when {
+                            state.deviceDocStatus.startsWith("✓") -> P.ok
+                            isErr -> P.warn
+                            else -> P.info
+                        }
                     )
+                }
+                if (state.deviceDocContent.isNotBlank()) {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(
+                            state.deviceDocContent,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = P.text,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(P.codeBg)
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1873,7 +1913,7 @@ private fun HelpItem(text: String) {
 fun SmallButton(label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(currentStudioStyle.shapeSm)
     val bg = when {
         primary && !enabled -> P.accent.copy(alpha = 0.42f)
         primary && pressed -> P.accent.copy(alpha = 0.85f)

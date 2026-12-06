@@ -365,8 +365,11 @@ private fun TopBar(state: StudioState) {
                     // 真机状态胶囊（点击直达连接配置）
                     Box(
                         Modifier
+                            .heightIn(min = 32.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .clickable { state.openDeviceConnection() }
+                            .padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Badge(state.deviceStatusText, badgeKindOf(state.deviceStatusLevel))
                     }
@@ -534,18 +537,28 @@ private fun StatusDot(level: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun PlainNameField(value: String, onChange: (String) -> Unit) {
-    BasicTextField(
-        value = value,
-        onValueChange = onChange,
-        singleLine = true,
-        textStyle = TextStyle(
-            fontSize = 14.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Palette.text
-        ),
-        cursorBrush = SolidColor(Palette.accent),
-        modifier = Modifier.fillMaxWidth().trackTextFocus()
-    )
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        if (value.isEmpty()) {
+            Text(
+                "未命名项目",
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.textDim
+            )
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = TextStyle(
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.text
+            ),
+            cursorBrush = SolidColor(Palette.accent),
+            modifier = Modifier.fillMaxWidth().trackTextFocus()
+        )
+    }
 }
 
 /** 兼容保留，保持公开签名不被破坏。 */
@@ -601,16 +614,16 @@ private fun MoreMenu(state: StudioState) {
                     MenuActionRow("保存项目", "快捷键 Ctrl+S", Icons.Filled.Done) {
                         open = false; state.saveNow()
                     }
-                    MenuActionRow("导出为 JS 脚本", "生成标准 AutoJs6 脚本文件（Ctrl+E）", Icons.Filled.Share) {
+                    MenuActionRow("导出为 JS 脚本", "生成 AutoJs6 脚本（Ctrl+E）", Icons.Filled.Share) {
                         open = false; state.exportJs()
                     }
-                    MenuActionRow("导入 JS 脚本", "按 AST 自动转为积木与模块", Icons.Filled.Add) {
+                    MenuActionRow("导入 JS 脚本", "自动转为可视化积木", Icons.Filled.Add) {
                         open = false; state.importScript()
                     }
-                    MenuActionRow("手机端脚本同步", "拉取手机 JS 转积木，或推送保存回手机", Icons.Filled.Share) {
+                    MenuActionRow("手机端脚本同步", "从手机拉取或推送保存", Icons.Filled.Share) {
                         open = false; state.openDeviceScriptsDialog()
                     }
-                    MenuActionRow("新建空项目", "清空当前画布重新开始", Icons.Filled.AddCircle) {
+                    MenuActionRow("新建空项目", "清空画布重新开始", Icons.Filled.AddCircle) {
                         open = false; state.showNewProjectConfirm = true
                     }
                 }
@@ -618,17 +631,17 @@ private fun MoreMenu(state: StudioState) {
                     Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
                     MenuGroupTitle("真机与调试")
                     if (state.beginnerMode) {
-                        MenuActionRow("检查问题", "诊断脚本中可能的隐患", Icons.Filled.Warning) {
+                        MenuActionRow("检查问题", "排查脚本中可能的隐患", Icons.Filled.Warning) {
                             open = false; state.showPane(Pane.DIAG)
                         }
                     } else {
                         MenuActionRow("选择器体检", "逐条核验真机控件定位（F8）", Icons.Filled.Search) {
                             open = false; state.openAudit()
                         }
-                        MenuActionRow("脚本诊断", "静态检查、6.8+ 插件与运行排错（F7）", Icons.Filled.Warning) {
+                        MenuActionRow("脚本诊断", "静态检查与运行排错（F7）", Icons.Filled.Warning) {
                             open = false; state.showPane(Pane.DIAG)
                         }
-                        MenuActionRow("真机操作录制", "把手机点击自动转成积木（F9）", Icons.Filled.PlayArrow) {
+                        MenuActionRow("真机操作录制", "把手机点击转成积木（F9）", Icons.Filled.PlayArrow) {
                             open = false; state.openRecorder()
                         }
                         MenuActionRow("运行全部测试", "执行内置断言用例（F6）", Icons.Filled.Check) {
@@ -637,7 +650,7 @@ private fun MoreMenu(state: StudioState) {
                         if (state.onFloatingBarToggle != null) {
                             MenuActionRow(
                                 if (state.floatingBarOn) "关闭悬浮控制条" else "开启悬浮控制条",
-                                "切到目标 App 时在屏幕浮窗遥控与记步",
+                                "切到目标 App 时浮窗遥控与记步",
                                 Icons.Filled.PlayArrow
                             ) {
                                 open = false; state.setFloatingBar(!state.floatingBarOn)
@@ -968,12 +981,15 @@ private fun CanvasColumn(
                         "主程序",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Palette.text
+                        color = Palette.text,
+                        maxLines = 1
                     )
                     Text(
                         "自上而下依次执行",
                         fontSize = 11.5.sp,
-                        color = Palette.textDim
+                        color = Palette.textDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             } else {
