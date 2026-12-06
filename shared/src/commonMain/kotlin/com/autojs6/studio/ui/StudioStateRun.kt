@@ -13,6 +13,7 @@ import com.autojs6.studio.ai.LlmRefineInput
 import com.autojs6.studio.ai.LlmRefineOutput
 import com.autojs6.studio.audit.AuditController
 import com.autojs6.studio.audit.AuditRow
+import com.autojs6.studio.bridge.BRIDGE_SAFE_CHUNK_BYTES
 import com.autojs6.studio.bridge.BridgeException
 import com.autojs6.studio.bridge.CallMcpGatewayOptions
 import com.autojs6.studio.bridge.DeviceInfo
@@ -22,6 +23,7 @@ import com.autojs6.studio.bridge.McpServerId
 import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.bridge.ProxyPinBridge
 import com.autojs6.studio.bridge.ProxyPinFlow
+import com.autojs6.studio.bridge.estimateJsonStringBytes
 import com.autojs6.studio.security.Redaction
 import com.autojs6.studio.security.RedactionReport
 import com.autojs6.studio.security.UrlSecurity
@@ -163,6 +165,23 @@ import kotlinx.serialization.json.put
         }
     }
 
+    internal enum class DeviceBridgeFailureKind {
+        PAYLOAD_LIMIT,
+        BIZ_TOOL_ERROR,
+        DISCONNECTED
+    }
+
+    internal fun classifyDeviceBridgeError(e: BridgeException): DeviceBridgeFailureKind {
+        val msg = e.message.orEmpty()
+        val isPayloadLimit = msg.contains("LIMIT_EXCEEDED", ignoreCase = true) ||
+            msg.contains("byte budget", ignoreCase = true)
+        if (isPayloadLimit) return DeviceBridgeFailureKind.PAYLOAD_LIMIT
+        val isBizToolError = e.code == "INVALID_ARGUMENTS" ||
+            e.code == "TOOL_ERROR" ||
+            e.code == "MCP_TOOL_ERROR"
+        return if (isBizToolError) DeviceBridgeFailureKind.BIZ_TOOL_ERROR else DeviceBridgeFailureKind.DISCONNECTED
+    }
+
     internal fun StudioState.runOnDevice() {
         if (hasExternalMcpChanges) {
             pendingExternalDeviceConfirm = true
@@ -171,13 +190,22 @@ import kotlinx.serialization.json.put
             return
         }
         running = true
-        runStatus = "运行中"
+        val script = CodeGen.code(repo.current)
+        val encodedBytes = estimateJsonStringBytes(script)
+        val chunked = encodedBytes > BRIDGE_SAFE_CHUNK_BYTES
+        runStatus = if (chunked) "分片下发中…" else "正在下发…"
         runStatusLevel = "run"
         applyBridgeConfig()
         scope.launch {
             try {
+                if (chunked) {
+                    val approxKb = (encodedBytes / 1024).coerceAtLeast(1)
+                    appendDevice("info", "脚本较大（约 ${approxKb} KB），正在分片下发到真机执行…")
+                } else {
+                    appendDevice("sys", "正在发送脚本到真机执行…")
+                }
                 val name = (repo.current.name.ifBlank { "a6studio" }) + "_" + nowMillis()
-                val r = bridge.runScript(CodeGen.code(repo.current), name)
+                val r = bridge.runScript(script, name)
                 appendDevice("sys", "真机返回：${r.take(800)}")
                 val tail = bridge.consoleTail(120)
                 val obj = runCatching { Json.parseToJsonElement(tail) as? kotlinx.serialization.json.JsonObject }.getOrNull()
@@ -196,26 +224,24 @@ import kotlinx.serialization.json.put
                 deviceStatusLevel = "ok"
             } catch (e: BridgeException) {
                 val msg = e.message.orEmpty()
-                val isPayloadLimit = msg.contains("LIMIT_EXCEEDED", ignoreCase = true) ||
-                    msg.contains("byte budget", ignoreCase = true)
-                val isBizToolError = isPayloadLimit ||
-                    e.code == "INVALID_ARGUMENTS" ||
-                    e.code == "TOOL_ERROR" ||
-                    e.code == "MCP_TOOL_ERROR"
                 appendDevice("error", "真机调用失败：$msg")
-                if (isPayloadLimit) {
-                    appendDevice("info", "提示：单次桥接请求超过设备字节预算，已自动支持分片传输；若仍受限请检查设备存储空间或等待在跑脚本结束。")
-                    runStatus = "请求超限"
-                    runStatusLevel = "err"
-                } else if (isBizToolError) {
-                    runStatus = "真机执行失败"
-                    runStatusLevel = "err"
-                } else {
-                    appendDevice("info", "常见原因：MCP 未开启 / 地址不对 / 网络不可达。可先跑本地模拟。")
-                    runStatus = "真机不可用"
-                    runStatusLevel = "err"
-                    deviceStatusText = "真机：连接失败"
-                    deviceStatusLevel = "err"
+                when (classifyDeviceBridgeError(e)) {
+                    DeviceBridgeFailureKind.PAYLOAD_LIMIT -> {
+                        appendDevice("info", "提示：单次桥接请求超过设备字节预算，已自动支持分片传输；若仍受限请检查设备存储空间或等待在跑脚本结束。")
+                        runStatus = "请求超限"
+                        runStatusLevel = "err"
+                    }
+                    DeviceBridgeFailureKind.BIZ_TOOL_ERROR -> {
+                        runStatus = "真机执行失败"
+                        runStatusLevel = "err"
+                    }
+                    DeviceBridgeFailureKind.DISCONNECTED -> {
+                        appendDevice("info", "常见原因：MCP 未开启 / 地址不对 / 网络不可达。可先跑本地模拟。")
+                        runStatus = "真机不可用"
+                        runStatusLevel = "err"
+                        deviceStatusText = "真机：连接失败"
+                        deviceStatusLevel = "err"
+                    }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
