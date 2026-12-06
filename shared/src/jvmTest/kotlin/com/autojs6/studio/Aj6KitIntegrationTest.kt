@@ -251,7 +251,7 @@ class Aj6KitIntegrationTest {
         assertTrue(bootIdx in 0 until modIdx, "护栏工程应先生成 Kit.boot 再输出模块函数:\n$code")
         // 2) 每次 kitClick 生成独立临时变量名，避免同名 var _r 重复声明
         assertFalse(code.contains("var _r ="), "不应重复生成固定 var _r:\n$code")
-        val rDecls = Regex("""var (_r\d+)\s*=\s*\$kit\.click""").findAll(code).map { it.groupValues[1] }.toList()
+        val rDecls = Regex("var (_r\\d+)\\s*=\\s*\\\$kit\\.click").findAll(code).map { it.groupValues[1] }.toList()
         assertEquals(3, rDecls.size, "应生成 3 处独立点击结果变量:\n$code")
         assertEquals(rDecls.distinct().size, rDecls.size, "点击结果变量名不得重复: $rDecls")
         // 3) 护栏工程中的 swipe / pressBack 自动路由到 $kit.swipePx / $kit.back 以刷新缓存
