@@ -7,6 +7,7 @@ import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.TreeOps
 import com.autojs6.studio.model.newBlock
+import com.autojs6.studio.picker.NodeSelectorEngine
 import com.autojs6.studio.runtime.RunResult
 
 enum class Level { ERROR, WARN, INFO }
@@ -22,7 +23,10 @@ enum class QuickFixKind {
     FIX_WAIT_TIMEOUT,
     FIX_KIT_WAIT_TIMEOUT,
     CAP_WHILE_MAX,
-    FIX_RAWJS_CONST_REASSIGN
+    FIX_RAWJS_CONST_REASSIGN,
+    UPGRADE_RAW_GESTURE_TO_KIT,
+    INSERT_KIT_WAIT_COUNTDOWN,
+    FIX_INVALID_COMPASS
 }
 
 data class QuickFix(
@@ -198,6 +202,20 @@ object Diagnose {
                     if (s("value").isBlank() && s("expr").isBlank()) {
                         add(Level.ERROR, "控件定位值为空", "空值会匹配到意外节点；填写文本 / desc / id", it)
                     }
+                    if (b.type == "clickNode") {
+                        val cp = s("compass").trim()
+                        if (cp.isNotEmpty() && !NodeSelectorEngine.isValidCompass(cp)) {
+                            add(
+                                Level.ERROR,
+                                "罗盘相对路径语法无效：$cp",
+                                "AutoJs6 compass 只支持 pN（父级）、cN（子级）、s>N/s<N（兄弟）与 kN（可点父级），段间不能加多余 \">\"",
+                                it,
+                                ruleId = "invalid_compass",
+                                plainReason = "控件相对路径写法有语法错误，真机执行时会报错或点不中。",
+                                quickFix = QuickFix(QuickFixKind.FIX_INVALID_COMPASS, "自动修正相对路径", b.id, cp)
+                            )
+                        }
+                    }
                 }
                 "waitText" -> if (n("timeout") <= 0) {
                     add(
@@ -295,6 +313,29 @@ object Diagnose {
                     if (s("match") == "regex" && s("value").isNotBlank()) {
                         runCatching { Regex(s("value")) }.onFailure { _ ->
                             add(Level.ERROR, "正则表达式无效：${s("value")}", "请修复正则语法，或改用「包含/精确等于」模式", it)
+                        }
+                    }
+                    if (b.type == "kitClick") {
+                        val cp = s("compass").trim()
+                        if (cp.isNotEmpty() && !NodeSelectorEngine.isValidCompass(cp)) {
+                            add(
+                                Level.ERROR,
+                                "罗盘相对路径语法无效：$cp",
+                                "AutoJs6 compass 只支持 pN（父级）、cN（子级）、s>N/s<N（兄弟）与 kN（可点父级），段间不能加多余 \">\"",
+                                it,
+                                ruleId = "invalid_compass",
+                                plainReason = "控件相对路径写法有语法错误，真机执行时会报错或退化为坐标点击。",
+                                quickFix = QuickFix(QuickFixKind.FIX_INVALID_COMPASS, "自动修正相对路径", b.id, cp)
+                            )
+                        } else if (cp == "k") {
+                            add(
+                                Level.INFO,
+                                "compass=\"k\" 原生仅向上查 1 级父节点",
+                                "AutoJs6 6.8+ 中 k 等价于 k1；深层卡片建议改为 k4/k5 或精确 pN（护栏运行时已内置 6 层兜底）",
+                                it,
+                                ruleId = "compass_bare_k",
+                                plainReason = "裸写 k 在新版 AutoJs6 只会往上找一层，改成 k4/k5 或精确 pN 更稳。"
+                            )
                         }
                     }
                 }
@@ -421,6 +462,81 @@ object Diagnose {
             add(Level.WARN, "缺少「收工判定」", "浮层首屏可能全是抽奖/券，0 任务要下滑扫描后再收工，否则会漏做京豆任务", last)
         }
 
+        val hasKitProject = items.any { it.b.type.startsWith("kit") }
+        if (hasKitProject) {
+            // 护栏工程内混用原生 swipe / pressBack 会绕过 $kit 的 1.2s 控件缓存失效与挽留弹窗处理
+            items.forEach { it ->
+                val b = it.b
+                val isRawBackKey = b.type == "pressKey" && (b.params["key"]?.asText().orEmpty().ifEmpty { "back" } == "back")
+                if (b.type == "swipe" || b.type == "swipeUpList" || b.type == "pressBack" || isRawBackKey) {
+                    add(
+                        Level.WARN,
+                        "护栏脚本混用了原生滑动/返回积木",
+                        "原生 swipe()/back() 不会清空 \$kit 的 1.2s 控件树缓存，紧接查找容易读到旧画面；建议替换为护栏版 kitSwipe/kitBack",
+                        it,
+                        ruleId = "raw_gesture_in_kit",
+                        plainReason = "在护栏脚本里用普通滑动/返回可能读到滑屏前的旧界面，升级成护栏版会自动刷新缓存。",
+                        quickFix = QuickFix(QuickFixKind.UPGRADE_RAW_GESTURE_TO_KIT, "升级为护栏滑动/返回", b.id)
+                    )
+                }
+            }
+
+            // 检查「点击/等待立即返回」前是否缺失倒计时停留（kitWaitCountdown / sleep >= 5s）
+            fun checkMissingCountdown(list: List<Block>, scopeName: String) {
+                var hadTaskTap = false
+                var hasDwell = false
+                list.forEachIndexed { idx, b ->
+                    val v = b.params["value"]?.asText().orEmpty()
+                    if ((b.type == "kitWaitFor" || b.type == "kitClick") && returnButtonRe.containsMatchIn(v)) {
+                        if (hadTaskTap && !hasDwell) {
+                            add(
+                                Level.WARN,
+                                "点击「${v.take(12)}」前缺少倒计时等待",
+                                "刚进入浏览落地页直接找「立即返回」会 12s 超时或被判浏览时长不足，建议在前面插入「等倒计时归零 (kitWaitCountdown)」",
+                                Item(b, scopeName, idx + 1, emptyList()),
+                                ruleId = "missing_countdown_before_return",
+                                plainReason = "任务页需要看满倒计时才会出现「立即返回」，缺少倒计时等待会直接超时失败。",
+                                quickFix = QuickFix(QuickFixKind.INSERT_KIT_WAIT_COUNTDOWN, "前置插入等倒计时归零", b.id)
+                            )
+                            // 同一组只报第一块（通常是 kitWaitFor），避免对紧接的 kitClick 重复报两条
+                            hasDwell = true
+                        }
+                    } else if (b.type == "kitWaitCountdown" || (b.type == "sleep" && (b.params["ms"]?.asNumber() ?: 0.0) >= 5000.0)) {
+                        hasDwell = true
+                    } else if (b.type == "kitClick") {
+                        hadTaskTap = true
+                        hasDwell = false
+                    }
+                    b.children.values.forEach { kids -> checkMissingCountdown(kids, scopeName) }
+                }
+            }
+            checkMissingCountdown(project.root.children["body"].orEmpty(), "主程序")
+            project.modules.forEach { m -> checkMissingCountdown(m.children["body"].orEmpty(), "模块「${m.name}」") }
+
+            // 检查 kitLaunch 后是否缺少进入活动页步骤而直接找任务按钮
+            val mainBodyBlocks = project.root.children["body"].orEmpty()
+            val launchIdx = mainBodyBlocks.indexOfFirst { it.type == "kitLaunch" }
+            if (launchIdx >= 0) {
+                val afterLaunch = mainBodyBlocks.drop(launchIdx + 1)
+                val firstAction = afterLaunch.firstOrNull {
+                    it.type in setOf("kitOpenDeepLink", "openUrl", "kitWaitFor", "kitClick", "clickNode", "waitText", "kitTaskLoop")
+                }
+                if (firstAction != null && (firstAction.type == "kitWaitFor" || firstAction.type == "kitClick")) {
+                    val v = firstAction.params["value"]?.asText().orEmpty()
+                    if (taskButtonEntryRe.containsMatchIn(v)) {
+                        add(
+                            Level.WARN,
+                            "拉起 App 后直接找任务按钮「${v.take(12)}」，可能缺少进入活动页步骤",
+                            "\$kit.launch() 只会把 App 切到前台（通常停在首页），建议在前面补一块「深链直达 (kitOpenDeepLink)」或首页入口点击步骤",
+                            Item(firstAction, "主程序", mainBodyBlocks.indexOf(firstAction) + 1, emptyList()),
+                            ruleId = "kit_launch_without_entry",
+                            plainReason = "刚打开 App 通常停在首页，直接找活动页里的任务按钮会一直等不到导致超时。"
+                        )
+                    }
+                }
+            }
+        }
+
         if (items.any { it.b.type == "kitBoot" } && items.none { it.b.type == "kitFinish" }) {
             val lastKit = items.lastOrNull { it.b.type.startsWith("kit") }
             add(
@@ -508,8 +624,10 @@ object Diagnose {
 
     private val loopTypesWithSleepCheck = setOf("forRange", "forOf", "whileGuard")
     private val waitLikeTypes = setOf(
-        "sleep", "waitText", "kitWaitFor", "flowWhenPresent", "flowRepeatUntil", "jdClosePopup", "jdDoTask"
+        "sleep", "waitText", "kitWaitFor", "kitWaitCountdown", "flowWhenPresent", "flowRepeatUntil", "jdClosePopup", "jdDoTask"
     )
+    private val returnButtonRe = Regex("立即返回|点击立即返回|已完成.*返回|返回领奖")
+    private val taskButtonEntryRe = Regex("\\+\\d+京豆|去完成|去浏览|逛一逛|浏览页面\\d|立即返回|领取奖励|开心收下")
 
     private fun containsWaitBlock(list: List<Block>): Boolean {
         for (b in list) {
@@ -618,6 +736,47 @@ object Diagnose {
                     else b.copy(params = b.params + ("code" to ParamValue.Text(replaced)))
                 }
             }
+            QuickFixKind.UPGRADE_RAW_GESTURE_TO_KIT -> {
+                val id = targetId ?: return null
+                updateBlockById(project, id) { b ->
+                    when (b.type) {
+                        "swipeUpList" -> b.copy(type = "kitSwipeUp", params = emptyMap())
+                        "swipe" -> b.copy(type = "kitSwipe")
+                        "pressBack" -> b.copy(
+                            type = "kitBack",
+                            params = mapOf("dismissLeave" to ParamValue.Bool(true))
+                        )
+                        "pressKey" -> if (b.params["key"]?.asText().orEmpty().ifEmpty { "back" } == "back") {
+                            b.copy(type = "kitBack", params = mapOf("dismissLeave" to ParamValue.Bool(true)))
+                        } else b
+                        else -> b
+                    }
+                }
+            }
+            QuickFixKind.INSERT_KIT_WAIT_COUNTDOWN -> {
+                val id = targetId ?: return null
+                insertBeforeBlockById(
+                    project,
+                    id,
+                    newBlock(
+                        "kitWaitCountdown",
+                        mapOf(
+                            "minDwellSec" to ParamValue.Num(12.0),
+                            "graceSec" to ParamValue.Num(2.0)
+                        )
+                    )
+                )
+            }
+            QuickFixKind.FIX_INVALID_COMPASS -> {
+                val id = targetId ?: return null
+                updateBlockById(project, id) { b ->
+                    val raw = b.params["compass"]?.asText().orEmpty().trim()
+                    if (NodeSelectorEngine.isValidCompass(raw)) return@updateBlockById b
+                    val repaired = raw.replace(Regex(">([pk])"), "$1")
+                    val finalCompass = if (NodeSelectorEngine.isValidCompass(repaired)) repaired else ""
+                    b.copy(params = b.params + ("compass" to ParamValue.Text(finalCompass)))
+                }
+            }
         }
         return if (next == project) null else next
     }
@@ -662,6 +821,45 @@ object Diagnose {
             root = project.root.copy(children = project.root.children + ("body" to nextRootBody)),
             modules = nextModules
         )
+    }
+
+    private fun insertBeforeBlockById(project: Project, targetId: String, toInsert: Block): Project {
+        fun insertInList(list: List<Block>): Pair<List<Block>, Boolean> {
+            val out = mutableListOf<Block>()
+            var inserted = false
+            for (b in list) {
+                if (!inserted && b.id == targetId) {
+                    out += toInsert
+                    out += b
+                    inserted = true
+                } else {
+                    var childChanged = false
+                    val nextChildren = b.children.mapValues { (_, kids) ->
+                        if (inserted) kids else {
+                            val (nextKids, hit) = insertInList(kids)
+                            if (hit) {
+                                inserted = true
+                                childChanged = true
+                            }
+                            nextKids
+                        }
+                    }
+                    out += if (childChanged) b.copy(children = nextChildren) else b
+                }
+            }
+            return out to inserted
+        }
+        val rootBody = project.root.children["body"].orEmpty()
+        val (nextRoot, hitRoot) = insertInList(rootBody)
+        if (hitRoot) {
+            return project.copy(root = project.root.copy(children = project.root.children + ("body" to nextRoot)))
+        }
+        val nextModules = project.modules.map { m ->
+            val mBody = m.children["body"].orEmpty()
+            val (nextBody, hit) = insertInList(mBody)
+            if (hit) m.copy(children = m.children + ("body" to nextBody)) else m
+        }
+        return project.copy(modules = nextModules)
     }
 
     /** Human-readable block label used in diagnostics and the audit panel. */

@@ -125,14 +125,17 @@ class AnchorSelectionPickerTest {
 
         // 稳定中文文案「已完成」「点击立即返回」应排在易变倒计时「15s」之前
         val doneProposalP3 = proposals.firstOrNull { it.value == "已完成" && it.compass == "p3" }
-        val doneProposalK = proposals.firstOrNull { it.value == "已完成" && it.compass == "k" }
+        val doneProposalK = proposals.firstOrNull { it.value == "已完成" && it.compass == "k5" }
         val returnProposalP3 = proposals.firstOrNull { it.value == "点击立即返回" && it.compass == "p3" }
-        val returnProposalK = proposals.firstOrNull { it.value == "点击立即返回" && it.compass == "k" }
+        val returnProposalK = proposals.firstOrNull { it.value == "点击立即返回" && it.compass == "k5" }
 
         assertNotNull(doneProposalP3, "应包含「已完成」p3 方案: ${proposals.map { it.title }}")
-        assertNotNull(doneProposalK, "应包含「已完成」k 抗改版方案: ${proposals.map { it.title }}")
+        assertNotNull(doneProposalK, "应包含「已完成」k5 抗改版方案: ${proposals.map { it.title }}")
         assertNotNull(returnProposalP3, "应包含「点击立即返回」p3 方案: ${proposals.map { it.title }}")
-        assertNotNull(returnProposalK, "应包含「点击立即返回」k 抗改版方案: ${proposals.map { it.title }}")
+        assertNotNull(returnProposalK, "应包含「点击立即返回」k5 抗改版方案: ${proposals.map { it.title }}")
+        proposals.forEach { p ->
+            assertTrue(NodeSelectorEngine.isValidCompass(p.compass), "生成的 compass 必须符合 AutoJs6 CompassParser 语法: ${p.compass}")
+        }
 
         // 易变倒计时 "15s" 即使存在，也不应排在稳定中文文案前面
         val firstCountdownIdx = proposals.indexOfFirst { it.value == "15s" }
@@ -187,12 +190,12 @@ class AnchorSelectionPickerTest {
         )
 
         val proposals = NodeSelectorEngine.propose(floatingBall, listOf(floatingBall, returnText, doneText))
-        val selectedK = proposals.firstOrNull { it.value == "点击立即返回" && it.compass == "k" }
+        val selectedK = proposals.firstOrNull { it.value == "点击立即返回" && it.compass == "k5" }
         assertNotNull(selectedK)
 
         val resolved = resolveStepSelectorFromProposal(selectedK, floatingBall)
         assertNotNull(resolved)
-        assertEquals(Triple("text", "点击立即返回", "k"), resolved)
+        assertEquals(Triple("text", "点击立即返回", "k5"), resolved)
 
         val step = NodeTapStep(
             id = "step-1",
@@ -206,6 +209,6 @@ class AnchorSelectionPickerTest {
         val clickParams = blocks[1].params
         assertEquals(ParamValue.Text("text"), clickParams["by"])
         assertEquals(ParamValue.Text("点击立即返回"), clickParams["value"])
-        assertEquals(ParamValue.Text("k"), clickParams["compass"])
+        assertEquals(ParamValue.Text("k5"), clickParams["compass"])
     }
 }

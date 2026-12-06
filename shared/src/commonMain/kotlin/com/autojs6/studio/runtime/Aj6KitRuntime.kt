@@ -713,14 +713,55 @@ var Kit = (function () {
             return /WebView|WebActivity|ProductDetail|Taro|BrowserActivity|TMall|H5/i.test(a);
         }
 
+        /**
+         * 解析 AutoJs6 compass 相对路径：
+         *  1. 优先调用原生 node.compass(expr)（AutoJs6 6.8+ 原生支持 p/c/s/kN）；
+         *  2. 若旧版 AutoJs6 不认识 k 指令、或裸 "k"（原生只查 1 级父节点）未命中深层可点容器，
+         *     自动按 parent() 向上兜底查找（裸 "k" 最多向上 6 层，"kN" 最多 N 层，"pN" 精确向上 N 层）。
+         */
+        function resolveCompassNode(node, rawExpr) {
+            if (!node || !rawExpr) return null;
+            var expr = String(rawExpr).replace(/^\s+|\s+${'$'}/g, '');
+            if (!expr) return null;
+            if (typeof node.compass === 'function') {
+                try {
+                    var hit = node.compass(expr);
+                    if (hit) return hit;
+                } catch (e) { kitRethrowStop(e); }
+            }
+            var km = /^k(\d*)${'$'}/.exec(expr);
+            if (km) {
+                var maxUp = km[1] ? parseInt(km[1], 10) : 6;
+                if (isNaN(maxUp) || maxUp < 1) maxUp = 6;
+                var cur = node;
+                for (var i = 0; i <= maxUp && cur; i++) {
+                    var ck = false;
+                    try { ck = !!cur.clickable(); } catch (e) { kitRethrowStop(e); ck = false; }
+                    if (ck) return cur;
+                    try { cur = cur.parent(); } catch (e) { kitRethrowStop(e); cur = null; }
+                }
+                return null;
+            }
+            var pm = /^p(\d*)${'$'}/.exec(expr);
+            if (pm) {
+                var steps = pm[1] ? parseInt(pm[1], 10) : 1;
+                if (isNaN(steps) || steps < 1) steps = 1;
+                var pcur = node;
+                for (var j = 0; j < steps && pcur; j++) {
+                    try { pcur = pcur.parent(); } catch (e) { kitRethrowStop(e); pcur = null; }
+                }
+                return pcur;
+            }
+            return null;
+        }
+
         function tapNode(it, label, sel) {
             if (!it) return false;
             var tag = label || it.t || it.d || '?';
-            // 支持 AutoJs6 compass 相对路径（如 "p2"）：优先对目标父/子容器执行无障碍 click()，
+            // 支持 AutoJs6 compass 相对路径（如 "p2" / "k4"）：优先对目标父/子容器执行无障碍 click()，
             // 若返回 false 再降级到该目标容器（或原节点）的 bounds 中心坐标点击。
-            if (sel && sel.compass && it.node && typeof it.node.compass === 'function') {
-                var target = null;
-                try { target = it.node.compass(String(sel.compass)); } catch (e) { kitRethrowStop(e); target = null; }
+            if (sel && sel.compass && it.node) {
+                var target = resolveCompassNode(it.node, sel.compass);
                 if (target) {
                     var clicked = false;
                     try { clicked = !!target.click(); } catch (e) { kitRethrowStop(e); clicked = false; }
@@ -1141,14 +1182,18 @@ var Kit = (function () {
 
         /* ---------------- 其它动作 ---------------- */
 
-        function swipeByRatio(r, ms) {
-            var x1 = Math.round(W * r[0]), y1 = Math.round(H * r[1]);
-            var x2 = Math.round(W * r[2]), y2 = Math.round(H * r[3]);
-            log('  · 滑动 (' + x1 + ',' + y1 + ') → (' + x2 + ',' + y2 + ')');
-            try { PRIM.swipeIn(x1, y1, x2, y2, ms || 500); } catch (e) { kitRethrowStop(e); log('  ! 滑动失败 ' + e); }
+        function swipePx(x1, y1, x2, y2, ms) {
+            var ax1 = Math.round(x1), ay1 = Math.round(y1);
+            var ax2 = Math.round(x2), ay2 = Math.round(y2);
+            log('  · 滑动 (' + ax1 + ',' + ay1 + ') → (' + ax2 + ',' + ay2 + ')');
+            try { PRIM.swipeIn(ax1, ay1, ax2, ay2, ms || 500); } catch (e) { kitRethrowStop(e); log('  ! 滑动失败 ' + e); }
             stat('scrolls');
             invalidate();
             PRIM.sleepIn(cfg.afterSwipeMs || 1100);
+        }
+
+        function swipeByRatio(r, ms) {
+            swipePx(W * r[0], H * r[1], W * r[2], H * r[3], ms);
         }
 
         function inputText(sel, text) {
@@ -1172,11 +1217,14 @@ var Kit = (function () {
             return true;
         }
 
-        function back() {
+        function back(opts) {
             log('  · back');
             try { PRIM.backIn(); } catch (e) { kitRethrowStop(e); }
             invalidate();
             PRIM.sleepIn(900);
+            if (opts && opts.dismissLeave) {
+                dismissLeaveDialog();
+            }
         }
 
         /**
@@ -2092,7 +2140,7 @@ var Kit = (function () {
             snap: snap, invalidate: invalidate, findOne: findOne, findAll: findAll, exists: exists,
             probe: probe, rowBind: rowBind, pageTitle: pageTitle, signature: signature,
             tapPoint: tapPoint, tapNode: tapNode, click: clickSel, back: back,
-            swipe: swipeByRatio, input: inputText, longPress: longPress, launch: launch, openDeepLink: openDeepLink,
+            swipe: swipeByRatio, swipePx: swipePx, input: inputText, longPress: longPress, launch: launch, openDeepLink: openDeepLink,
             waitFor: waitFor, waitGone: waitGone, waitVerify: waitVerify, waitCountdown: waitCountdown,
             parseDwellSec: parseDwellSec, recoverForeground: recoverForeground, isLandingPage: isLandingPage,
             goDesktop: goDesktop, findDesktopWidget: findDesktopWidget,

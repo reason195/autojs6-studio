@@ -163,7 +163,9 @@ class Aj6KitIntegrationTest {
     fun allKitBlocksAreRegisteredInCatalog() {
         val expected = listOf(
             "kitBoot", "kitLaunch", "kitOpenDeepLink", "kitGuard",
-            "kitWaitFor", "kitClick", "kitWaitCountdown", "kitFinish"
+            "kitWaitFor", "kitClick", "kitWaitCountdown",
+            "kitSwipeUp", "kitSwipe", "kitBack", "kitBackToBean", "kitTaskLoop",
+            "kitFinish"
         )
         for (type in expected) {
             assertTrue(Catalog.byType(type) != null, "Catalog 缺少护栏积木: $type")
@@ -210,6 +212,57 @@ class Aj6KitIntegrationTest {
             val logs = rt.state.logs.joinToString("\n") { it.msg }
             assertTrue(logs.contains("跳过") && logs.contains("去完成"), "命中 skipKeywords 的任务应被跳过而不是点击，实际日志:\n$logs")
             assertTrue(logs.contains("skipKeywords"), "日志应说明是命中 skipKeywords 才跳过，实际日志:\n$logs")
+        } finally {
+            rt.close()
+        }
+    }
+
+    @Test
+    fun kitCodeGenIsolatesTempVarsOrdersModulesAfterBootAndRoutesGesturesThroughKit() {
+        val mod = com.autojs6.studio.model.StudioModule(
+            id = "m_task",
+            name = "护栏等待可见控件流程",
+            children = mapOf(
+                "body" to listOf(
+                    newBlock("kitClick", mapOf("value" to com.autojs6.studio.model.ParamValue.Text("去完成"))),
+                    newBlock("kitClick", mapOf("value" to com.autojs6.studio.model.ParamValue.Text("去浏览")))
+                )
+            )
+        )
+        val proj = Samples.emptyProject("kit_scope").copy(
+            modules = listOf(mod),
+            root = com.autojs6.studio.model.Project.rootBlock().copy(
+                children = mapOf(
+                    "body" to listOf(
+                        newBlock("kitBoot", mapOf("pkg" to com.autojs6.studio.model.ParamValue.Text("com.jingdong.app.mall"))),
+                        newBlock("moduleCall", mapOf("module" to com.autojs6.studio.model.ParamValue.Text("m_task"))),
+                        newBlock("kitClick", mapOf("value" to com.autojs6.studio.model.ParamValue.Text("开心收下"))),
+                        newBlock("swipe", mapOf("x1" to com.autojs6.studio.model.ParamValue.Num(540.0), "y1" to com.autojs6.studio.model.ParamValue.Num(1520.0), "x2" to com.autojs6.studio.model.ParamValue.Num(540.0), "y2" to com.autojs6.studio.model.ParamValue.Num(997.0), "dur" to com.autojs6.studio.model.ParamValue.Num(620.0))),
+                        newBlock("pressBack"),
+                        newBlock("kitFinish")
+                    )
+                )
+            )
+        )
+        val code = CodeGen.code(proj, includeKit = false)
+        // 1) kitBoot 必须在模块声明之前显式初始化
+        val bootIdx = code.indexOf("var \$kit = Kit.boot(")
+        val modIdx = code.indexOf("function mod_护栏等待可见控件流程()")
+        assertTrue(bootIdx in 0 until modIdx, "护栏工程应先生成 Kit.boot 再输出模块函数:\n$code")
+        // 2) 每次 kitClick 生成独立临时变量名，避免同名 var _r 重复声明
+        assertFalse(code.contains("var _r ="), "不应重复生成固定 var _r:\n$code")
+        val rDecls = Regex("""var (_r\d+)\s*=\s*\$kit\.click""").findAll(code).map { it.groupValues[1] }.toList()
+        assertEquals(3, rDecls.size, "应生成 3 处独立点击结果变量:\n$code")
+        assertEquals(rDecls.distinct().size, rDecls.size, "点击结果变量名不得重复: $rDecls")
+        // 3) 护栏工程中的 swipe / pressBack 自动路由到 $kit.swipePx / $kit.back 以刷新缓存
+        assertTrue(code.contains("\$kit.swipePx(540, 1520, 540, 997, 620);"), code)
+        assertTrue(code.contains("\$kit.back();"), code)
+
+        // 在 Rhino 沙箱中可完整运行
+        val rt = SimRuntime()
+        try {
+            val (status, err) = rt.execute(CodeGen.code(proj))
+            assertEquals("finished", status, "护栏模块调用与手势路由应在沙箱中跑通: $err")
         } finally {
             rt.close()
         }

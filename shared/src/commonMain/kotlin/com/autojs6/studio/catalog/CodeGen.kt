@@ -17,16 +17,24 @@ import com.autojs6.studio.runtime.Aj6KitRuntime
 object CodeGen {
 
     fun code(project: Project, markers: Boolean = false, includeKit: Boolean = true): String {
-        val ctx = GenContext(project, markers)
+        val kitEnabled = usesKit(project)
+        val ctx = GenContext(project, markers, usesKit = kitEnabled)
         val parts = mutableListOf(header(project))
-        if (includeKit && usesKit(project)) {
+        if (includeKit && kitEnabled) {
             parts += Aj6KitRuntime.SOURCE
         }
         val modules = modulesCode(project, ctx)
-        if (modules.isNotEmpty()) parts += modules
-
         val main = generateList(project.root.children["body"].orEmpty(), project, ctx)
-        parts += if (main.isNotEmpty()) main else "// 主程序为空：从积木栏加入积木开始"
+        val mainPart = if (main.isNotEmpty()) main else "// 主程序为空：从积木栏加入积木开始"
+        if (kitEnabled) {
+            // 护栏工程先执行主流程（保证 var $kit = Kit.boot(...) 在顶部显式初始化），
+            // 模块函数声明放在主流程之后（JS 函数声明天然提升，主流程可直接调用）。
+            parts += mainPart
+            if (modules.isNotEmpty()) parts += modules
+        } else {
+            if (modules.isNotEmpty()) parts += modules
+            parts += mainPart
+        }
         return parts.joinToString("\n\n") + "\n"
     }
 
