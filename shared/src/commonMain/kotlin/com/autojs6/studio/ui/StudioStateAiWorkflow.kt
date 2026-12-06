@@ -478,3 +478,127 @@ internal fun extractDeepLinksFromBodyText(text: String, maxCount: Int = 12): Lis
     }
     return out.toList()
 }
+
+// ---- ProxyPin 抓包列表纯逻辑筛选与同名接口去重 ----
+
+internal enum class TrafficMethodFilter(val label: String) {
+    ALL("全部"),
+    POST("POST"),
+    GET("GET")
+}
+
+internal data class TrafficDisplayGroup(
+    val representative: TrafficFlow,
+    val count: Int,
+    val normalizedPath: String
+)
+
+private val STATIC_NOISE_EXTENSIONS = setOf(
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".mp4", ".mp3", ".m3u8", ".ts"
+)
+
+private val VOLATILE_QUERY_KEYS = setOf(
+    "t", "_t", "ts", "timestamp", "nonce", "rand", "_", "r",
+    "uuid", "traceid", "reqid", "requestid", "sign", "signature"
+)
+
+private val ROUTE_QUERY_KEYS = setOf(
+    "functionid", "action", "method", "api", "op", "cmd", "type", "service", "event"
+)
+
+/** 判断抓包条目是否为常见静态图片/字体/音视频噪音资源（WebSocket 不视为静态噪音）。 */
+internal fun isStaticNoiseTrafficFlow(flow: TrafficFlow): Boolean {
+    if (flow.isWebSocket) return false
+    val raw = flow.path.ifBlank { flow.url }.trim()
+    if (raw.isEmpty()) return false
+    val withoutQuery = raw.substringBefore('?').substringBefore('#').lowercase()
+    return STATIC_NOISE_EXTENSIONS.any { ext -> withoutQuery.endsWith(ext) }
+}
+
+/** 归一化接口路径用于同名去重：剥离时间戳/随机数等易变参数，保留核心路由参数（如 functionId/action）。 */
+internal fun normalizeTrafficPathForDedupe(rawPath: String): String {
+    val trimmed = rawPath.trim()
+    if (trimmed.isEmpty()) return "/"
+    val withoutFragment = trimmed.substringBefore('#')
+    val qIdx = withoutFragment.indexOf('?')
+    val basePath = (if (qIdx >= 0) withoutFragment.substring(0, qIdx) else withoutFragment)
+        .ifBlank { "/" }
+    if (qIdx < 0) return basePath
+    val query = withoutFragment.substring(qIdx + 1)
+    if (query.isBlank()) return basePath
+    val kept = query.split('&')
+        .mapNotNull { part ->
+            val eq = part.indexOf('=')
+            val key = (if (eq >= 0) part.substring(0, eq) else part).trim()
+            if (key.isEmpty()) return@mapNotNull null
+            val lower = key.lowercase()
+            if (lower in VOLATILE_QUERY_KEYS) return@mapNotNull null
+            if (lower in ROUTE_QUERY_KEYS && eq >= 0) {
+                val valPart = part.substring(eq + 1).trim()
+                if (valPart.isNotEmpty()) "$key=$valPart" else key
+            } else {
+                key
+            }
+        }
+        .distinct()
+        .sorted()
+    return if (kept.isEmpty()) basePath else "$basePath?${kept.joinToString("&")}"
+}
+
+/** 对抓包列表执行静态资源过滤、HTTP 方法筛选、关键词即时匹配及同名接口去重计数。 */
+internal fun filterAndGroupTrafficFlows(
+    flows: List<TrafficFlow>,
+    methodFilter: TrafficMethodFilter = TrafficMethodFilter.ALL,
+    keyword: String = "",
+    hideStaticNoise: Boolean = true,
+    dedupeSimilar: Boolean = true
+): List<TrafficDisplayGroup> {
+    if (flows.isEmpty()) return emptyList()
+    val kw = keyword.trim().lowercase()
+
+    val filtered = flows.filter { f ->
+        if (hideStaticNoise && isStaticNoiseTrafficFlow(f)) return@filter false
+        when (methodFilter) {
+            TrafficMethodFilter.ALL -> Unit
+            TrafficMethodFilter.POST -> if (!f.method.equals("POST", ignoreCase = true)) return@filter false
+            TrafficMethodFilter.GET -> if (!f.method.equals("GET", ignoreCase = true)) return@filter false
+        }
+        if (kw.isNotEmpty()) {
+            val hit = f.path.lowercase().contains(kw) ||
+                f.domain.lowercase().contains(kw) ||
+                f.url.lowercase().contains(kw) ||
+                f.method.lowercase().contains(kw) ||
+                (f.status > 0 && f.status.toString().contains(kw))
+            if (!hit) return@filter false
+        }
+        true
+    }
+
+    if (!dedupeSimilar) {
+        return filtered.map { f ->
+            TrafficDisplayGroup(
+                representative = f,
+                count = 1,
+                normalizedPath = f.path.ifBlank { f.url }
+            )
+        }
+    }
+
+    val grouped = LinkedHashMap<String, MutableList<TrafficFlow>>()
+    for (f in filtered) {
+        val normPath = normalizeTrafficPathForDedupe(f.path.ifBlank { f.url })
+        val key = "${f.method.uppercase()}|${f.domain.lowercase()}|$normPath"
+        grouped.getOrPut(key) { mutableListOf() }.add(f)
+    }
+    return grouped.values.map { list ->
+        val rep = list.firstOrNull { it.flowId.isNotBlank() } ?: list.first()
+        val normPath = normalizeTrafficPathForDedupe(rep.path.ifBlank { rep.url })
+        TrafficDisplayGroup(
+            representative = rep,
+            count = list.size,
+            normalizedPath = normPath
+        )
+    }
+}
