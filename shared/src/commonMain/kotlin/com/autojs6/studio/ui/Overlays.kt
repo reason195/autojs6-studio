@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,6 +77,7 @@ import com.autojs6.studio.ui.panes.SmallButton
 import com.autojs6.studio.ui.panes.TinyToggle
 
 /** Shared modal frame: full-screen scrim + a wide elevated card with a clean header slot. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OverlayFrame(
     title: String,
@@ -100,44 +103,74 @@ private fun OverlayFrame(
             border = BorderStroke(1.dp, Palette.borderSoft),
             shadowElevation = 10.dp
         ) {
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                    if (subtitle.isNotBlank()) {
-                        Text(
-                            subtitle,
-                            fontSize = 11.5.sp,
-                            color = Palette.textDim,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    headerActions?.invoke()
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Palette.panelAlt)
-                            .clickable(onClick = onClose),
-                        contentAlignment = Alignment.Center
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val compactHeader = maxWidth < 640.dp
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(
+                            start = 16.dp,
+                            end = 14.dp,
+                            top = 12.dp,
+                            bottom = if (compactHeader && headerActions != null) 8.dp else 12.dp
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "关闭",
-                            tint = Palette.textDim,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Palette.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (subtitle.isNotBlank()) {
+                                Text(
+                                    subtitle,
+                                    fontSize = 11.5.sp,
+                                    color = Palette.textDim,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (!compactHeader && headerActions != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                headerActions()
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Palette.panelAlt)
+                                .clickable(onClick = onClose),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "关闭",
+                                tint = Palette.textDim,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
+                    if (compactHeader && headerActions != null) {
+                        FlowRow(
+                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            headerActions()
+                        }
+                    }
+                    Divider()
+                    body(Modifier.weight(1f))
                 }
-                Divider()
-                body(Modifier.weight(1f))
             }
         }
     }
@@ -171,19 +204,36 @@ fun PickerOverlay(state: StudioState) {
         }
     ) { bodyMod ->
         Column(bodyMod) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ViewTab("列表", s.view == PickerView.LIST) { state.pickerSetView(PickerView.LIST) }
-                Spacer(Modifier.width(4.dp))
-                ViewTab("截图", s.view == PickerView.SHOT) { state.pickerSetView(PickerView.SHOT) }
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f)) {
-                    SearchField(s.query, { state.pickerSetQuery(it) }, "过滤：文本 / desc / id / 类名")
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                val compactBar = maxWidth < 560.dp
+                if (compactBar) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ViewTab("列表", s.view == PickerView.LIST) { state.pickerSetView(PickerView.LIST) }
+                            ViewTab("截图", s.view == PickerView.SHOT) { state.pickerSetView(PickerView.SHOT) }
+                            Spacer(Modifier.weight(1f))
+                            TinyToggle("只看可点击", s.onlyClickable) { state.pickerSetOnlyClickable(it) }
+                        }
+                        SearchField(s.query, { state.pickerSetQuery(it) }, "过滤：文字 / 描述 / ID")
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ViewTab("列表", s.view == PickerView.LIST) { state.pickerSetView(PickerView.LIST) }
+                        ViewTab("截图", s.view == PickerView.SHOT) { state.pickerSetView(PickerView.SHOT) }
+                        Box(Modifier.weight(1f)) {
+                            SearchField(s.query, { state.pickerSetQuery(it) }, "过滤：文字 / 描述 / ID / 类名")
+                        }
+                        TinyToggle("只看可点击", s.onlyClickable) { state.pickerSetOnlyClickable(it) }
+                    }
                 }
-                Spacer(Modifier.width(10.dp))
-                TinyToggle("只看可点击", s.onlyClickable) { state.pickerSetOnlyClickable(it) }
             }
 
             s.region?.let { r ->
@@ -301,7 +351,14 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
             ) {
                 Text(PickerLogic.shortClass(n.className), fontSize = 9.5.sp, color = Palette.textDim, modifier = Modifier.widthIn(min = 60.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(n.text.ifEmpty { n.desc.ifEmpty { "—" } }, fontSize = 11.sp, color = Palette.text, maxLines = 1, modifier = Modifier.weight(1f))
+                Text(
+                    n.text.ifEmpty { n.desc.ifEmpty { "—" } },
+                    fontSize = 11.sp,
+                    color = Palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
                 if (n.id.isNotEmpty()) {
                     Spacer(Modifier.width(5.dp))
                     Text("#" + PickerLogic.shortId(n.id), fontSize = 9.sp, color = Palette.info)
@@ -553,7 +610,7 @@ private fun PickerDetail(state: StudioState) {
             KV("位移", "$dx, $dy · 距离 ${kotlin.math.sqrt((dx * dx + dy * dy).toDouble()).toInt()}px")
         }
         Spacer(Modifier.height(8.dp))
-        Text("在截图上点两下取起止点，也可以点两个控件用它们的中心；第三下会重新取起点。", fontSize = 10.sp, color = Palette.textDim)
+        Text("在截图上依次点选起点和终点；点第三下可重新取起点。", fontSize = 10.5.sp, color = Palette.textDim)
         Spacer(Modifier.height(8.dp))
         SmallButton("填入起止坐标", primary = a != null && b != null) {
             if (a != null && b != null) {
@@ -575,7 +632,7 @@ private fun PickerDetail(state: StudioState) {
         KV("取点", if (coord != null) "${coord.first}, ${coord.second}" else "未取")
         KV("节点中心", if (n != null) "${n.centerX}, ${n.centerY}" else "—")
         Spacer(Modifier.height(6.dp))
-        Text("分辨率变了坐标就会失效；能选控件就不要用坐标。", fontSize = 10.sp, color = Palette.textDim)
+        Text("坐标会随屏幕分辨率变化；能选控件时优先选控件。", fontSize = 10.5.sp, color = Palette.textDim)
         Spacer(Modifier.height(8.dp))
         SmallButton("用这个坐标填入", primary = coord != null || n != null) {
             val pt = coord ?: n?.let { it.centerX to it.centerY }
@@ -611,7 +668,7 @@ private fun PickerDetail(state: StudioState) {
     val compassHint = s.candidates.firstOrNull()?.compass.orEmpty()
     if (compassHint.isNotEmpty()) {
         Text(
-            "该节点本身不可点，将自动通过 compass(\"$compassHint\") 定位到可点击父容器。",
+            "该元素本身不可点，将自动向上查找可点区域（compass(\"$compassHint\")）。",
             fontSize = 10.5.sp,
             color = Palette.accent,
             modifier = Modifier.padding(bottom = 6.dp)
@@ -759,9 +816,7 @@ fun AuditOverlay(state: StudioState) {
         onClose = { state.closeOverlay() },
         headerActions = {
             SmallButton("体检全部") { state.rerunAudit() }
-            Spacer(Modifier.width(5.dp))
             SmallButton("修好 $fixable 处", primary = fixable > 0) { state.applyAuditFixes() }
-            Spacer(Modifier.width(5.dp))
             SmallButton("复制报告") { state.copyAuditReport() }
         }
     ) { bodyMod ->
@@ -815,9 +870,9 @@ fun AuditOverlay(state: StudioState) {
                 }
             }
             Text(
-                state.auditNote.ifEmpty { "体检只读页面、只调 ui_find / ui_explain_selector，不改脚本；修好会先快照，可撤销。" },
-                fontSize = 10.sp, color = Palette.textDim,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                state.auditNote.ifEmpty { "体检只检查当前页面，不会改动脚本；点击「修好」会自动备份，随时可撤销。" },
+                fontSize = 10.5.sp, color = Palette.textDim,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
     }
@@ -838,15 +893,10 @@ fun RecorderOverlay(state: StudioState) {
             SmallButton(if (recording) "停止" else "开始录制", primary = !recording) {
                 if (recording) state.recorderStop() else state.recorderStart()
             }
-            Spacer(Modifier.width(5.dp))
             SmallButton("生成积木（新 ${s.freshCount}）") { state.generateFromRecording() }
-            Spacer(Modifier.width(5.dp))
             SmallButton("读取并生成") { state.recorderFetchAndGenerate() }
-            Spacer(Modifier.width(5.dp))
             SmallButton("导出脚本") { state.recorderExportScript() }
-            Spacer(Modifier.width(5.dp))
             SmallButton("导入文件") { state.recorderImport() }
-            Spacer(Modifier.width(5.dp))
             SmallButton("清空") { state.recorderClear() }
         }
     ) { bodyMod ->
@@ -855,8 +905,8 @@ fun RecorderOverlay(state: StudioState) {
                 if (s.events.isEmpty()) {
                     item {
                         EmptyHint(
-                            if (recording) "已开始，等你操作手机…"
-                            else "还没录到内容。点「开始录制」，然后在手机上操作。"
+                            if (recording) "已开始录制，请在手机上操作…"
+                            else "暂无录制操作。点「开始录制」后在手机上点按或滑动即可。"
                         )
                     }
                 }
@@ -894,12 +944,10 @@ fun RecorderOverlay(state: StudioState) {
             }
             Text(
                 s.note.ifEmpty {
-                    "点「开始录制」把监听脚本推到手机，然后在手机上操作（点按、滑动）。" +
-                        "AutoJs6 里脚本一旦常驻触摸监听，同进程的 MCP 服务就不再应答，所以录制期间不读事件——" +
-                        "操作完在手机上停止脚本（或点「停止」），再点「读取并生成」。"
+                    "点「开始录制」后去手机上正常点按或滑动；操作完点「停止」，再点「读取并生成」即可转为积木。"
                 },
-                fontSize = 10.sp, color = Palette.textDim,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                fontSize = 10.5.sp, color = Palette.textDim,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
     }
