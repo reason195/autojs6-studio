@@ -9,8 +9,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.ui.Palette
+import com.autojs6.studio.ui.currentStudioStyle
 
 enum class BadgeKind { IDLE, RUN, OK, WARN, ERR }
 
@@ -110,8 +115,47 @@ fun EmptyHint(text: String, modifier: Modifier = Modifier) {
         color = Palette.textDim,
         fontSize = 12.sp,
         lineHeight = 18.sp,
-        modifier = modifier.padding(vertical = 16.dp, horizontal = 6.dp)
+        modifier = modifier.padding(vertical = 14.dp, horizontal = 8.dp)
     )
+}
+
+/**
+ * 引导型空状态卡片：一句话说明当前状态，并可选附带直达动作按钮。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EmptyStateCard(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    actions: (@Composable () -> Unit)? = null
+) {
+    StudioCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(16.dp)
+    ) {
+        Text(
+            title,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Palette.text
+        )
+        Text(
+            subtitle,
+            fontSize = 12.sp,
+            color = Palette.textDim,
+            lineHeight = 18.sp
+        )
+        if (actions != null) {
+            FlowRow(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                actions()
+            }
+        }
+    }
 }
 
 @Composable
@@ -145,7 +189,7 @@ fun StudioCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(currentStudioStyle.shapeLg),
         color = Palette.card,
         border = BorderStroke(1.dp, accentBorder ?: Palette.borderSoft),
         shadowElevation = 1.dp
@@ -173,7 +217,7 @@ fun CollapsibleCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(currentStudioStyle.shapeLg),
         color = Palette.card,
         border = BorderStroke(1.dp, Palette.borderSoft),
         shadowElevation = 1.dp
@@ -283,6 +327,7 @@ fun SectionTabs(
                         Spacer(Modifier.width(4.dp))
                         Box(
                             Modifier
+                                .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
                                 .clip(CircleShape)
                                 .background(Palette.err)
                                 .padding(horizontal = 4.5.dp, vertical = 0.5.dp),

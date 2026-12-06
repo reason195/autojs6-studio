@@ -105,7 +105,8 @@ fun PalettePanel(
     LaunchedEffect(searchFocusTick) {
         if (searchFocusTick > 0) runCatching { searchFocus.requestFocus() }
     }
-    val collapsed = remember { mutableStateOf(Catalog.CATS.map { it.id }.toSet()) }
+    // 默认展开首个分类，避免初见时只看到折叠标题
+    val collapsed = remember { mutableStateOf(Catalog.CATS.drop(1).map { it.id }.toSet()) }
 
     val grouped = remember(query, beginner) {
         val q = query.trim().lowercase()
@@ -139,11 +140,26 @@ fun PalettePanel(
             PopularRow(popular, onAdd, drag, longPressDrag, onDrop)
         }
         if (grouped.isEmpty()) {
-            EmptyHint(
-                if (beginner) "简单模式只显示入门积木，点顶栏「⋯ → 切换到完整模式」可查看全部。"
-                else "没有匹配的积木，换个关键词试试（如「点击」「等待」）。",
-                Modifier.padding(horizontal = 14.dp)
-            )
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                EmptyHint(
+                    if (beginner) "简单模式只显示入门积木，点下方切换完整模式可查看全部。"
+                    else "没有匹配的积木，换个关键词试试（如「点击」「等待」）。",
+                    Modifier
+                )
+                if (query.isNotEmpty()) {
+                    Text(
+                        "清空搜索",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = P.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(P.accent.copy(alpha = 0.10f))
+                            .clickable { query = "" }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
         }
         LazyColumn(
             Modifier.weight(1f),

@@ -71,6 +71,7 @@ import com.autojs6.studio.ui.EmptyCanvasGuide
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.EmptyHint
+import com.autojs6.studio.ui.components.EmptyStateCard
 import com.autojs6.studio.ui.components.StudioCard
 import com.autojs6.studio.ui.currentStudioStyle
 import com.autojs6.studio.ui.fields.InlineField
@@ -181,21 +182,14 @@ fun CanvasPanel(
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    StudioCard(contentPadding = PaddingValues(20.dp)) {
-                        Text("画布还是空的", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                        Text(
-                            "添加积木块自由拼装，或从模板库套用现成脚本快速开始。",
-                            fontSize = 12.sp,
-                            color = P.textDim,
-                            lineHeight = 18.sp
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
-                            SmallButton("+ 添加积木", primary = true) { onShowPalette() }
-                            SmallButton("浏览模板库") { onTemplates() }
-                        }
+                    EmptyStateCard(
+                        title = "画布还是空的",
+                        subtitle = "从左侧或下方添加积木自由拼装，也可以套用现成模板快速开始。",
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SmallButton("+ 添加积木", primary = true) { onShowPalette() }
+                        SmallButton("浏览模板库") { onTemplates() }
+                        SmallButton("快速开始") { onShowGuide() }
                     }
                 }
             }
@@ -261,27 +255,29 @@ private fun BlockCard(
     val accent = Color(Catalog.colorOf(def.cat))
     val selected = selectedId == block.id
 
+    val cardShape = RoundedCornerShape(currentStudioStyle.shapeLg)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (drag != null) Modifier.onGloballyPositioned {
                 drag.registerCard(DropCard(block.id, parentId, slot, index, it.boundsInRoot()))
             } else Modifier),
-        shape = RoundedCornerShape(12.dp),
+        shape = cardShape,
         color = P.card,
-        shadowElevation = if (selected) 3.dp else 1.dp,
+        shadowElevation = if (selected) 4.dp else 1.dp,
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
+            width = if (selected) 2.dp else 1.dp,
             color = if (selected) accent else P.borderSoft
         )
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .then(if (selected) Modifier.background(accent.copy(alpha = 0.035f)) else Modifier)
                 .clickable { repo.select(block.id) }
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 13.dp, vertical = 11.dp)
         ) {
-            // 标题行：干净清爽，长标题不再被右侧 5 个按钮挤断
+            // 标题行：干净清爽，长标题不再被右侧按钮挤断
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -289,7 +285,10 @@ private fun BlockCard(
             ) {
                 Box(
                     Modifier
-                        .size(width = 4.dp, height = 18.dp)
+                        .size(
+                            width = if (selected) 5.dp else 4.dp,
+                            height = if (selected) 20.dp else 17.dp
+                        )
                         .clip(RoundedCornerShape(999.dp))
                         .background(accent)
                 )
@@ -383,7 +382,7 @@ private fun BlockCard(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, top = 10.dp)
+                        .padding(start = 10.dp, top = 8.dp)
                         .then(if (drag != null) Modifier.onGloballyPositioned {
                             drag.registerContainer(DropContainer(block.id, slotDef.key, kids.size, it.boundsInRoot()))
                         } else Modifier)
@@ -394,7 +393,7 @@ private fun BlockCard(
                             color = if (hot) P.accent else P.borderSoft,
                             shape = RoundedCornerShape(10.dp)
                         )
-                        .padding(10.dp),
+                        .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(slotDef.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = P.textDim)
@@ -505,6 +504,7 @@ private fun ParamRow(
                 return@forEach
             }
             Row(
+                modifier = Modifier.align(Alignment.CenterVertically),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
