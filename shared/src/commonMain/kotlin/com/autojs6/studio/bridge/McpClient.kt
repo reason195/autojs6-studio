@@ -706,17 +706,55 @@ class McpClient(
         )
     }
     suspend fun runScript(source: String, name: String): String {
-        val r = callTool("script_run", buildJsonObject {
-            put("source", source)
-            put("name", name)
-            put("timeoutMs", 60_000)
-            put("captureConsole", true)
-            put("maxConsoleLines", 300)
-        }, timeoutMs = 70_000)
-        return r.text
+        val encodedBytes = estimateJsonStringBytes(source)
+        if (encodedBytes > BRIDGE_SAFE_CHUNK_BYTES) {
+            return runOversizedScriptViaFile(
+                source = source,
+                name = name,
+                args = null,
+                waitForCompletion = true,
+                captureConsole = true,
+                maxConsoleLines = 300,
+                timeoutMs = 70_000
+            )
+        }
+        return try {
+            val r = callTool("script_run", buildJsonObject {
+                put("source", source)
+                put("name", name)
+                put("timeoutMs", 60_000)
+                put("captureConsole", true)
+                put("maxConsoleLines", 300)
+            }, timeoutMs = 70_000)
+            r.text
+        } catch (e: BridgeException) {
+            if (!isBridgeSizeLimitError(e)) throw e
+            runOversizedScriptViaFile(
+                source = source,
+                name = name,
+                args = null,
+                waitForCompletion = true,
+                captureConsole = true,
+                maxConsoleLines = 300,
+                timeoutMs = 70_000,
+                chunkLimitBytes = BRIDGE_FALLBACK_CHUNK_BYTES
+            )
+        }
     }
 
     suspend fun scriptRun(source: String, name: String, args: JsonObject?, waitForCompletion: Boolean = false): String {
+        val encodedBytes = estimateJsonStringBytes(source)
+        if (encodedBytes > BRIDGE_SAFE_CHUNK_BYTES) {
+            return runOversizedScriptViaFile(
+                source = source,
+                name = name,
+                args = args,
+                waitForCompletion = waitForCompletion,
+                captureConsole = false,
+                maxConsoleLines = 200,
+                timeoutMs = 65_000
+            )
+        }
         val a = buildJsonObject {
             put("source", source)
             put("name", name)
@@ -724,7 +762,45 @@ class McpClient(
             put("captureConsole", false)
             if (args != null) put("arguments", args)
         }
-        return callTool("script_run", a, timeoutMs = 65_000).text
+        return try {
+            callTool("script_run", a, timeoutMs = 65_000).text
+        } catch (e: BridgeException) {
+            if (!isBridgeSizeLimitError(e)) throw e
+            runOversizedScriptViaFile(
+                source = source,
+                name = name,
+                args = args,
+                waitForCompletion = waitForCompletion,
+                captureConsole = false,
+                maxConsoleLines = 200,
+                timeoutMs = 65_000,
+                chunkLimitBytes = BRIDGE_FALLBACK_CHUNK_BYTES
+            )
+        }
+    }
+
+    private suspend fun runOversizedScriptViaFile(
+        source: String,
+        name: String,
+        args: JsonObject?,
+        waitForCompletion: Boolean,
+        captureConsole: Boolean,
+        maxConsoleLines: Int,
+        timeoutMs: Long,
+        chunkLimitBytes: Int = BRIDGE_SAFE_CHUNK_BYTES
+    ): String {
+        val safeBase = sanitizeTempScriptName(name)
+        val relPath = ".studio_tmp/$safeBase.js"
+        filesWriteChunked(relPath, source, overwrite = true, timeoutMs = 20_000, chunkLimitBytes = chunkLimitBytes)
+        val toolTimeout = (timeoutMs - 5_000L).coerceIn(5_000L, 300_000L)
+        return callTool("script_run_file", buildJsonObject {
+            put("path", relPath)
+            put("waitForCompletion", waitForCompletion)
+            put("captureConsole", captureConsole)
+            put("maxConsoleLines", maxConsoleLines)
+            put("timeoutMs", toolTimeout)
+            if (args != null) put("arguments", args)
+        }, timeoutMs = timeoutMs).text
     }
 
     suspend fun scriptStop(executionId: Long): String =
@@ -1085,18 +1161,87 @@ class McpClient(
         timeoutMs: Long = 15_000
     ): List<DeviceScriptEntry> = filesListPage(path, recursive, maxEntries, timeoutMs).entries
 
-    /** 写入文本文件到手机 AutoJs6 工作区（files_write）。 */
+    /** 写入文本文件到手机 AutoJs6 工作区（files_write；超出单次 Binder 预算时自动分片写入并合并）。 */
     suspend fun filesWrite(path: String, content: String, overwrite: Boolean = true, timeoutMs: Long = 15_000): String {
+        val clean = validateWorkspaceRelPath(path)
+        if (estimateJsonStringBytes(content) > BRIDGE_SAFE_CHUNK_BYTES) {
+            return filesWriteChunked(clean, content, overwrite = overwrite, timeoutMs = timeoutMs)
+        }
+        return try {
+            callTool("files_write", buildJsonObject {
+                put("path", clean)
+                put("content", content)
+                put("overwrite", overwrite)
+                put("createDirs", true)
+            }, timeoutMs).text
+        } catch (e: BridgeException) {
+            if (!isBridgeSizeLimitError(e)) throw e
+            filesWriteChunked(clean, content, overwrite = overwrite, timeoutMs = timeoutMs, chunkLimitBytes = BRIDGE_FALLBACK_CHUNK_BYTES)
+        }
+    }
+
+    private fun validateWorkspaceRelPath(path: String): String {
         val clean = path.trim()
         if (clean.isEmpty() || clean.startsWith("/") || clean.contains('\\') || clean.split('/').any { it == ".." || it.isEmpty() }) {
             throw BridgeException("无效的工作区相对路径：$path", "INVALID_ARGUMENTS")
         }
-        return callTool("files_write", buildJsonObject {
-            put("path", clean)
-            put("content", content)
-            put("overwrite", overwrite)
-            put("createDirs", true)
-        }, timeoutMs).text
+        return clean
+    }
+
+    /**
+     * 绕开 AutoJs6 MCP 96 KiB Binder 请求上限的无损分片写入：
+     * 1) 每片严格不超过 chunkLimitBytes，通过官方 files_write 落盘到 .studio_tmp/<token>_p<i>.txt；
+     * 2) 用 <400B 的短 script_run 在设备端顺序拼接写入目标相对路径并清理临时分片。
+     */
+    private suspend fun filesWriteChunked(
+        cleanPath: String,
+        content: String,
+        overwrite: Boolean,
+        timeoutMs: Long,
+        chunkLimitBytes: Int = BRIDGE_SAFE_CHUNK_BYTES
+    ): String {
+        val chunks = splitTextForBridgeBudget(content, chunkLimitBytes)
+        if (chunks.size <= 1) {
+            return callTool("files_write", buildJsonObject {
+                put("path", cleanPath)
+                put("content", content)
+                put("overwrite", overwrite)
+                put("createDirs", true)
+            }, timeoutMs).text
+        }
+        val token = "c_${kotlin.math.abs(cleanPath.hashCode())}_${content.length}_${chunks.size}"
+        val partPaths = chunks.indices.map { i -> ".studio_tmp/${token}_p$i.txt" }
+        chunks.forEachIndexed { idx, chunk ->
+            callTool("files_write", buildJsonObject {
+                put("path", partPaths[idx])
+                put("content", chunk)
+                put("overwrite", true)
+                put("createDirs", true)
+            }, timeoutMs)
+        }
+        val quotedTarget = JsonPrimitive(cleanPath).toString()
+        val quotedPrefix = JsonPrimitive(".studio_tmp/${token}_p").toString()
+        val mergeSource = buildString {
+            append("var d=files.cwd();")
+            append("var o=files.join(d,").append(quotedTarget).append(");")
+            append("files.ensureDir(o);")
+            if (!overwrite) append("if(files.exists(o))throw new Error('FILE_EXISTS');")
+            append("var b='';")
+            append("for(var i=0;i<").append(chunks.size).append(";i++){")
+            append("var p=files.join(d,").append(quotedPrefix).append("+i+'.txt');")
+            append("b+=files.read(p);files.remove(p);")
+            append("}")
+            append("files.write(o,b);")
+        }
+        callTool("script_run", buildJsonObject {
+            put("source", mergeSource)
+            put("name", "studio_chunk_merge")
+            put("waitForCompletion", true)
+            put("captureConsole", false)
+            put("timeoutMs", 20_000)
+            put("workingDirectory", ".")
+        }, timeoutMs = 25_000)
+        return """{"path":$quotedTarget,"chunks":${chunks.size},"length":${content.length}}"""
     }
 
     /** 运行手机 AutoJs6 工作区已有脚本文件（script_run_file）。 */
@@ -1383,4 +1528,83 @@ object SseFrames {
         }
         return false
     }
+}
+
+/**
+ * AutoJs6 MCP Server 的 Binder 单次请求编码上限通常为 96 KiB（98304 字节，含 JSON 转义与协议头）。
+ * 留出充足余量：默认单片上限 40 KB；命中降级时保守退避到 20 KB。
+ */
+internal const val BRIDGE_SAFE_CHUNK_BYTES = 40_000
+internal const val BRIDGE_FALLBACK_CHUNK_BYTES = 20_000
+
+internal fun isBridgeSizeLimitError(e: BridgeException): Boolean {
+    val msg = e.message.orEmpty()
+    return msg.contains("LIMIT_EXCEEDED", ignoreCase = true) ||
+        msg.contains("byte budget", ignoreCase = true) ||
+        msg.contains("exceeds the negotiated", ignoreCase = true)
+}
+
+internal fun sanitizeTempScriptName(name: String): String {
+    val cleaned = name.trim()
+        .removeSuffix(".js")
+        .replace(Regex("[^A-Za-z0-9_\\-\\u4E00-\\u9FFF]"), "_")
+        .trim('_')
+        .take(48)
+    return cleaned.ifEmpty { "a6studio_run" }
+}
+
+/** 估算字符串经 JSON 字符串编码后的 UTF-8 字节数（不含外层双引号）。 */
+internal fun estimateJsonStringBytes(text: String): Int {
+    var total = 0
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        total += when {
+            c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t' || c == '\b' || c == '\u000C' -> 2
+            c.code < 0x20 -> 6
+            c.code <= 0x7F -> 1
+            c.code <= 0x7FF -> 2
+            c.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate() -> {
+                i++
+                4
+            }
+            else -> 3
+        }
+        i++
+    }
+    return total
+}
+
+/** 按 JSON 编码后 UTF-8 字节上限安全切分文本，绝不拆断 Unicode 代理对。 */
+internal fun splitTextForBridgeBudget(text: String, maxEncodedBytes: Int = BRIDGE_SAFE_CHUNK_BYTES): List<String> {
+    if (text.isEmpty()) return listOf("")
+    val limit = maxEncodedBytes.coerceAtLeast(1024)
+    val result = mutableListOf<String>()
+    var start = 0
+    var acc = 0
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        val isSurrogatePair = c.isHighSurrogate() && i + 1 < text.length && text[i + 1].isLowSurrogate()
+        val stepChars = if (isSurrogatePair) 2 else 1
+        val stepBytes = when {
+            isSurrogatePair -> 4
+            c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t' || c == '\b' || c == '\u000C' -> 2
+            c.code < 0x20 -> 6
+            c.code <= 0x7F -> 1
+            c.code <= 0x7FF -> 2
+            else -> 3
+        }
+        if (acc + stepBytes > limit && i > start) {
+            result += text.substring(start, i)
+            start = i
+            acc = 0
+        }
+        acc += stepBytes
+        i += stepChars
+    }
+    if (start < text.length) {
+        result += text.substring(start)
+    }
+    return result
 }

@@ -195,12 +195,28 @@ import kotlinx.serialization.json.put
                 deviceStatusText = "真机：已连接"
                 deviceStatusLevel = "ok"
             } catch (e: BridgeException) {
-                appendDevice("error", "真机调用失败：${e.message}")
-                appendDevice("info", "常见原因：MCP 未开启 / 地址不对 / 网络不可达。可先跑本地模拟。")
-                runStatus = "真机不可用"
-                runStatusLevel = "err"
-                deviceStatusText = "真机：连接失败"
-                deviceStatusLevel = "err"
+                val msg = e.message.orEmpty()
+                val isPayloadLimit = msg.contains("LIMIT_EXCEEDED", ignoreCase = true) ||
+                    msg.contains("byte budget", ignoreCase = true)
+                val isBizToolError = isPayloadLimit ||
+                    e.code == "INVALID_ARGUMENTS" ||
+                    e.code == "TOOL_ERROR" ||
+                    e.code == "MCP_TOOL_ERROR"
+                appendDevice("error", "真机调用失败：$msg")
+                if (isPayloadLimit) {
+                    appendDevice("info", "提示：单次桥接请求超过设备字节预算，已自动支持分片传输；若仍受限请检查设备存储空间或等待在跑脚本结束。")
+                    runStatus = "请求超限"
+                    runStatusLevel = "err"
+                } else if (isBizToolError) {
+                    runStatus = "真机执行失败"
+                    runStatusLevel = "err"
+                } else {
+                    appendDevice("info", "常见原因：MCP 未开启 / 地址不对 / 网络不可达。可先跑本地模拟。")
+                    runStatus = "真机不可用"
+                    runStatusLevel = "err"
+                    deviceStatusText = "真机：连接失败"
+                    deviceStatusLevel = "err"
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
