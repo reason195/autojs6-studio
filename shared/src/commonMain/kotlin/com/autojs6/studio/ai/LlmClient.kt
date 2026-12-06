@@ -124,6 +124,15 @@ class LlmClient(private val http: HttpClient) {
                 "允许的积木 type 白名单：autoWait, kitBoot(name,pkg,maxRuntimeMs), kitLaunch(pkg), openUrl(url), kitGuard, kitWaitFor(by,match,value,timeoutMs), kitClick(by,match,value,compass), clickNode(by,value,timeout,compass), longClickNode(by,value,timeout), setTextNode(by,value,text), waitText(by,value,timeout), coordClick(x,y), swipe(x1,y1,x2,y2,dur), swipeUpList, pressBack, pressHome, sleep(ms), toast(text), log(text), kitWaitCountdown(minDwellSec,graceSec), kitEnsureForeground(pkg), forRange(var,times)+children, flowWhenPresent(by,value,timeout)+children, flowRepeatUntil(by,value,max,gapMs)+children, ocrSelect(engine,var), httpGet(url,var), httpPostJson(url,payload,var), kitFinish(result)。" +
                 "优先使用真机控件树中真实存在的 text/desc，当节点本身不可点但有 compass=pN 时，必须在 kitClick/clickNode 中填入 compass（如 \"p3\" 或 \"k\"）；从零生成完整脚本时必须以 autoWait + kitBoot 开头、kitFinish 结尾。"
 
+        private const val AGENT_STEP_SYSTEM_PROMPT =
+            "你是 AutoJs6 Studio 的受控手机自动化代理（Android Device Agent）。" +
+                "每次只根据用户的中文目标、当前真机界面（脱敏控件列表 + 可选屏幕截图）和已完成的历史步骤，决策【下一步】单个安全动作。" +
+                "必须严格返回单个 JSON 对象（禁止 Markdown 多余文字，禁止输出任何 JS 代码或密钥）：" +
+                "{\"action\":\"launch_app|open_url|click_node|click_xy|input_text|swipe|press_key|sleep|done|fail\"," +
+                "\"thought\":\"一句话中文理由\",\"label\":\"简短中文步骤名\"," +
+                "\"pkg\"?:string,\"url\"?:string,\"nodeIndex\"?:int,\"x\"?:int,\"y\"?:int,\"text\"?:string,\"direction\"?:\"up|down|left|right\",\"key\"?:\"back|home\",\"ms\"?:int,\"riskReason\"?:string}。" +
+                "规则：1) 优先用 click_node 并准确填写 nodes 列表中的 idx（nodeIndex），不要盲猜坐标；2) 遇到开屏广告或干扰弹窗先关闭；3) 避免重复点击已经点过且页面无变化的按钮；4) 目标达成时立即返回 action=\"done\"；5) 若涉及支付/下单/转账/删除/授权等高危操作，必须在 riskReason 写明风险。"
+
         /** Gemini 固定官方域名（安全策略豁免单独校验）；internal 仅供测试注入替换。 */
         internal var geminiBaseUrl = "https://generativelanguage.googleapis.com"
     }
@@ -337,16 +346,141 @@ class LlmClient(private val http: HttpClient) {
         ).redactedPayload.toString()
     }
 
+    /**
+     * AI Agent 真机单步控机决策（支持多模态截屏输入与多通道自动路由）。
+     */
+    suspend fun decideAgentStep(
+        req: AgentStepRequest,
+        config: LlmConfig = LlmConfig()
+    ): AgentDecision {
+        val safePrompt = buildAgentStepPrompt(req)
+        val shotB64 = if (req.useVision) req.observation.screenshotBase64?.takeIf { it.isNotBlank() } else null
+        val candidates = when (req.provider) {
+            LlmProviderId.AUTO -> listOf(
+                LlmProviderId.GEMINI,
+                LlmProviderId.OPENAI_COMPATIBLE,
+                LlmProviderId.OLLAMA,
+                LlmProviderId.LMSTUDIO,
+                LlmProviderId.DETERMINISTIC_RULES
+            )
+            else -> listOf(req.provider, LlmProviderId.DETERMINISTIC_RULES).distinct()
+        }
+
+        val errors = mutableListOf<String>()
+        for (pid in candidates) {
+            if (pid == LlmProviderId.DETERMINISTIC_RULES) {
+                return AiDeviceAgentEngine.buildDeterministicDecision(req)
+            }
+            val attempt = try {
+                val (raw, model) = when (pid) {
+                    LlmProviderId.GEMINI -> callGeminiRawJson(
+                        systemPrompt = AGENT_STEP_SYSTEM_PROMPT,
+                        userPrompt = safePrompt,
+                        config = config,
+                        timeoutMs = req.timeoutMs,
+                        screenshotBase64 = shotB64
+                    )
+                    LlmProviderId.OPENAI_COMPATIBLE -> callOpenAiRawJson(
+                        pid = pid,
+                        rawBaseUrl = config.openAiBaseUrl,
+                        apiKey = config.openAiApiKey,
+                        model = config.openAiModel,
+                        allowLocal = config.allowLocalInference,
+                        systemPrompt = AGENT_STEP_SYSTEM_PROMPT,
+                        userPrompt = safePrompt,
+                        timeoutMs = req.timeoutMs,
+                        screenshotBase64 = shotB64
+                    )
+                    LlmProviderId.OLLAMA -> callOpenAiRawJson(
+                        pid = pid,
+                        rawBaseUrl = config.ollamaBaseUrl,
+                        apiKey = "",
+                        model = config.ollamaModel,
+                        allowLocal = config.allowLocalInference,
+                        systemPrompt = AGENT_STEP_SYSTEM_PROMPT,
+                        userPrompt = safePrompt,
+                        timeoutMs = req.timeoutMs,
+                        screenshotBase64 = shotB64
+                    )
+                    LlmProviderId.LMSTUDIO -> callOpenAiRawJson(
+                        pid = pid,
+                        rawBaseUrl = config.lmStudioBaseUrl,
+                        apiKey = "",
+                        model = config.lmStudioModel,
+                        allowLocal = config.allowLocalInference,
+                        systemPrompt = AGENT_STEP_SYSTEM_PROMPT,
+                        userPrompt = safePrompt,
+                        timeoutMs = req.timeoutMs,
+                        screenshotBase64 = shotB64
+                    )
+                    LlmProviderId.AUTO, LlmProviderId.DETERMINISTIC_RULES -> error("unreachable")
+                }
+                Result.success(AiDeviceAgentEngine.parseDecisionJson(raw, pid, model))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            if (attempt.isSuccess) return attempt.getOrThrow()
+            errors += "${pid.id}: ${attempt.exceptionOrNull()?.message ?: "unknown"}"
+        }
+        return AiDeviceAgentEngine.buildDeterministicDecision(req)
+    }
+
+    /** 构造脱敏后的 AI Agent 单步决策 Prompt。 */
+    fun buildAgentStepPrompt(req: AgentStepRequest): String {
+        val obs = req.observation
+        val raw = buildJsonObject {
+            put("goal", req.goal.trim())
+            put("step", "${req.stepNumber}/${req.maxSteps}")
+            put("currentApp", buildJsonObject {
+                put("pkg", obs.packageName)
+                put("name", obs.appName)
+                put("activity", obs.activityName.substringAfterLast('.'))
+                put("screen", "${obs.screenWidth}x${obs.screenHeight}")
+            })
+            put("nodes", AiDeviceAgentEngine.buildIndexedNodesJson(req.indexedNodes))
+            if (obs.deepLinks.isNotEmpty()) {
+                put("deepLinks", buildJsonArray { obs.deepLinks.take(6).forEach { add(JsonPrimitive(it)) } })
+            }
+            if (req.history.isNotEmpty()) {
+                put("history", buildJsonArray {
+                    req.history.takeLast(8).forEach { h ->
+                        add(buildJsonObject {
+                            put("step", h.stepIndex)
+                            put("action", h.action.id)
+                            put("title", h.title.take(36))
+                            put("ok", h.ok)
+                            put("result", h.resultSummary.take(80))
+                        })
+                    }
+                })
+            }
+        }
+        return Redaction.redactTrafficPayload(
+            raw,
+            RedactionOptions(maxStringLength = 10_000, maxArrayLength = 60, maxDepth = 6)
+        ).redactedPayload.toString()
+    }
+
+    private fun stripDataUrlPrefix(b64: String): String {
+        val trimmed = b64.trim()
+        val idx = trimmed.indexOf("base64,")
+        return if (idx >= 0) trimmed.substring(idx + 7).trim() else trimmed
+    }
+
     private suspend fun callGeminiRawJson(
         systemPrompt: String,
         userPrompt: String,
         config: LlmConfig,
-        timeoutMs: Long
+        timeoutMs: Long,
+        screenshotBase64: String? = null
     ): Pair<String, String> {
         val key = config.geminiApiKey.trim()
         require(key.isNotEmpty()) { "未配置 Gemini API Key" }
         val model = config.geminiModel.ifBlank { "gemini-2.5-flash" }
         val endpoint = "${geminiBaseUrl.trimEnd('/')}/v1beta/models/${model.encodeURLPathPart()}:generateContent"
+        val cleanShot = screenshotBase64?.takeIf { it.isNotBlank() }?.let(::stripDataUrlPrefix)
         val payload = buildJsonObject {
             put("systemInstruction", buildJsonObject {
                 put("parts", buildJsonArray { add(buildJsonObject { put("text", systemPrompt) }) })
@@ -354,7 +488,17 @@ class LlmClient(private val http: HttpClient) {
             put("contents", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "user")
-                    put("parts", buildJsonArray { add(buildJsonObject { put("text", userPrompt) }) })
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", userPrompt) })
+                        if (!cleanShot.isNullOrBlank()) {
+                            add(buildJsonObject {
+                                put("inlineData", buildJsonObject {
+                                    put("mimeType", "image/jpeg")
+                                    put("data", cleanShot)
+                                })
+                            })
+                        }
+                    })
                 })
             })
             put("generationConfig", buildJsonObject {
@@ -389,7 +533,8 @@ class LlmClient(private val http: HttpClient) {
         allowLocal: Boolean,
         systemPrompt: String,
         userPrompt: String,
-        timeoutMs: Long
+        timeoutMs: Long,
+        screenshotBase64: String? = null
     ): Pair<String, String> {
         require(rawBaseUrl.isNotBlank()) { "未配置 ${pid.label} Base URL" }
         if (pid == LlmProviderId.OPENAI_COMPATIBLE) {
@@ -405,12 +550,28 @@ class LlmClient(private val http: HttpClient) {
         }
         val resolvedModel = model.ifBlank { "gpt-4o-mini" }
         val endpoint = chatCompletionsUrl(check.normalizedUrl)
+        val cleanShot = screenshotBase64?.takeIf { it.isNotBlank() }?.let(::stripDataUrlPrefix)
         val payload = buildJsonObject {
             put("model", resolvedModel)
             put("temperature", 0.15)
             put("messages", buildJsonArray {
                 add(buildJsonObject { put("role", "system"); put("content", systemPrompt) })
-                add(buildJsonObject { put("role", "user"); put("content", userPrompt) })
+                add(buildJsonObject {
+                    put("role", "user")
+                    if (!cleanShot.isNullOrBlank()) {
+                        put("content", buildJsonArray {
+                            add(buildJsonObject { put("type", "text"); put("text", userPrompt) })
+                            add(buildJsonObject {
+                                put("type", "image_url")
+                                put("image_url", buildJsonObject {
+                                    put("url", "data:image/jpeg;base64,$cleanShot")
+                                })
+                            })
+                        })
+                    } else {
+                        put("content", userPrompt)
+                    }
+                })
             })
         }
         val resp = http.post(endpoint) {

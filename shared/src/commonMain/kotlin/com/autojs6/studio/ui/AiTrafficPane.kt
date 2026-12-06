@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,10 +13,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -154,12 +159,47 @@ private fun AiWorkflowSubPane(state: StudioState) {
             SmallButton(
                 if (state.aiWorkflowBusy) "AI 规划中…" else "✨ 一键生成积木脚本",
                 primary = true,
-                enabled = !state.aiWorkflowBusy
+                enabled = !state.aiWorkflowBusy && !state.aiAgentRunning
             ) {
                 state.requestAiWorkflowGenerate()
             }
+            if (state.aiAgentRunning) {
+                SmallButton("⏹ 紧急停止控机", primary = true) {
+                    state.stopAiDeviceAgent()
+                }
+            } else {
+                SmallButton(
+                    "🕹️ AI 控机探索并生成",
+                    enabled = !state.aiWorkflowBusy
+                ) {
+                    state.requestAiDeviceAgentExplore()
+                }
+                SmallButton(
+                    "🔁 真机试跑并修错",
+                    enabled = !state.aiWorkflowBusy
+                ) {
+                    state.requestAiAutoVerifyRepair()
+                }
+            }
             SmallButton("🔧 配置大模型（${state.llmProvider.label.substringBefore("（")}）") {
                 modelConfigOpen = !modelConfigOpen
+            }
+        }
+
+        // AI 控机参数行：视觉看图开关 + 最大探索步数
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(Modifier.align(Alignment.CenterVertically)) {
+                TinyToggle("控机附带截屏(多模态)", state.aiAgentUseVision) { state.aiAgentUseVision = it }
+            }
+            listOf(8, 12, 20).forEach { limit ->
+                SmallButton(
+                    "${limit}步上限",
+                    primary = state.aiAgentMaxSteps == limit,
+                    enabled = !state.aiAgentRunning
+                ) { state.aiAgentMaxSteps = limit }
             }
         }
 
@@ -173,6 +213,139 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     else -> Palette.info
                 }
             )
+        }
+
+        if (state.aiAgentStatus.isNotBlank()) {
+            Text(
+                state.aiAgentStatus,
+                fontSize = 11.sp,
+                color = when {
+                    state.aiAgentStatus.startsWith("✓") -> Palette.ok
+                    state.aiAgentStatus.startsWith("⚠") || state.aiAgentStatus.contains("失败") || state.aiAgentStatus.contains("中断") -> Palette.warn
+                    else -> Palette.info
+                }
+            )
+        }
+
+        // 云端控机/自动修复启动前确认门禁
+        state.pendingAiAgentCloudConfirm?.let { note ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.codeBg)
+                    .border(1.dp, Palette.accent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("🔒 AI 控机云端外发与授权确认", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Text(note, fontSize = 10.5.sp, color = Palette.textDim)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallButton("确认授权并启动", primary = true, enabled = !state.aiAgentRunning) {
+                        state.confirmAiAgentCloudStart()
+                    }
+                    SmallButton("取消") { state.cancelAiAgentCloudStart() }
+                }
+            }
+        }
+
+        // 高危动作人工审批卡（命中支付/下单/删除/授权等强制暂停）
+        state.aiAgentPendingApproval?.let { req ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.warn.copy(alpha = 0.12f))
+                    .border(1.dp, Palette.warn, RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("⚠ 第 ${req.stepIndex} 步高危操作拦截 · 需您确认", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.warn)
+                Text("拟执行：${req.targetPreview}", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text)
+                Text("拦截原因：${req.reason}", fontSize = 10.5.sp, color = Palette.textDim)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallButton("⛔ 拒绝并安全停止", primary = true) { state.approveAiAgentStep(false) }
+                    SmallButton("✅ 允许仅执行这一步") { state.approveAiAgentStep(true) }
+                }
+            }
+        }
+
+        // AI 控机实时步骤时间线（支持中途随时固化已走通轨迹为离线脚本）
+        if (state.aiAgentTraces.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.panelAlt)
+                    .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "🕹️ AI 控机轨迹（已执行 ${state.aiAgentTraces.size} 步）",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Palette.text,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!state.aiAgentRunning && state.aiAgentTraces.any { it.ok }) {
+                        SmallButton("固化为离线脚本") { state.compileAiAgentTracesNow() }
+                    }
+                }
+                state.aiAgentTraces.takeLast(12).forEach { t ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Palette.card)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "${t.stepIndex}.",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (t.ok) Palette.ok else Palette.warn
+                            )
+                            Text(t.title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text, modifier = Modifier.weight(1f))
+                            Text(t.action.label, fontSize = 9.5.sp, color = Palette.textDim)
+                        }
+                        if (t.thought.isNotBlank()) {
+                            Text("思考：${t.thought}", fontSize = 10.sp, color = Palette.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        val locInfo = buildString {
+                            if (t.selectorValue.isNotBlank()) {
+                                append("${t.selectorBy}(\"${t.selectorValue.take(18)}\")")
+                                if (t.selectorCompass.isNotBlank()) append(" ↑${t.selectorCompass}")
+                            } else if (t.resultSummary.isNotBlank()) {
+                                append(t.resultSummary.take(60))
+                            }
+                        }
+                        if (locInfo.isNotBlank()) {
+                            Text(locInfo, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, color = Palette.info, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 自动试跑修复轮次日志
+        if (state.aiAgentRepairLogs.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.codeBg)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text("🔁 真机自动试跑修复记录", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                state.aiAgentRepairLogs.forEach { line ->
+                    Text("• $line", fontSize = 10.5.sp, color = Palette.textDim)
+                }
+            }
         }
 
         // 云端脱敏预览确认门禁
@@ -271,7 +444,12 @@ private fun AiWorkflowSubPane(state: StudioState) {
         val cfg = state.llmConfig
         when (state.llmProvider) {
             LlmProviderId.GEMINI, LlmProviderId.AUTO -> {
-                Text("Google Gemini（推荐）", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text)
+                Text("Google Gemini（推荐，支持多模态看图控机）", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text)
+                Text(
+                    "额度说明：走独立 Gemini API（Google AI Studio 免费层可直接试用；Google AI Pro 会员可在 AI Studio 领取月度 Cloud Credits 抵扣，固化后的脚本完全离线运行不耗额度）。",
+                    fontSize = 10.sp,
+                    color = Palette.textDim
+                )
                 InlineField(
                     value = cfg.geminiApiKey,
                     onValueChange = { state.updateLlmConfig(cfg.copy(geminiApiKey = it)) },
@@ -417,7 +595,6 @@ private fun AiStepPreviewRow(index: Int, step: AiStepSpec, indent: Int) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModelChipsRow(state: StudioState, pid: LlmProviderId) {
     val err = state.llmModelsError[pid]
@@ -425,12 +602,190 @@ private fun ModelChipsRow(state: StudioState, pid: LlmProviderId) {
         Text("拉取失败：$err", fontSize = 10.sp, color = Palette.warn)
     }
     val models = state.llmModelOptions[pid].orEmpty()
-    if (models.isNotEmpty()) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            models.take(12).forEach { m ->
-                SmallButton(m.id) { state.selectLlmModel(pid, m.id) }
+    if (models.isEmpty()) return
+
+    var query by remember(pid, models) { mutableStateOf("") }
+    var dialogOpen by remember(pid) { mutableStateOf(false) }
+
+    val cfg = state.llmConfig
+    val currentId = when (pid) {
+        LlmProviderId.GEMINI -> cfg.geminiModel
+        LlmProviderId.OPENAI_COMPATIBLE -> cfg.openAiModel
+        LlmProviderId.OLLAMA -> cfg.ollamaModel
+        LlmProviderId.LMSTUDIO -> cfg.lmStudioModel
+        else -> ""
+    }.trim()
+
+    val filtered = remember(models, query) {
+        val kw = query.trim().lowercase()
+        if (kw.isEmpty()) models
+        else models.filter { m ->
+            m.id.lowercase().contains(kw) || m.displayName.lowercase().contains(kw)
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Palette.panelAlt)
+            .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                if (query.isBlank()) "共拉取到 ${models.size} 个模型（可上下滑动或搜索选取）"
+                else "筛选命中 ${filtered.size} / ${models.size} 个模型",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Palette.textDim,
+                modifier = Modifier.weight(1f)
+            )
+            if (models.size > 6) {
+                SmallButton("展开全选") { dialogOpen = true }
             }
         }
+
+        if (models.size > 6) {
+            InlineField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "搜索模型名（如 2.5 / flash / pro / deepseek）",
+                mono = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (filtered.isEmpty()) {
+            Text("没有匹配「$query」的模型，请清空关键词重试", fontSize = 10.5.sp, color = Palette.warn)
+        } else {
+            val listHeight = (filtered.size * 44).coerceIn(48, 240).dp
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(listHeight),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(filtered, key = { it.id }) { m ->
+                    val active = currentId.equals(m.id, ignoreCase = true)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (active) Palette.accent.copy(alpha = 0.14f) else Palette.card)
+                            .border(
+                                1.dp,
+                                if (active) Palette.accent else Palette.borderSoft,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable { state.selectLlmModel(pid, m.id) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                m.id,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (active) Palette.accent else Palette.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (m.displayName.isNotBlank() && !m.displayName.equals(m.id, ignoreCase = true)) {
+                                Text(
+                                    m.displayName,
+                                    fontSize = 9.5.sp,
+                                    color = Palette.textDim,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (active) {
+                            Text("✓ 当前", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Palette.ok)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (dialogOpen) {
+        AlertDialog(
+            onDismissRequest = { dialogOpen = false },
+            title = {
+                Text("选择模型（共 ${models.size} 个）", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            },
+            text = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InlineField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = "搜索模型名或关键词…",
+                        mono = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (filtered.isEmpty()) {
+                        Text("无匹配模型", fontSize = 11.sp, color = Palette.warn)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 380.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            items(filtered, key = { it.id }) { m ->
+                                val active = currentId.equals(m.id, ignoreCase = true)
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(if (active) Palette.accent.copy(alpha = 0.14f) else Palette.panelAlt)
+                                        .border(
+                                            1.dp,
+                                            if (active) Palette.accent else Palette.borderSoft,
+                                            RoundedCornerShape(7.dp)
+                                        )
+                                        .clickable {
+                                            state.selectLlmModel(pid, m.id)
+                                            dialogOpen = false
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            m.id,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (active) Palette.accent else Palette.text
+                                        )
+                                        if (m.displayName.isNotBlank() && !m.displayName.equals(m.id, ignoreCase = true)) {
+                                            Text(m.displayName, fontSize = 10.sp, color = Palette.textDim)
+                                        }
+                                    }
+                                    if (active) {
+                                        Text("✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.ok)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                SmallButton("关闭") { dialogOpen = false }
+            }
+        )
     }
 }
 

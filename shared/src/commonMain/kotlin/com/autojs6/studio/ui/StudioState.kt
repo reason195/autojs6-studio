@@ -217,6 +217,29 @@ class StudioState(
         internal set
     internal var pendingAiWorkflowRequest: com.autojs6.studio.ai.AiWorkflowRequest? = null
 
+    // ---- AI Agent 自主控机探索 & 自动试跑修复闭环状态 ----
+    var aiAgentRunning by mutableStateOf(false)
+        internal set
+    var aiAgentStatus by mutableStateOf("")
+        internal set
+    var aiAgentTraces by mutableStateOf<List<com.autojs6.studio.ai.AgentTraceEntry>>(emptyList())
+        internal set
+    var aiAgentMaxSteps by mutableStateOf(12)
+    var aiAgentUseVision by mutableStateOf(true)
+    var aiAgentPendingApproval by mutableStateOf<com.autojs6.studio.ai.AgentApprovalRequest?>(null)
+        internal set
+    var aiAgentLastTargetPkg by mutableStateOf("")
+        internal set
+    var aiAgentLastTargetApp by mutableStateOf("")
+        internal set
+    var aiAgentRepairLogs by mutableStateOf<List<String>>(emptyList())
+        internal set
+    var pendingAiAgentCloudConfirm by mutableStateOf<String?>(null)
+        internal set
+    internal var pendingAiAgentAction: String? = null
+    internal var aiAgentJob: kotlinx.coroutines.Job? = null
+    internal var aiAgentApprovalDeferred: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+
     // ---- ProxyPin 深度抓包增强状态（历史会话 / 全文搜索 / 单条详情 / 重放 / SSL 诊断）----
     var proxyPinHistories by mutableStateOf<List<ProxyPinHistorySession>>(emptyList())
         internal set

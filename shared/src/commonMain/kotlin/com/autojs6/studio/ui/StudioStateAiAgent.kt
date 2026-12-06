@@ -1,0 +1,432 @@
+package com.autojs6.studio.ui
+
+import com.autojs6.studio.ai.AgentApprovalRequest
+import com.autojs6.studio.ai.AgentDeviceDriver
+import com.autojs6.studio.ai.AgentObservation
+import com.autojs6.studio.ai.AgentScriptRunResult
+import com.autojs6.studio.ai.AiDeviceAgentEngine
+import com.autojs6.studio.ai.LlmProviderId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * 基于真实 AutoJs6 MCP 桥接实现的控机驱动：
+ *  - 负责真机界面观测（控件树 + 可选压缩截屏）、点击/滑动/输入/深链直达、以及脚本下发试跑与日志采集。
+ */
+private class McpAgentDeviceDriver(
+    private val state: StudioState
+) : AgentDeviceDriver {
+
+    override suspend fun observe(includeScreenshot: Boolean): AgentObservation {
+        state.applyBridgeConfig()
+        val win = withContext(Dispatchers.Default) {
+            runCatching { state.bridge.currentWindow(timeoutMs = 6_000) }.getOrNull()
+        }
+        val pkg = win?.packageName.orEmpty()
+        val activity = win?.activityName.orEmpty()
+        val dump = withContext(Dispatchers.Default) {
+            state.bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32, timeoutMs = 10_000)
+        }
+        val allBounds = parseAllBoundsNodes(dump)
+        if (allBounds.isNotEmpty()) {
+            state.stepAllBoundsNodes = allBounds
+            state.stepLayoutNodes = parseLayoutNodes(dump)
+        }
+        val screenW = state.stepScreenWidth.coerceAtLeast(1080)
+        val screenH = state.stepScreenHeight.coerceAtLeast(2400)
+        var shotB64: String? = null
+        if (includeScreenshot) {
+            val shot = withContext(Dispatchers.Default) {
+                runCatching { state.bridge.screenCapture(maxWidth = 540, quality = 45) }.getOrNull()
+            }
+            if (shot != null && shot.base64.isNotBlank()) {
+                shotB64 = shot.base64
+            }
+        }
+        val appName = when {
+            pkg == state.stepTargetPkg && state.stepTargetApp.isNotBlank() -> state.stepTargetApp
+            pkg == "com.jingdong.app.mall" -> "京东"
+            pkg == "com.taobao.taobao" -> "淘宝"
+            pkg == "com.eg.android.AlipayGphone" -> "支付宝"
+            pkg == "com.tencent.mm" -> "微信"
+            else -> pkg.substringAfterLast('.')
+        }
+        return AgentObservation(
+            packageName = pkg,
+            activityName = activity,
+            appName = appName,
+            screenWidth = screenW,
+            screenHeight = screenH,
+            nodes = allBounds,
+            screenshotBase64 = shotB64,
+            deepLinks = if (state.aiIncludeTrafficContext) state.stepDeepLinks else emptyList()
+        )
+    }
+
+    override suspend fun launchApp(pkg: String): String {
+        state.applyBridgeConfig()
+        return withContext(Dispatchers.Default) { state.bridge.launchApp(pkg) }
+    }
+
+    override suspend fun openDeepLink(url: String): String {
+        state.applyBridgeConfig()
+        // 严格过滤 shell 元字符，防止构造恶意命令注入
+        val safeUrl = url.trim().replace("\"", "").replace("'", "").replace(";", "").replace("`", "").replace("$", "")
+        require(safeUrl.contains("://")) { "非法深链/网址格式" }
+        return withContext(Dispatchers.Default) {
+            state.bridge.shellExec("am start -a android.intent.action.VIEW -d \"$safeUrl\"")
+        }
+    }
+
+    override suspend fun clickNode(
+        node: LayoutNode?,
+        by: String,
+        value: String,
+        compass: String
+    ): String {
+        state.applyBridgeConfig()
+        // 1. 优先用真机当前实测节点坐标点击：兼容不可点击子图标 + compass(pN/k) 卡片，100% 精准不误点
+        if (node != null && node.hasValidBounds) {
+            val target = resolveClickableNodeCenter(node, state.stepAllBoundsNodes)
+            val res = withContext(Dispatchers.Default) {
+                state.bridge.uiClick(x = target.first, y = target.second)
+            }
+            return "已点击节点「${node.label.ifBlank { value }}」(${target.first},${target.second}) ${res.text.take(60)}"
+        }
+        // 2. 无节点对象时按选择器点击
+        val res = withContext(Dispatchers.Default) {
+            when (by) {
+                "desc" -> state.bridge.uiClickByDesc(value)
+                else -> state.bridge.uiClickByText(value)
+            }
+        }
+        return "已按 $by(\"$value\") 点击：${res.text.take(60)}"
+    }
+
+    override suspend fun clickXy(x: Int, y: Int): String {
+        state.applyBridgeConfig()
+        val res = withContext(Dispatchers.Default) { state.bridge.uiClick(x = x, y = y) }
+        return "已点击坐标 ($x,$y)：${res.text.take(60)}"
+    }
+
+    override suspend fun inputText(node: LayoutNode?, text: String): String {
+        state.applyBridgeConfig()
+        if (node != null && node.hasValidBounds) {
+            withContext(Dispatchers.Default) { state.bridge.uiClick(x = node.centerX, y = node.centerY) }
+            delay(350)
+        }
+        val args = buildJsonObject {
+            put("text", text)
+            if (node != null && node.id.isNotBlank()) {
+                put("selector", buildJsonObject { put("id", node.id) })
+            }
+        }
+        val res = withContext(Dispatchers.Default) { state.bridge.callTool("ui_set_text", args, timeoutMs = 10_000) }
+        return "已输入文字：${res.text.take(60)}"
+    }
+
+    override suspend fun swipe(direction: String, screenWidth: Int, screenHeight: Int): String {
+        state.applyBridgeConfig()
+        val w = screenWidth.coerceAtLeast(720)
+        val h = screenHeight.coerceAtLeast(1280)
+        val (x1, y1, x2, y2) = when (direction.lowercase()) {
+            "down" -> listOf(w / 2, (h * 0.28).toInt(), w / 2, (h * 0.74).toInt())
+            "left" -> listOf((w * 0.82).toInt(), h / 2, (w * 0.18).toInt(), h / 2)
+            "right" -> listOf((w * 0.18).toInt(), h / 2, (w * 0.82).toInt(), h / 2)
+            else -> listOf(w / 2, (h * 0.74).toInt(), w / 2, (h * 0.28).toInt())
+        }
+        val res = withContext(Dispatchers.Default) { state.bridge.uiSwipe(x1, y1, x2, y2, durationMs = 450) }
+        return "已滑动($direction)：${res.text.take(60)}"
+    }
+
+    override suspend fun pressKey(key: String): String {
+        state.applyBridgeConfig()
+        val res = withContext(Dispatchers.Default) { state.bridge.uiPressKey(key) }
+        return "已按键($key)：${res.text.take(60)}"
+    }
+
+    override suspend fun waitMs(ms: Long) {
+        delay(ms.coerceIn(100L, 20_000L))
+    }
+
+    override suspend fun runScriptAndInspect(
+        jsSource: String,
+        scriptName: String,
+        observeAfterMs: Long
+    ): AgentScriptRunResult {
+        state.applyBridgeConfig()
+        val runOut = withContext(Dispatchers.Default) {
+            state.bridge.runScript(jsSource, scriptName)
+        }
+        delay(observeAfterMs.coerceIn(1_500L, 15_000L))
+        val tail = withContext(Dispatchers.Default) {
+            runCatching { state.bridge.consoleTail(40) }.getOrDefault("")
+        }
+        val obs = runCatching { observe(includeScreenshot = false) }.getOrDefault(AgentObservation())
+        val combinedLog = buildString {
+            if (runOut.isNotBlank()) appendLine(runOut.trim())
+            if (tail.isNotBlank()) append(tail.trim())
+        }.trim()
+        val err = AiDeviceAgentEngine.extractFirstErrorFromLog(combinedLog)
+        return AgentScriptRunResult(
+            ok = err.isBlank(),
+            consoleLog = combinedLog,
+            errorSummary = err,
+            observationAfter = obs
+        )
+    }
+
+    override suspend fun stopAllScripts() {
+        runCatching {
+            state.applyBridgeConfig()
+            withContext(Dispatchers.Default) { state.bridge.stopAllScripts() }
+        }
+    }
+
+    private fun resolveClickableNodeCenter(node: LayoutNode, allNodes: List<LayoutNode>): Pair<Int, Int> {
+        if (node.clickable) return node.centerX to node.centerY
+        var cur = node
+        var hops = 0
+        while (hops < 8 && cur.parentIndex in allNodes.indices) {
+            val parent = allNodes[cur.parentIndex]
+            if (parent.clickable && parent.hasValidBounds) {
+                // 若当前子节点本就在可点父容器内部，直接点子节点中心最不容易偏到卡片边缘
+                if (node.centerX in parent.left..parent.right && node.centerY in parent.top..parent.bottom) {
+                    return node.centerX to node.centerY
+                }
+                return parent.centerX to parent.centerY
+            }
+            cur = parent
+            hops++
+        }
+        return node.centerX to node.centerY
+    }
+}
+
+// ---- StudioState 面向 UI 的 AI Agent 控机与自动试跑修复入口 ----
+
+/**
+ * 启动「AI 自主控机探索并生成脚本」：
+ * 若使用云端大模型，先弹出一次脱敏告知确认卡（确认后本次探索连续执行，遇支付/下单等高危操作再逐项暂停确认）。
+ */
+fun StudioState.requestAiDeviceAgentExplore() {
+    if (aiAgentRunning || aiWorkflowBusy) return
+    if (bridgeUrl.isBlank()) {
+        aiAgentStatus = "请先在「真机 → 连接」连上 AutoJs6 真机后再启动 AI 控机探索"
+        toast(aiAgentStatus)
+        return
+    }
+    val goal = aiWorkflowPrompt.trim().ifBlank {
+        "打开当前应用完成签到与领福利任务，关闭干扰弹窗"
+    }
+    aiWorkflowPrompt = goal
+
+    if (mayUseCloudProvider()) {
+        val visionNote = if (aiAgentUseVision) "控件树 + 压缩屏幕截图（多模态）" else "仅脱敏控件树（纯文本）"
+        pendingAiAgentAction = "explore"
+        pendingAiAgentCloudConfirm = buildString {
+            appendLine("即将启动 AI 控机探索（最多 $aiAgentMaxSteps 步）")
+            appendLine("目标：$goal")
+            appendLine("通道：${llmProvider.label} · 视觉模式：$visionNote")
+            append("安全保证：每步发送前自动脱敏；遇到支付/下单/删除/授权等高危操作会强制暂停等您确认；随时可点「⏹ 紧急停止」。")
+        }
+        return
+    }
+    startAiDeviceAgentExploreInternal(goal)
+}
+
+/**
+ * 启动「真机自动试跑并自愈修复」闭环（最多 3 轮：发真机试跑 → 读控制台日志与新页面 → AI 修复积木 → 重跑）。
+ */
+fun StudioState.requestAiAutoVerifyRepair() {
+    if (aiAgentRunning || aiWorkflowBusy) return
+    if (bridgeUrl.isBlank()) {
+        aiAgentStatus = "请先在「真机 → 连接」连上 AutoJs6 真机后再启动自动试跑修复"
+        toast(aiAgentStatus)
+        return
+    }
+    if (repo.current.root.children["body"].orEmpty().isEmpty()) {
+        aiAgentStatus = "当前画布为空，请先生成或打开一套脚本再试跑修复"
+        toast(aiAgentStatus)
+        return
+    }
+    showPane(Pane.AI)
+    mobileSheet = MobileSheet.PANE
+
+    if (mayUseCloudProvider()) {
+        pendingAiAgentAction = "repair"
+        pendingAiAgentCloudConfirm = buildString {
+            appendLine("即将启动真机自动试跑与 AI 自愈修复（最多 3 轮）")
+            appendLine("工程：${repo.current.name} · 通道：${llmProvider.label}")
+            append("将自动下发脚本到真机试跑、读取脱敏控制台报错与当前控件树并自动修补；随时可点「⏹ 紧急停止」。")
+        }
+        return
+    }
+    startAiAutoVerifyRepairInternal()
+}
+
+fun StudioState.confirmAiAgentCloudStart() {
+    val action = pendingAiAgentAction ?: return
+    pendingAiAgentAction = null
+    pendingAiAgentCloudConfirm = null
+    when (action) {
+        "explore" -> startAiDeviceAgentExploreInternal(aiWorkflowPrompt.trim().ifBlank { "完成当前应用的核心任务" })
+        "repair" -> startAiAutoVerifyRepairInternal()
+    }
+}
+
+fun StudioState.cancelAiAgentCloudStart() {
+    pendingAiAgentAction = null
+    pendingAiAgentCloudConfirm = null
+    aiAgentStatus = "已取消启动 AI 控机"
+}
+
+/** 人工审批高危控机动作（允许执行这一步 / 拒绝并安全停止）。 */
+fun StudioState.approveAiAgentStep(allow: Boolean) {
+    val deferred = aiAgentApprovalDeferred
+    aiAgentApprovalDeferred = null
+    aiAgentPendingApproval = null
+    deferred?.complete(allow)
+}
+
+/** 紧急停止正在运行的 AI 控机探索或自动修复循环，并通知真机停止脚本。 */
+fun StudioState.stopAiDeviceAgent() {
+    aiAgentApprovalDeferred?.complete(false)
+    aiAgentApprovalDeferred = null
+    aiAgentPendingApproval = null
+    aiAgentJob?.cancel()
+    aiAgentJob = null
+    aiAgentRunning = false
+    aiAgentStatus = "已紧急停止 AI 控机"
+    scope.launch {
+        runCatching {
+            applyBridgeConfig()
+            withContext(Dispatchers.Default) { bridge.stopAllScripts() }
+        }
+    }
+    toast("已停止 AI 控机与真机脚本")
+}
+
+/** 将当前已探索成功的控机轨迹立刻固化为离线积木蓝图（零 Token 可重复运行）。 */
+fun StudioState.compileAiAgentTracesNow() {
+    if (aiAgentTraces.none { it.ok }) {
+        toast("暂无可固化的成功操作轨迹")
+        return
+    }
+    val plan = AiDeviceAgentEngine.compileTracesToPlan(
+        goal = aiWorkflowPrompt.ifBlank { "AI 控机录制任务" },
+        traces = aiAgentTraces,
+        targetPkg = aiAgentLastTargetPkg.ifBlank { stepTargetPkg },
+        targetAppName = aiAgentLastTargetApp.ifBlank { stepTargetApp },
+        providerUsed = llmProvider,
+        modelUsed = llmConfig.geminiModel.ifBlank { llmConfig.openAiModel }
+    )
+    aiWorkflowPlan = plan
+    aiWorkflowStatus = "✓ 已将 ${aiAgentTraces.count { it.ok }} 步实测轨迹固化为 ${plan.steps.size} 步离线安全脚本"
+    toast("已固化为离线脚本，点下方一键写入画布")
+}
+
+private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
+    aiAgentJob?.cancel()
+    aiAgentJob = scope.launch {
+        aiAgentRunning = true
+        aiAgentTraces = emptyList()
+        aiAgentRepairLogs = emptyList()
+        aiAgentPendingApproval = null
+        aiAgentStatus = "正在初始化 AI 控机引擎…"
+        try {
+            val driver = McpAgentDeviceDriver(this@startAiDeviceAgentExploreInternal)
+            val outcome = AiDeviceAgentEngine.runExploreLoop(
+                goal = goal,
+                driver = driver,
+                decideStep = { req ->
+                    withContext(Dispatchers.Default) {
+                        llmClient.decideAgentStep(req, llmConfig)
+                    }
+                },
+                maxSteps = aiAgentMaxSteps,
+                provider = llmProvider,
+                useVision = aiAgentUseVision,
+                deepLinks = if (aiIncludeTrafficContext) stepDeepLinks else emptyList(),
+                onProgress = { status, traces ->
+                    aiAgentStatus = status
+                    aiAgentTraces = traces
+                },
+                onRequestApproval = { approvalReq: AgentApprovalRequest ->
+                    val deferred = CompletableDeferred<Boolean>()
+                    aiAgentApprovalDeferred = deferred
+                    aiAgentPendingApproval = approvalReq
+                    deferred.await()
+                }
+            )
+            aiAgentTraces = outcome.traces
+            aiAgentLastTargetPkg = outcome.targetPkg
+            aiAgentLastTargetApp = outcome.targetAppName
+            if (outcome.compiledPlan != null) {
+                aiWorkflowPlan = outcome.compiledPlan
+                aiWorkflowStatus = "✓ ${outcome.compiledPlan.routingNote}（共 ${outcome.compiledPlan.steps.size} 步，可一键写入画布离线运行）"
+            }
+            aiAgentStatus = if (outcome.completed) "✓ ${outcome.summary}" else outcome.summary
+            toast(if (outcome.completed) "AI 控机完成并已生成离线脚本" else outcome.summary.take(36))
+        } catch (_: CancellationException) {
+            aiAgentStatus = "AI 控机已手动中止（已走通轨迹仍可一键固化）"
+        } catch (e: Exception) {
+            aiAgentStatus = "AI 控机中断：${safeErrorMessage(e)}"
+            toast(aiAgentStatus)
+        } finally {
+            aiAgentApprovalDeferred?.complete(false)
+            aiAgentApprovalDeferred = null
+            aiAgentPendingApproval = null
+            aiAgentRunning = false
+        }
+    }
+}
+
+private fun StudioState.startAiAutoVerifyRepairInternal() {
+    aiAgentJob?.cancel()
+    aiAgentJob = scope.launch {
+        aiAgentRunning = true
+        aiAgentRepairLogs = emptyList()
+        aiAgentStatus = "正在启动真机自动试跑与自愈修复闭环…"
+        try {
+            val driver = McpAgentDeviceDriver(this@startAiAutoVerifyRepairInternal)
+            val outcome = AiDeviceAgentEngine.runAutoVerifyAndRepairLoop(
+                initialProject = repo.current,
+                goal = aiWorkflowPrompt.trim(),
+                driver = driver,
+                generateRepairPlan = { repairReq ->
+                    withContext(Dispatchers.Default) {
+                        llmClient.generateWorkflow(repairReq, llmConfig)
+                    }
+                },
+                maxRounds = 3,
+                provider = llmProvider,
+                onProgress = { msg -> aiAgentStatus = msg }
+            )
+            aiAgentRepairLogs = outcome.roundLogs
+            if (outcome.lastPlan != null) {
+                aiWorkflowPlan = outcome.lastPlan
+            }
+            if (outcome.finalProject != repo.current) {
+                repo.snapshot("AI 真机自动试跑修复")
+                repo.setProjectDirect(outcome.finalProject)
+                refreshAll()
+            }
+            aiAgentStatus = if (outcome.succeeded) "✓ ${outcome.summary}" else outcome.summary
+            toast(if (outcome.succeeded) "真机自动试跑验证通过" else outcome.summary.take(40))
+        } catch (_: CancellationException) {
+            aiAgentStatus = "自动试跑修复已手动停止"
+        } catch (e: Exception) {
+            aiAgentStatus = "自动试跑修复异常：${safeErrorMessage(e)}"
+            toast(aiAgentStatus)
+        } finally {
+            aiAgentRunning = false
+        }
+    }
+}

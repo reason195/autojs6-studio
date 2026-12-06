@@ -236,6 +236,18 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                         .clickable { state.openAiFixCurrentProject() }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
+                if (state.bridgeUrl.isNotBlank() && !state.aiAgentRunning) {
+                    Text(
+                        "🔁 自动试跑修错",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = P.ok,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { state.requestAiAutoVerifyRepair() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
             Text(
                 "清空",
