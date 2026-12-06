@@ -25,7 +25,7 @@ object Friendly {
         FriendlyCategory("ui", "点击和输入", "在屏幕上点按钮、填内容", true),
         FriendlyCategory("gesture", "滑动和按键", "滑动屏幕、按返回键", true),
         FriendlyCategory("jd", "京东领券示例", "照着这个改就能用", true),
-        FriendlyCategory("kit", "护栏脚本（aj6_kit）", "自带风控停手与防误判机制", false),
+        FriendlyCategory("kit", "护栏安全脚本", "自带防风控停手与防误判机制", false),
         FriendlyCategory("vision", "看图 / 认字", "截图、找图、识别文字", false),
         FriendlyCategory("data", "文件 / 网络", "存数据、发请求", false),
         FriendlyCategory("debug", "调试工具", "检查脚本哪里出错", false),
@@ -79,19 +79,19 @@ object Friendly {
         "vibrate" to "让手机震动一下",
         "clipSet" to "把一段文字复制到剪贴板",
         "clipGet" to "把剪贴板里的文字读出来（高级）",
-        "panguSpace" to "自动在中英文和数字之间加上标准空格（AutoJs6 6.8+）",
+        "panguSpace" to "自动在中英文和数字之间加上标准空格，让排版更整齐（AutoJs6 6.8+）",
         "shellCmd" to "执行一条系统命令（高级，可能没权限）",
 
-        // 护栏运行时（aj6_kit）
-        "kitBoot" to "启动护栏底座：识别到安全验证/支付结算页时暂停并等人处理（超时停手），并避开底部禁点区",
+        // 护栏安全脚本
+        "kitBoot" to "启动安全护栏：遇到安全验证或支付结算页时自动暂停等待人工处理，并避开屏幕底部误触区",
         "kitLaunch" to "安全拉起目标 App 并确认已在前台",
         "kitEnsureForeground" to "如果中途跳到了其他 App，自动把目标 App 拉回前台再继续",
         "kitOpenDeepLink" to "通过深链直达活动页，避开首页入口变动",
         "kitGuard" to "检查当前是否触发风控、误入危险页或总时长超时",
-        "kitWaitFor" to "只等待真正在屏幕可见区域内的控件出现（忽略离屏节点）",
-        "kitClick" to "按控件中心点安全点击，并避开屏幕底部禁点带",
-        "kitWaitCountdown" to "轮询落地页倒计时归零再多等 2 秒（默认，可调）余量后返回，防止浏览时长不足",
-        "kitFinish" to "汇总动作统计；只有被记为「剩余」的未完成任务才标 WARN（跳过/屏上自然剩余不算）",
+        "kitWaitFor" to "只等待真正在屏幕可见区域内的控件出现（忽略屏幕外控件）",
+        "kitClick" to "按控件正中心安全点击，自动避开屏幕底部误触区与隐藏控件",
+        "kitWaitCountdown" to "自动等待页面倒计时归零，并多留 2 秒余量再返回，防止浏览时长不够",
+        "kitFinish" to "汇总本次执行结果：只有标记为未完成的任务才会提示警告",
 
         // 点击和输入
         "waitText" to "等屏幕上出现某段文字，出现了再继续",
@@ -116,10 +116,10 @@ object Friendly {
         "findImage" to "在屏幕上找一张小图的位置（需要先截好模板图）",
         "findColor" to "在屏幕上找一个指定颜色的位置（需要先申请截屏）",
         "findMultiColors" to "按主色和周围偏移点组合精准找色（需要先申请截屏）",
-        "ocrText" to "把屏幕上的文字识别出来（需要手机支持 OCR）",
-        "ocrSelect" to "选择 Paddle 或 Rapid 等 OCR 引擎识别屏幕文字（6.8+）",
-        "barcodeDetect" to "识别屏幕上的二维码或条形码（需要 Barcode 插件）",
-        "yoloDetect" to "用本地 YOLO11 NCNN 模型检测屏幕物体（需要 YOLO 插件与模型目录）",
+        "ocrText" to "把屏幕上的文字识别出来（需手机支持文字识别服务）",
+        "ocrSelect" to "选择更合适的文字识别引擎来读取屏幕文字（AutoJs6 6.8+）",
+        "barcodeDetect" to "识别屏幕上的二维码或条形码（需安装条码识别插件）",
+        "yoloDetect" to "用本地视觉模型识别屏幕上的图标或物体（需安装目标检测插件和模型目录）",
         "saveScreen" to "截屏并保存成图片",
 
         // 文件 / 网络
@@ -128,8 +128,8 @@ object Friendly {
         "filesExistsVar" to "判断某个文件在不在（高级）",
         "storagePut" to "把一个小数据存起来，下次还能读到",
         "storageGet" to "把之前存的小数据读出来",
-        "httpGet" to "向一个网址请求数据（高级，需要懂接口）",
-        "httpPostJson" to "向一个网址发送数据（高级，需要懂接口）",
+        "httpGet" to "向指定网址发起请求并读取返回内容（高级，需了解网络接口）",
+        "httpPostJson" to "向指定网址提交结构化数据（高级，需了解网络接口）",
         "threadStart" to "让这段操作在后台同时跑（高级）",
 
         // 调试工具
@@ -158,25 +158,53 @@ object Friendly {
     private val paramHints: Map<String, Map<String, String>> = mapOf(
         "clickNode" to mapOf(
             "value" to "按钮上写的字，比如「立即领取」",
-            "by" to "按什么来认这个按钮（一般用「文本」就行）",
-            "timeout" to "最多等多久去找它（毫秒，1000 = 1 秒）"
+            "by" to "按什么来认这个按钮（一般用「文本」或「文本包含」就行）",
+            "expr" to "高级自定义选择器（留空则按上面的「定位方式」和「值」查找）",
+            "timeout" to "最多等多久去找它（毫秒，1000 = 1 秒；填 0 表示只找一次不等）",
+            "compass" to "找不到目标本身时，可先找旁边固定文字再偏移（如 p2 向上两级，k 找可点击父级）"
         ),
         "waitText" to mapOf(
+            "by" to "按什么来认这个控件（文本、描述或编号）",
             "value" to "要等的文字",
-            "timeout" to "最多等多久（毫秒）"
+            "timeout" to "最多等多久（毫秒，1000 = 1 秒）"
         ),
         "setTextNode" to mapOf(
+            "by" to "按什么来认这个输入框",
             "value" to "输入框上提示的文字或说明",
             "text" to "要填进去的内容"
         ),
-        "longClickNode" to mapOf("value" to "按钮上写的字"),
-        "scrollNode" to mapOf("value" to "要滚动的那个区域上的文字"),
+        "longClickNode" to mapOf(
+            "by" to "按什么来认这个按钮",
+            "value" to "按钮上写的字",
+            "timeout" to "最多等多久（毫秒）"
+        ),
+        "scrollNode" to mapOf(
+            "dir" to "向前/下翻动，还是向后/上翻动",
+            "value" to "要滚动的那个区域上的文字",
+            "times" to "连续滚动几次"
+        ),
+        "coordClick" to mapOf(
+            "x" to "屏幕横向像素位置（从左往右）",
+            "y" to "屏幕纵向像素位置（从上往下）"
+        ),
+        "pressKey" to mapOf("key" to "要模拟按下的系统按键"),
         "launchPackage" to mapOf(
             "pkg" to "App 的包名，比如京东是 com.jingdong.app.mall",
-            "wait" to "打开后等多久（毫秒）"
+            "wait" to "打开后等多久再往下走（毫秒，1000 = 1 秒）"
         ),
-        "openUrl" to mapOf("url" to "完整网址，要从 http 开始"),
+        "openUrl" to mapOf("url" to "完整网址或应用深链（如 https:// 或应用跳转协议）"),
+        "killApp" to mapOf("pkg" to "要关闭的 App 包名"),
+        "waitForPackage" to mapOf(
+            "pkg" to "等待打开的 App 包名",
+            "timeout" to "最多等多久（毫秒）"
+        ),
         "sleep" to mapOf("ms" to "等多久，1000 = 1 秒"),
+        "vibrate" to mapOf("ms" to "震动持续多久（毫秒）"),
+        "clipSet" to mapOf("text" to "要放进剪贴板的文字"),
+        "panguSpace" to mapOf(
+            "var" to "把排版后的结果存到哪个变量里",
+            "text" to "需要自动加空格的原文本"
+        ),
         "toast" to mapOf("text" to "要提示的那句话"),
         "log" to mapOf("text" to "要记下来的内容"),
         "comment" to mapOf("text" to "给自己的备注"),
@@ -186,8 +214,57 @@ object Friendly {
             "x2" to "终点横坐标", "y2" to "终点纵坐标",
             "dur" to "滑动用多久（毫秒）"
         ),
-        "if" to mapOf("cond" to "条件，比如 true"),
-        "forRange" to mapOf("n" to "重复几次"),
-        "whileGuard" to mapOf("max" to "最多重复几次，别设太大")
+        "if" to mapOf("cond" to "判断条件，成立时执行「那么」，不成立时执行「否则」"),
+        "forRange" to mapOf("i" to "记录当前第几次的变量名", "n" to "一共重复几次"),
+        "forOf" to mapOf("item" to "每次取出的单个元素叫什么名字", "list" to "要逐项遍历的列表"),
+        "whileGuard" to mapOf("cond" to "继续循环的条件", "max" to "最多重复几次，防止死循环卡死"),
+        "retry" to mapOf("times" to "失败后最多重试几次", "delay" to "每次重试之间等几毫秒"),
+        "flowWhenPresent" to mapOf(
+            "by" to "按什么方式识别控件",
+            "value" to "屏幕上出现这段文字时触发里面的操作",
+            "timeout" to "最多等几毫秒（填 0 表示只检查当前画面）"
+        ),
+        "flowRepeatUntil" to mapOf(
+            "by" to "按什么方式识别终止控件",
+            "value" to "看到这段文字就停下",
+            "max" to "最多重复几轮（兜底上限）",
+            "gapMs" to "每轮之间停顿几毫秒"
+        ),
+        "kitBoot" to mapOf(
+            "pkg" to "目标 App 的包名，跑偏时会自动拉回",
+            "name" to "任务名称，会显示在日志和结束提示里",
+            "maxRuntimeMs" to "整个脚本最长运行多久（毫秒，600000 = 10 分钟）",
+            "policyJson" to "高级护栏策略（普通使用留空即可）"
+        ),
+        "kitEnsureForeground" to mapOf("waitMs" to "切回目标 App 最多等几毫秒"),
+        "kitOpenDeepLink" to mapOf("url" to "活动页的深链地址，可直接跳过首页弹窗"),
+        "kitWaitFor" to mapOf(
+            "by" to "按文本还是按控件描述查找",
+            "match" to "「包含」适合带后缀文案，「精确等于」防误点",
+            "value" to "要等待出现的按钮或文字",
+            "timeoutMs" to "最多等多久（毫秒）"
+        ),
+        "kitClick" to mapOf(
+            "by" to "按文本还是按控件描述查找",
+            "match" to "「包含」适合带后缀文案，「精确等于」防误点",
+            "value" to "要点击的按钮文字",
+            "compass" to "文字本身点不到时，可填相对路径（如 p2 向上两级）"
+        ),
+        "kitWaitCountdown" to mapOf(
+            "minDwellSec" to "如果页面没显示倒计时数字，保底停留几秒",
+            "graceSec" to "倒计时归零后再多等几秒，防止时长不足"
+        ),
+        "kitFinish" to mapOf("result" to "「自动判定」会在有未完成任务时发出提醒"),
+        "findImage" to mapOf("var" to "找到的位置存到哪个变量", "path" to "模板图片在手机里的路径", "th" to "相似度阈值（0~1，越高越严格）"),
+        "ocrSelect" to mapOf("engine" to "文字识别引擎，不知道选哪个就用「自动选择」", "var" to "识别出的文字存到哪个变量"),
+        "findColor" to mapOf("var" to "找到的坐标存到哪个变量", "color" to "十六进制颜色值，如 #FF3B30", "th" to "颜色容差（0~255，越大越宽松）"),
+        "findMultiColors" to mapOf("var" to "命中坐标存到哪个变量", "firstColor" to "第一个基准点颜色", "offsets" to "相对偏移点和颜色列表", "th" to "颜色容差（0~255）"),
+        "yoloDetect" to mapOf("modelDir" to "手机里存放模型文件的文件夹路径", "var" to "检测结果存到哪个变量", "conf" to "最低置信度（0~1，越低越容易检出但可能误检）"),
+        "saveScreen" to mapOf("path" to "截图保存的文件路径"),
+        "filesWrite" to mapOf("path" to "要写入的文件路径", "content" to "写入的内容", "append" to "勾选表示接在原文件末尾，不勾选会覆盖原文件"),
+        "filesRead" to mapOf("var" to "读出的内容存到哪个变量", "path" to "要读取的文件路径"),
+        "storagePut" to mapOf("key" to "数据名字（键）", "value" to "要保存的值"),
+        "storageGet" to mapOf("key" to "要读取的数据名字（键）", "var" to "读出来存到哪个变量"),
+        "assertBlock" to mapOf("cond" to "必须成立的条件，不成立就报错停下", "msg" to "条件不成立时显示的提示")
     )
 }
