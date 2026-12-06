@@ -34,10 +34,12 @@ import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.store.ProjectRepo
 import com.autojs6.studio.model.Samples
+import com.autojs6.studio.picker.NodeSelectorEngine
 import com.autojs6.studio.picker.PickKind
 import com.autojs6.studio.picker.PickTarget
 import com.autojs6.studio.picker.PickerController
 import com.autojs6.studio.picker.PickerState
+import com.autojs6.studio.picker.SelectorProposal
 import com.autojs6.studio.platform.Platform
 import com.autojs6.studio.platform.nowMillis
 import com.autojs6.studio.recorder.RecorderController
@@ -697,21 +699,22 @@ import kotlinx.serialization.json.put
         }
     }
 
-    /** 复制单个节点的 AutoJs6 标准定位代码到剪贴板（自动带上 compass("pN") / 兄弟锚点 / OCR 定位）。 */
-    fun StudioState.stepperCopyNodeSelector(node: LayoutNode) {
-        val proposal = com.autojs6.studio.picker.NodeSelectorEngine
+    /** 复制单个节点（或用户当前选中的推荐锚点方案）的 AutoJs6 标准定位代码到剪贴板。 */
+    fun StudioState.stepperCopyNodeSelector(node: LayoutNode, proposal: SelectorProposal? = null) {
+        val picked = proposal ?: NodeSelectorEngine
             .propose(node, stepAllBoundsNodes.ifEmpty { stepLayoutNodes })
             .firstOrNull()
-        val code = proposal?.code ?: when {
+        val code = picked?.code?.takeIf { it.isNotBlank() } ?: when {
             node.text.isNotBlank() || node.desc.isNotBlank() -> {
                 val fn = if (node.text.isNotBlank()) "text" else "desc"
-                com.autojs6.studio.picker.NodeSelectorEngine.buildLocateCode(fn, node.rawSelectorValue, node.compassPath)
+                NodeSelectorEngine.buildLocateCode(fn, node.rawSelectorValue, node.compassPath)
             }
             node.id.isNotBlank() -> "id(${com.autojs6.studio.catalog.Js.quote(node.id)}).findOne(3000).click();"
             else -> "click(${node.centerX}, ${node.centerY});"
         }
         platform.copyToClipboard(code)
-        toast("已复制选择器代码到剪贴板")
+        val label = picked?.title?.takeIf { it.isNotBlank() }
+        toast(if (label != null) "已复制「$label」定位代码" else "已复制选择器代码到剪贴板")
     }
 
     /** 复制指定定位方案代码到剪贴板（供布局范围分析器切换 pN / k / 兄弟 / pickup 方案后一键复制）。 */
@@ -721,8 +724,36 @@ import kotlinx.serialization.json.put
         toast("已复制$label")
     }
 
-    /** 点击布局范围图中的任意一格：有 text/desc 走常规记录；无文案纯图标框则坐标真机点击并记为 coordClick 积木。 */
-    fun StudioState.stepperClickLayoutNode(node: LayoutNode, usePoint: Boolean = false) {
+    /**
+     * 点击布局范围图中的任意一格：
+     *  - 若传入用户点选的推荐锚点 [proposal]（或自动推导出带锚点的方案），严格按该方案的 `by`/`value`/`compass` 记步，避免无文案容器退化为坐标；
+     *  - 仅当没有任何可用文字/desc 锚点时，才降级为 `coordClick` 坐标点击。
+     */
+    fun StudioState.stepperClickLayoutNode(
+        node: LayoutNode,
+        usePoint: Boolean = false,
+        proposal: SelectorProposal? = null
+    ) {
+        val effectiveProposal = proposal ?: if (!node.locatable) {
+            NodeSelectorEngine.propose(node, stepAllBoundsNodes.ifEmpty { stepLayoutNodes }).firstOrNull()
+        } else null
+        val resolved = effectiveProposal?.let { resolveStepSelectorFromProposal(it, node) }
+        if (resolved != null) {
+            val prop = effectiveProposal
+            val (by, value, compass) = resolved
+            val validBounds = node.hasValidBounds
+            // 子锚点 / 兄弟锚点 / 多处重名方案在真机点击时直击用户选中的节点中心，确保点中当前容器；
+            // 记入脚本的步骤仍严格保留该锚点的 by / value / compass，绝不退化成坐标。
+            val anchorPointsElsewhere = prop.strategy.startsWith("child_anchor") ||
+                prop.strategy == "sibling_compass" ||
+                !prop.uniqueOnScreen
+            val cx = if ((usePoint || anchorPointsElsewhere) && validBounds) node.centerX else null
+            val cy = if ((usePoint || anchorPointsElsewhere) && validBounds) node.centerY else null
+            val fbX = if (validBounds) node.centerX else null
+            val fbY = if (validBounds) node.centerY else null
+            stepperClickNode(by, value, pointX = cx, pointY = cy, fallbackX = fbX, fallbackY = fbY, compass = compass)
+            return
+        }
         if (node.locatable) {
             val by = node.selectorBy
             val value = node.rawSelectorValue
@@ -804,6 +835,26 @@ import kotlinx.serialization.json.put
     }
 
 internal fun isSupportedStepSelector(by: String): Boolean = by == "text" || by == "desc"
+
+/**
+ * 将推荐锚点方案（[SelectorProposal]）映射为可用于步进记步的 `(by, value, compass)`。
+ * 支持 `text`/`desc` 及 `textContains`/`descContains`（[NodeTapStep] 默认按 contains 匹配）。
+ */
+internal fun resolveStepSelectorFromProposal(
+    proposal: SelectorProposal,
+    fallbackNode: LayoutNode
+): Triple<String, String, String>? {
+    if (proposal.value.isBlank()) return null
+    return when (proposal.by) {
+        "text", "desc" -> Triple(proposal.by, proposal.value, proposal.compass)
+        "textContains" -> Triple("text", proposal.value, proposal.compass)
+        "descContains" -> Triple("desc", proposal.value, proposal.compass)
+        "id" -> if (fallbackNode.locatable) {
+            Triple(fallbackNode.selectorBy, fallbackNode.rawSelectorValue, proposal.compass.ifBlank { fallbackNode.compassPath })
+        } else null
+        else -> null
+    }
+}
 
 /**
  * 与分步搭建「常用快捷动作」完全重复的积木类型：
