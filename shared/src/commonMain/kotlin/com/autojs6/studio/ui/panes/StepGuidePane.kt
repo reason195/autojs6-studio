@@ -337,16 +337,26 @@ internal fun StepStageContent(
                             fill = false
                         )
                     } else {
-                        Text(
-                            "${boundsSource.size} 框",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = P.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = P.panelAlt,
+                            border = BorderStroke(1.dp, P.borderSoft),
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        ) {
+                            Text(
+                                "${boundsSource.size} 框",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = P.textDim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                    TinyToggle("仅可定位", boundsOnlyLocatable) { boundsOnlyLocatable = it }
+                    Box(Modifier.align(Alignment.CenterVertically)) {
+                        TinyToggle("仅可定位", boundsOnlyLocatable) { boundsOnlyLocatable = it }
+                    }
                     if (onOpenActionOverlay != null) {
                         SmallButton("+动作") { onOpenActionOverlay() }
                     }
@@ -415,7 +425,8 @@ internal fun StepStageContent(
                     onRefresh = { state.stepperRefreshBoundsShot() },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     explainText = state.stepExplainResult,
-                    onExplainNode = { node -> state.explainLayoutNode(node) }
+                    onExplainNode = { node -> state.explainLayoutNode(node) },
+                    onCopyCode = { code, label -> state.stepperCopyCode(code, label) }
                 )
             }
         }
@@ -741,7 +752,10 @@ private fun LazyListScope.stagePickNodes(
                         state.stepperClickLayoutNode(node, usePoint = dup)
                     },
                     onCopySelector = { node -> state.stepperCopyNodeSelector(node) },
-                    onRefresh = { state.stepperRefreshBoundsShot() }
+                    onRefresh = { state.stepperRefreshBoundsShot() },
+                    explainText = state.stepExplainResult,
+                    onExplainNode = { node -> state.explainLayoutNode(node) },
+                    onCopyCode = { code, label -> state.stepperCopyCode(code, label) }
                 )
             }
         }

@@ -697,23 +697,28 @@ import kotlinx.serialization.json.put
         }
     }
 
-    /** 复制单个节点的 AutoJs6 标准定位代码到剪贴板（自动带上 compass("pN") 寻父逻辑）。 */
+    /** 复制单个节点的 AutoJs6 标准定位代码到剪贴板（自动带上 compass("pN") / 兄弟锚点 / OCR 定位）。 */
     fun StudioState.stepperCopyNodeSelector(node: LayoutNode) {
-        val code = when {
+        val proposal = com.autojs6.studio.picker.NodeSelectorEngine
+            .propose(node, stepAllBoundsNodes.ifEmpty { stepLayoutNodes })
+            .firstOrNull()
+        val code = proposal?.code ?: when {
             node.text.isNotBlank() || node.desc.isNotBlank() -> {
                 val fn = if (node.text.isNotBlank()) "text" else "desc"
-                val q = com.autojs6.studio.catalog.Js.quote(node.rawSelectorValue)
-                if (node.compassPath.isNotEmpty()) {
-                    "function locate() {\n    let a = $fn($q).findOnce();\n    return a && a.compass(${com.autojs6.studio.catalog.Js.quote(node.compassPath)});\n}\nwait(locate, Infinity, 200, { then: w => w.click() });"
-                } else {
-                    "$fn($q).findOne(3000).click();"
-                }
+                com.autojs6.studio.picker.NodeSelectorEngine.buildLocateCode(fn, node.rawSelectorValue, node.compassPath)
             }
             node.id.isNotBlank() -> "id(${com.autojs6.studio.catalog.Js.quote(node.id)}).findOne(3000).click();"
             else -> "click(${node.centerX}, ${node.centerY});"
         }
         platform.copyToClipboard(code)
         toast("已复制选择器代码到剪贴板")
+    }
+
+    /** 复制指定定位方案代码到剪贴板（供布局范围分析器切换 pN / k / 兄弟 / pickup 方案后一键复制）。 */
+    fun StudioState.stepperCopyCode(code: String, label: String = "选择器代码") {
+        if (code.isBlank()) return
+        platform.copyToClipboard(code)
+        toast("已复制$label")
     }
 
     /** 点击布局范围图中的任意一格：有 text/desc 走常规记录；无文案纯图标框则坐标真机点击并记为 coordClick 积木。 */

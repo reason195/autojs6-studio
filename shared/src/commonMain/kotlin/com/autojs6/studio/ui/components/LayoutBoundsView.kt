@@ -63,15 +63,23 @@ import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.image.decodeBase64ToImage
 import com.autojs6.studio.ui.panes.SmallButton
 
-/** AutoJs6 经典的「布局范围分析」荧光绿描边色。 */
+/** AutoJs6 经典的「布局范围分析」荧光绿描边色 + YOLO 橙 / OCR 青 / 搜索高亮金。 */
 private val AUTOJS_BOUNDS_GREEN = Color(0xFF00E676)
 private val AUTOJS_BOUNDS_GREEN_SOFT = Color(0xB300E676)
 private val YOLO_DETECT_ORANGE = Color(0xFFFF9800)
+private val OCR_DETECT_CYAN = Color(0xFF06B6D4)
+private val SEARCH_MATCH_GOLD = Color(0xFFFACC15)
 private val SELECTED_STROKE = Color(0xFF2563EB)
 private val SELECTED_FILL = Color(0x332563EB)
 
 /**
  * 计算点击坐标 `(devX, devY)` 命中的所有候选布局节点，按面积从小到大排序（最小的最具体）。
+ *
+ * 针对真实电商/H5 卡片场景做两项识别增强：
+ *  1) 超小可定位图标（如 39×39 px 的 `desc("sign icon")`）增加 24px 触控命中容差，避免手指点偏直接落空；
+ *  2) 当点击落在无文案可点击卡片容器（如「点击领京豆 >」背景区 `View [552,1137][1065,1329]`）内、
+ *     且点击点未直接落中任何带 `text/desc` 子节点时，自动提取该容器内部的可定位锚点子节点
+ *     （如 `desc("sign icon") ↑p3`、`text("抽3000京豆明天再来") ↑p2`）排在候选前列，同时保留原容器可切换。
  */
 internal fun hitTestLayoutNodes(
     nodes: List<LayoutNode>,
@@ -81,26 +89,107 @@ internal fun hitTestLayoutNodes(
     screenH: Int
 ): List<LayoutNode> {
     val screenArea = (screenW.toLong() * screenH.toLong()).coerceAtLeast(1L)
-    return nodes
-        .filter { n ->
-            if (!n.hasValidBounds) return@filter false
-            val area = (n.right - n.left).toLong() * (n.bottom - n.top).toLong()
-            if (!n.locatable && !n.clickable && area * 100 >= screenArea * 95) return@filter false
-            devX in n.left..n.right && devY in n.top..n.bottom
-        }
+    val validNodes = nodes.filter { n ->
+        if (!n.hasValidBounds) return@filter false
+        val area = (n.right - n.left).toLong() * (n.bottom - n.top).toLong()
+        !(!n.locatable && !n.clickable && area * 100 >= screenArea * 95)
+    }
+
+    val directHits = validNodes
+        .filter { n -> devX in n.left..n.right && devY in n.top..n.bottom }
         .sortedWith(
-            compareBy<LayoutNode> { (it.right - it.left).toLong() * (it.bottom - it.top).toLong() }
+            compareByDescending<LayoutNode> { if (it.locatable || it.clickable) 1 else 0 }
+                .thenBy { (it.right - it.left).toLong() * (it.bottom - it.top).toLong() }
                 .thenByDescending { it.depth }
                 .thenByDescending { if (it.locatable) 1 else 0 }
         )
+
+    val out = ArrayList<LayoutNode>(12)
+    val hasDirectLocatable = directHits.any { it.locatable }
+
+    if (!hasDirectLocatable) {
+        // 1) 超小可定位图标（宽高 < 90px）触控容差兜底：手指点偏 24px 内仍可直接命中
+        val touchSlop = 24
+        val nearbySmall = validNodes
+            .filter { n ->
+                if (!n.locatable) return@filter false
+                val w = n.right - n.left
+                val h = n.bottom - n.top
+                (w < 90 || h < 90) &&
+                    devX in (n.left - touchSlop)..(n.right + touchSlop) &&
+                    devY in (n.top - touchSlop)..(n.bottom + touchSlop)
+            }
+            .sortedBy { n ->
+                val dx = (devX - n.centerX).toLong()
+                val dy = (devY - n.centerY).toLong()
+                dx * dx + dy * dy
+            }
+            .take(3)
+        out.addAll(nearbySmall)
+
+        // 2) 若命中无文案可点击卡片容器（面积 < 60% 屏），提取容器内部的可定位子锚点供直接选中
+        val clickableCard = directHits.firstOrNull { c ->
+            c.clickable && !c.locatable &&
+                (c.right - c.left).toLong() * (c.bottom - c.top).toLong() * 100 < screenArea * 60
+        }
+        if (clickableCard != null) {
+            val innerAnchors = validNodes
+                .filter { n ->
+                    n.locatable &&
+                        n.left >= clickableCard.left - 4 &&
+                        n.top >= clickableCard.top - 4 &&
+                        n.right <= clickableCard.right + 4 &&
+                        n.bottom <= clickableCard.bottom + 4
+                }
+                .sortedWith(
+                    compareByDescending<LayoutNode> { if (it.compassPath.isNotEmpty()) 1 else 0 }
+                        .thenBy { if (it.clickableAncestorSteps > 0) it.clickableAncestorSteps else Int.MAX_VALUE }
+                        .thenBy {
+                            val dx = (devX - it.centerX).toLong()
+                            val dy = (devY - it.centerY).toLong()
+                            dx * dx + dy * dy
+                        }
+                )
+                .take(4)
+            out.addAll(innerAnchors)
+        }
+    }
+
+    out.addAll(directHits)
+    return out
         .distinctBy { listOf(it.left, it.top, it.right, it.bottom, it.text, it.desc, it.clickable) }
         .take(8)
 }
 
 /**
+ * 计算窄屏悬浮节点详情弹窗的智能停靠侧，避免遮挡选中节点且不缩小布局画布：
+ * 当选中节点处于屏幕下半部分，或节点上方可用留白大于下方留白时，弹窗自动停靠到顶部（TopCenter），
+ * 让下半部分的布局框与蓝框高亮完全暴露可见；反之停靠到底部（BottomCenter）。
+ */
+internal fun shouldDockNodeCardAtTop(sel: LayoutNode, screenHeight: Int): Boolean {
+    if (screenHeight <= 0) return false
+    val topSpace = sel.top.coerceAtLeast(0)
+    val bottomSpace = (screenHeight - sel.bottom).coerceAtLeast(0)
+    return sel.centerY * 2 > screenHeight || topSpace > bottomSpace
+}
+
+/**
+ * 结合节点边界与停靠方向计算弹窗最大高度占比，确保弹窗边缘与选中节点保持留白，不遮住目标绿框/蓝框。
+ */
+internal fun computeNodeCardMaxHeightFraction(sel: LayoutNode, screenHeight: Int, dockTop: Boolean): Float {
+    val h = screenHeight.coerceAtLeast(1).toFloat()
+    val raw = if (dockTop) {
+        sel.top.toFloat() / h - 0.03f
+    } else {
+        1f - sel.bottom.toFloat() / h - 0.03f
+    }
+    return raw.coerceIn(0.24f, 0.46f)
+}
+
+/**
  * AutoJs6 风格「布局范围分析」可视化组件（最大化视口版）：
  *  - 桌面宽屏（>= 680dp）：左主区 100% 撑满屏幕高度显示一格一格布局图，右侧 330dp 固定属性操作栏；
- *  - 手机/窄屏（< 680dp）：布局范围画布 100% 占满可用空间，选中节点时在底部浮出紧凑操作卡片（可一键收起）。
+ *  - 手机/窄屏（< 680dp）：布局范围画布 100% 占满可用空间且不缩小，选中节点时根据节点位置智能避让浮出在顶部或底部（可一键上下切换或收起）。
  */
 @Composable
 fun LayoutBoundsInspector(
@@ -115,143 +204,246 @@ fun LayoutBoundsInspector(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
     explainText: String = "",
-    onExplainNode: ((LayoutNode) -> Unit)? = null
+    onExplainNode: ((LayoutNode) -> Unit)? = null,
+    onCopyCode: ((String, String) -> Unit)? = null
 ) {
     val dw = screenWidth.coerceAtLeast(320)
     val dh = screenHeight.coerceAtLeast(480)
     val screenArea = (dw.toLong() * dh.toLong()).coerceAtLeast(1L)
 
-    val drawnNodes = remember(nodes, onlyLocatable, dw, dh) {
+    // 对齐 AutoJs6 LayoutBoundsFloatyWindow：支持搜索高亮、隐藏同框遮挡、选父节点 ↑
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember(nodes) { mutableStateOf("") }
+    var hiddenBoundsKeys by remember(nodes) { mutableStateOf<Set<String>>(emptySet()) }
+    fun boundsKeyOf(n: LayoutNode) = "${n.left},${n.top},${n.right},${n.bottom}"
+
+    val drawnNodes = remember(nodes, onlyLocatable, dw, dh, hiddenBoundsKeys) {
         nodes.filter { n ->
             if (!n.hasValidBounds) return@filter false
             if (n.right <= 0 || n.bottom <= 0 || n.left >= dw || n.top >= dh) return@filter false
+            if (boundsKeyOf(n) in hiddenBoundsKeys) return@filter false
             val area = (n.right - n.left).toLong() * (n.bottom - n.top).toLong()
             if (!n.locatable && !n.clickable && area * 100 >= screenArea * 95) return@filter false
-            if (onlyLocatable) n.locatable || n.clickable else true
+            if (onlyLocatable) n.locatable || n.clickable || n.isVisualOnly else true
         }
     }
 
+    val searchMatches = remember(drawnNodes, searchQuery) {
+        val kw = searchQuery.trim().lowercase()
+        if (kw.isEmpty()) emptyList()
+        else drawnNodes.filter { n ->
+            n.text.lowercase().contains(kw) ||
+                n.desc.lowercase().contains(kw) ||
+                n.id.lowercase().contains(kw) ||
+                n.shortClass.lowercase().contains(kw)
+        }
+    }
+    var searchCursor by remember(searchMatches) { mutableStateOf(0) }
+
     var hitStack by remember(nodes, screenshotBase64, onlyLocatable) { mutableStateOf<List<LayoutNode>>(emptyList()) }
     var selected by remember(nodes, screenshotBase64, onlyLocatable) { mutableStateOf<LayoutNode?>(null) }
+    // 手动覆盖弹窗上下停靠位置（切换选中节点后自动还原为智能避让）
+    var manualDockTop by remember(selected) { mutableStateOf<Boolean?>(null) }
+
+    fun selectParentOf(cur: LayoutNode) {
+        val pIdx = cur.parentIndex
+        val parent = if (pIdx in nodes.indices) nodes[pIdx] else null
+        if (parent != null) {
+            selected = parent
+            if (parent !in hitStack) hitStack = listOf(parent) + hitStack.take(7)
+        }
+    }
+
+    fun hideSameBoundsOf(cur: LayoutNode) {
+        val key = boundsKeyOf(cur)
+        hiddenBoundsKeys = hiddenBoundsKeys + key
+        hitStack = hitStack.filterNot { boundsKeyOf(it) == key }
+        selected = hitStack.firstOrNull()
+    }
 
     val bitmap = rememberDecodedImage(screenshotBase64)
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val wide = maxWidth >= 680.dp
-
-        if (wide) {
-            // 桌面宽屏：左侧画布 100% 高度吃满，右侧固定操作与属性面板
+    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // AutoJs6 同款轻量搜索与遮挡恢复条
+        if (searchOpen || hiddenBoundsKeys.isNotEmpty()) {
             Row(
-                Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                BoundsCanvasFrame(
-                    drawnNodes = drawnNodes,
-                    selected = selected,
-                    bitmap = bitmap,
-                    dw = dw,
-                    dh = dh,
-                    onTapDev = { dx, dy ->
-                        val hits = hitTestLayoutNodes(drawnNodes, dx, dy, dw, dh)
-                        hitStack = hits
-                        selected = hits.firstOrNull { it.locatable || it.clickable } ?: hits.firstOrNull()
-                    },
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                )
+                if (searchOpen) {
+                    com.autojs6.studio.ui.fields.InlineField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "搜画布节点 text / desc / id…",
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (searchMatches.isNotEmpty()) {
+                        SmallButton("${searchCursor % searchMatches.size + 1}/${searchMatches.size} 跳选", primary = true) {
+                            val target = searchMatches[searchCursor % searchMatches.size]
+                            searchCursor = (searchCursor + 1) % searchMatches.size
+                            selected = target
+                            hitStack = listOf(target)
+                        }
+                    } else if (searchQuery.isNotBlank()) {
+                        Text("0 命中", fontSize = 10.sp, color = P.warn)
+                    }
+                    SmallButton("收起") { searchOpen = false; searchQuery = "" }
+                }
+                if (hiddenBoundsKeys.isNotEmpty()) {
+                    SmallButton("恢复隐藏(${hiddenBoundsKeys.size})") { hiddenBoundsKeys = emptySet() }
+                }
+            }
+        }
 
-                Column(
-                    Modifier
-                        .width(330.dp)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val wide = maxWidth >= 680.dp
+
+            if (wide) {
+                Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    BoundsCanvasFrame(
+                        drawnNodes = drawnNodes,
+                        selected = selected,
+                        highlightedNodes = searchMatches.toSet(),
+                        bitmap = bitmap,
+                        dw = dw,
+                        dh = dh,
+                        onTapDev = { dx, dy ->
+                            val hits = hitTestLayoutNodes(drawnNodes, dx, dy, dw, dh)
+                            hitStack = hits
+                            selected = hits.firstOrNull { it.locatable || it.clickable } ?: hits.firstOrNull()
+                        },
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                    )
+
+                    Column(
+                        Modifier
+                            .width(330.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val sel = selected
+                        if (sel == null) {
+                            StudioCard {
+                                Text("点击左侧任意绿框选中控件", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                                Text(
+                                    "当前共 ${drawnNodes.size} 个布局框。\n点击后可查看完整 text / desc / compass(\"pN\"/\"k\") / 兄弟锚点，支持「父节点 ↑」逐级上爬与「隐藏同框」穿透遮挡。",
+                                    fontSize = 11.5.sp,
+                                    color = P.textDim,
+                                    lineHeight = 18.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SmallButton(if (busy) "刷新中…" else "刷新截屏与布局", primary = true, enabled = !busy) { onRefresh() }
+                                    SmallButton("搜框") { searchOpen = !searchOpen }
+                                }
+                            }
+                        } else {
+                            SelectedNodeCard(
+                                sel = sel,
+                                allNodes = nodes,
+                                hitStack = hitStack,
+                                busy = busy,
+                                explainText = explainText,
+                                canSelectParent = sel.parentIndex in nodes.indices,
+                                onSelect = { selected = it },
+                                onSelectParent = { selectParentOf(sel) },
+                                onHideSameBounds = { hideSameBoundsOf(sel) },
+                                onDismiss = { selected = null },
+                                onClickNode = { onClickNode(sel) },
+                                onCopySelector = { onCopySelector(sel) },
+                                onCopyCode = onCopyCode,
+                                onExplainNode = onExplainNode?.let { fn -> { fn(sel) } },
+                                onRefresh = onRefresh
+                            )
+                        }
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxSize()) {
+                    BoundsCanvasFrame(
+                        drawnNodes = drawnNodes,
+                        selected = selected,
+                        highlightedNodes = searchMatches.toSet(),
+                        bitmap = bitmap,
+                        dw = dw,
+                        dh = dh,
+                        onTapDev = { dx, dy ->
+                            val hits = hitTestLayoutNodes(drawnNodes, dx, dy, dw, dh)
+                            hitStack = hits
+                            selected = hits.firstOrNull { it.locatable || it.clickable } ?: hits.firstOrNull()
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
                     val sel = selected
                     if (sel == null) {
-                        StudioCard {
-                            Text("点击左侧任意绿框选中控件", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                            Text(
-                                "当前共 ${drawnNodes.size} 个布局框。\n点击后可查看完整 text / desc / bounds 与 compass(\"pN\") 寻父路径，重叠的父/子控件可一键切换层级。",
-                                fontSize = 11.5.sp,
-                                color = P.textDim,
-                                lineHeight = 18.sp
-                            )
-                            SmallButton(if (busy) "刷新中…" else "刷新截屏与布局", primary = true, enabled = !busy) {
-                                onRefresh()
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xCC0F172A)
+                            ) {
+                                Text(
+                                    "共 ${drawnNodes.size} 个绿框 · 点任意一格选中",
+                                    fontSize = 11.sp,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xCC1E293B),
+                                modifier = Modifier.clickable { searchOpen = !searchOpen }
+                            ) {
+                                Text(
+                                    "搜框",
+                                    fontSize = 11.sp,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
                             }
                         }
                     } else {
-                        SelectedNodeCard(
-                            sel = sel,
-                            hitStack = hitStack,
-                            busy = busy,
-                            explainText = explainText,
-                            onSelect = { selected = it },
-                            onDismiss = { selected = null },
-                            onClickNode = { onClickNode(sel) },
-                            onCopySelector = { onCopySelector(sel) },
-                            onExplainNode = onExplainNode?.let { fn -> { fn(sel) } },
-                            onRefresh = onRefresh
-                        )
-                    }
-                }
-            }
-        } else {
-            // 手机/窄屏：画布 100% 撑满全部可用空间，选中控件后底部浮出紧凑操作卡（可点 ✕ 立刻收起还原大视野）
-            Box(Modifier.fillMaxSize()) {
-                BoundsCanvasFrame(
-                    drawnNodes = drawnNodes,
-                    selected = selected,
-                    bitmap = bitmap,
-                    dw = dw,
-                    dh = dh,
-                    onTapDev = { dx, dy ->
-                        val hits = hitTestLayoutNodes(drawnNodes, dx, dy, dw, dh)
-                        hitStack = hits
-                        selected = hits.firstOrNull { it.locatable || it.clickable } ?: hits.firstOrNull()
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                val sel = selected
-                if (sel == null) {
-                    // 未选中时仅在底部浮一枚轻胶囊，不占画布高度
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 8.dp),
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xCC0F172A)
-                    ) {
-                        Text(
-                            "共 ${drawnNodes.size} 个绿框 · 点任意一格选中",
-                            fontSize = 11.sp,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                        )
-                    }
-                } else {
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .heightIn(max = (this@BoxWithConstraints.maxHeight * 0.48f).coerceAtLeast(160.dp))
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        SelectedNodeCard(
-                            sel = sel,
-                            hitStack = hitStack,
-                            busy = busy,
-                            compact = true,
-                            explainText = explainText,
-                            onSelect = { selected = it },
-                            onDismiss = { selected = null },
-                            onClickNode = { onClickNode(sel) },
-                            onCopySelector = { onCopySelector(sel) },
-                            onExplainNode = onExplainNode?.let { fn -> { fn(sel) } },
-                            onRefresh = onRefresh
-                        )
+                        val dockTop = manualDockTop ?: shouldDockNodeCardAtTop(sel, dh)
+                        val maxFrac = computeNodeCardMaxHeightFraction(sel, dh, dockTop)
+                        Box(
+                            Modifier
+                                .align(if (dockTop) Alignment.TopCenter else Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .heightIn(max = (this@BoxWithConstraints.maxHeight * maxFrac).coerceAtLeast(136.dp))
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            SelectedNodeCard(
+                                sel = sel,
+                                allNodes = nodes,
+                                hitStack = hitStack,
+                                busy = busy,
+                                compact = true,
+                                explainText = explainText,
+                                canSelectParent = sel.parentIndex in nodes.indices,
+                                dockedAtTop = dockTop,
+                                onToggleDockPosition = { manualDockTop = !dockTop },
+                                onSelect = { selected = it },
+                                onSelectParent = { selectParentOf(sel) },
+                                onHideSameBounds = { hideSameBoundsOf(sel) },
+                                onDismiss = { selected = null },
+                                onClickNode = { onClickNode(sel) },
+                                onCopySelector = { onCopySelector(sel) },
+                                onCopyCode = onCopyCode,
+                                onExplainNode = onExplainNode?.let { fn -> { fn(sel) } },
+                                onRefresh = onRefresh
+                            )
+                        }
                     }
                 }
             }
@@ -264,6 +456,7 @@ fun LayoutBoundsInspector(
 private fun BoundsCanvasFrame(
     drawnNodes: List<LayoutNode>,
     selected: LayoutNode?,
+    highlightedNodes: Set<LayoutNode> = emptySet(),
     bitmap: androidx.compose.ui.graphics.ImageBitmap?,
     dw: Int,
     dh: Int,
@@ -326,15 +519,18 @@ private fun BoundsCanvasFrame(
                         val rw = r - l
                         val rh = b - t
                         if (rw < 1f || rh < 1f) continue
+                        val isSearchHit = n in highlightedNodes
                         drawRect(
                             color = when {
+                                isSearchHit -> SEARCH_MATCH_GOLD
+                                n.isOcrOnly -> OCR_DETECT_CYAN
                                 n.isVisualOnly -> YOLO_DETECT_ORANGE
                                 n.clickable || n.locatable -> AUTOJS_BOUNDS_GREEN
                                 else -> AUTOJS_BOUNDS_GREEN_SOFT
                             },
                             topLeft = Offset(l, t),
                             size = Size(rw, rh),
-                            style = thinStroke
+                            style = if (isSearchHit) selStroke else thinStroke
                         )
                     }
 
@@ -376,17 +572,27 @@ private fun BoundsCanvasFrame(
 @Composable
 private fun SelectedNodeCard(
     sel: LayoutNode,
+    allNodes: List<LayoutNode>,
     hitStack: List<LayoutNode>,
     busy: Boolean,
     compact: Boolean = false,
     explainText: String = "",
+    canSelectParent: Boolean = false,
+    dockedAtTop: Boolean = false,
+    onToggleDockPosition: (() -> Unit)? = null,
     onSelect: (LayoutNode) -> Unit,
+    onSelectParent: () -> Unit = {},
+    onHideSameBounds: () -> Unit = {},
     onDismiss: () -> Unit,
     onClickNode: () -> Unit,
     onCopySelector: () -> Unit,
+    onCopyCode: ((String, String) -> Unit)? = null,
     onExplainNode: (() -> Unit)? = null,
     onRefresh: () -> Unit
 ) {
+    val proposals = remember(sel, allNodes) {
+        com.autojs6.studio.picker.NodeSelectorEngine.propose(sel, allNodes)
+    }
     StudioCard(
         accentBorder = P.accent.copy(alpha = 0.5f),
         contentPadding = PaddingValues(if (compact) 10.dp else 14.dp)
@@ -429,6 +635,23 @@ private fun SelectedNodeCard(
                         }
                     }
                 }
+                if (onToggleDockPosition != null) {
+                    Box(
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(P.panelAlt)
+                            .clickable(onClick = onToggleDockPosition),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (dockedAtTop) "↓" else "↑",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = P.textDim
+                        )
+                    }
+                }
                 Box(
                     Modifier
                         .size(26.dp)
@@ -457,6 +680,7 @@ private fun SelectedNodeCard(
                 modifier = Modifier.weight(1f)
             )
             when {
+                sel.isOcrOnly -> Badge("OCR 文字", BadgeKind.RUN)
                 sel.isVisualOnly -> Badge("视觉坐标", BadgeKind.RUN)
                 sel.clickable -> Badge("可点击", BadgeKind.OK)
                 sel.compassPath.isNotEmpty() -> Badge("父可点 ${sel.compassPath}", BadgeKind.RUN)
@@ -464,6 +688,23 @@ private fun SelectedNodeCard(
                 else -> Badge("坐标", BadgeKind.IDLE)
             }
             if (hitStack.size <= 1) {
+                if (onToggleDockPosition != null) {
+                    Box(
+                        Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(P.panelAlt)
+                            .clickable(onClick = onToggleDockPosition),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (dockedAtTop) "↓" else "↑",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = P.textDim
+                        )
+                    }
+                }
                 Box(
                     Modifier
                         .size(24.dp)
@@ -491,6 +732,9 @@ private fun SelectedNodeCard(
             if (sel.desc.isNotBlank()) {
                 Text("desc: \"${sel.desc}\"", fontSize = 10.5.sp, color = P.text, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+            if (sel.compassPath.isNotEmpty()) {
+                Text("compass: \"${sel.compassPath}\"（向上寻父点击）", fontSize = 10.sp, color = P.accent, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             if (sel.id.isNotBlank()) {
                 Text("id: ${sel.id}", fontSize = 10.sp, color = P.textDim, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -499,6 +743,17 @@ private fun SelectedNodeCard(
                 fontSize = 10.sp,
                 color = P.textDim,
                 fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (proposals.isNotEmpty()) {
+            val best = proposals.first()
+            Text(
+                "推荐定位：${best.title}" + if (best.uniqueOnScreen) "（唯一）" else "（多处匹配）",
+                fontSize = 10.sp,
+                color = if (best.uniqueOnScreen) P.ok else P.warn,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -526,7 +781,19 @@ private fun SelectedNodeCard(
                 else -> "点击并记步"
             }
             SmallButton(clickLabel, primary = true, enabled = !busy) { onClickNode() }
-            SmallButton(if (sel.isVisualOnly) "复制坐标" else "复制选择器") { onCopySelector() }
+            SmallButton(if (sel.isVisualOnly) "复制定位" else "复制选择器") { onCopySelector() }
+            val kProposal = proposals.firstOrNull { it.compass == "k" }
+            if (kProposal != null && onCopyCode != null) {
+                SmallButton("复制抗改版(k)") { onCopyCode(kProposal.code, "抗改版 compass(\"k\") 代码") }
+            }
+            val pickupProposal = proposals.firstOrNull { it.pickupCode.isNotBlank() }
+            if (pickupProposal != null && onCopyCode != null) {
+                SmallButton("pickup") { onCopyCode(pickupProposal.pickupCode, "pickup() 选择器") }
+            }
+            if (canSelectParent) {
+                SmallButton("父节点 ↑") { onSelectParent() }
+            }
+            SmallButton("隐藏同框") { onHideSameBounds() }
             if (onExplainNode != null && sel.locatable && !sel.isVisualOnly) {
                 SmallButton("排查", enabled = !busy) { onExplainNode() }
             }

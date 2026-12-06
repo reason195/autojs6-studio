@@ -116,6 +116,14 @@ class LlmClient(private val http: HttpClient) {
                 "branchConditions (array of {when, action, reason})、extractedApiHints (array of {endpoint, field, meaning})、" +
                 "scriptSnippet (string)。按钮候选词应按可执行优先级排序，排除“已完成”等终态词。"
 
+        private const val WORKFLOW_SYSTEM_PROMPT =
+            "你是 AutoJs6 Studio 零代码自动化脚本规划师，面向完全不懂编程的普通用户。" +
+                "根据用户的中文目标、真机当前页面控件树（含 compass 路径）与已脱敏 ProxyPin 深链/接口，生成可直接运行的安全积木流程 JSON。" +
+                "严禁输出任何密钥、Token、手机号、rawJs 或任意 JS 代码表达式！" +
+                "必须严格返回 JSON 对象：{\"projectName\": string, \"summary\": string, \"tips\": string[], \"steps\": [{\"type\": string, \"title\": string, \"params\": object, \"children\"?: array}]}。" +
+                "允许的积木 type 白名单：autoWait, kitBoot(name,pkg,maxRuntimeMs), kitLaunch(pkg), openUrl(url), kitGuard, kitWaitFor(by,match,value,timeoutMs), kitClick(by,match,value,compass), clickNode(by,value,timeout,compass), longClickNode(by,value,timeout), setTextNode(by,value,text), waitText(by,value,timeout), coordClick(x,y), swipe(x1,y1,x2,y2,dur), swipeUpList, pressBack, pressHome, sleep(ms), toast(text), log(text), kitWaitCountdown(minDwellSec,graceSec), kitEnsureForeground(pkg), forRange(var,times)+children, flowWhenPresent(by,value,timeout)+children, flowRepeatUntil(by,value,max,gapMs)+children, ocrSelect(engine,var), httpGet(url,var), httpPostJson(url,payload,var), kitFinish(result)。" +
+                "优先使用真机控件树中真实存在的 text/desc，当节点本身不可点但有 compass=pN 时，必须在 kitClick/clickNode 中填入 compass（如 \"p3\" 或 \"k\"）；从零生成完整脚本时必须以 autoWait + kitBoot 开头、kitFinish 结尾。"
+
         /** Gemini 固定官方域名（安全策略豁免单独校验）；internal 仅供测试注入替换。 */
         internal var geminiBaseUrl = "https://generativelanguage.googleapis.com"
     }
@@ -195,6 +203,232 @@ class LlmClient(private val http: HttpClient) {
             autojsDeviceState = stateReport.redactedPayload,
             redactedProxyPinTraffic = trafficReport.redactedPayload
         ).copy(redactionStats = totalStats)
+    }
+
+    /**
+     * 零代码大模型整套积木脚本生成（自动路由：Gemini → OpenAI 兼容 → Ollama → LM Studio → 离线确定性规划器）。
+     * 发送给外部模型前对提示词、控件文本、深链和报错日志做全量脱敏；输出经明文密钥扫描与白名单校验。
+     */
+    suspend fun generateWorkflow(
+        req: AiWorkflowRequest,
+        config: LlmConfig = LlmConfig()
+    ): AiWorkflowPlan {
+        val safePrompt = buildWorkflowUserPrompt(req)
+        val candidates = when (req.provider) {
+            LlmProviderId.AUTO -> listOf(
+                LlmProviderId.GEMINI,
+                LlmProviderId.OPENAI_COMPATIBLE,
+                LlmProviderId.OLLAMA,
+                LlmProviderId.LMSTUDIO,
+                LlmProviderId.DETERMINISTIC_RULES
+            )
+            else -> listOf(req.provider, LlmProviderId.DETERMINISTIC_RULES).distinct()
+        }
+
+        val errors = mutableListOf<String>()
+        for (pid in candidates) {
+            if (pid == LlmProviderId.DETERMINISTIC_RULES) {
+                val det = AiWorkflowBuilder.buildDeterministicPlan(req)
+                val note = if (errors.isEmpty()) {
+                    det.routingNote
+                } else {
+                    "外部模型未配置或调用失败（${errors.joinToString("; ")}），已自动使用离线规则规划器生成完整积木流程"
+                }
+                return det.copy(routingNote = note)
+            }
+
+            val attempt = try {
+                Result.success(
+                    when (pid) {
+                        LlmProviderId.GEMINI -> callGeminiRawJson(
+                            systemPrompt = WORKFLOW_SYSTEM_PROMPT,
+                            userPrompt = safePrompt,
+                            config = config,
+                            timeoutMs = req.timeoutMs
+                        ).let { (text, model) ->
+                            AiWorkflowBuilder.parsePlanJson(
+                                text, LlmProviderId.GEMINI, model,
+                                "由 ${LlmProviderId.GEMINI.label} ($model) 生成完整积木流程"
+                            )
+                        }
+                        LlmProviderId.OPENAI_COMPATIBLE -> callOpenAiRawJson(
+                            pid = pid,
+                            rawBaseUrl = config.openAiBaseUrl,
+                            apiKey = config.openAiApiKey,
+                            model = config.openAiModel,
+                            allowLocal = config.allowLocalInference,
+                            systemPrompt = WORKFLOW_SYSTEM_PROMPT,
+                            userPrompt = safePrompt,
+                            timeoutMs = req.timeoutMs
+                        ).let { (text, model) ->
+                            AiWorkflowBuilder.parsePlanJson(
+                                text, pid, model,
+                                "由 ${pid.label} ($model) 生成完整积木流程"
+                            )
+                        }
+                        LlmProviderId.OLLAMA -> callOpenAiRawJson(
+                            pid = pid,
+                            rawBaseUrl = config.ollamaBaseUrl,
+                            apiKey = "",
+                            model = config.ollamaModel,
+                            allowLocal = config.allowLocalInference,
+                            systemPrompt = WORKFLOW_SYSTEM_PROMPT,
+                            userPrompt = safePrompt,
+                            timeoutMs = req.timeoutMs
+                        ).let { (text, model) ->
+                            AiWorkflowBuilder.parsePlanJson(
+                                text, pid, model,
+                                "由 ${pid.label} ($model) 生成完整积木流程"
+                            )
+                        }
+                        LlmProviderId.LMSTUDIO -> callOpenAiRawJson(
+                            pid = pid,
+                            rawBaseUrl = config.lmStudioBaseUrl,
+                            apiKey = "",
+                            model = config.lmStudioModel,
+                            allowLocal = config.allowLocalInference,
+                            systemPrompt = WORKFLOW_SYSTEM_PROMPT,
+                            userPrompt = safePrompt,
+                            timeoutMs = req.timeoutMs
+                        ).let { (text, model) ->
+                            AiWorkflowBuilder.parsePlanJson(
+                                text, pid, model,
+                                "由 ${pid.label} ($model) 生成完整积木流程"
+                            )
+                        }
+                        LlmProviderId.AUTO, LlmProviderId.DETERMINISTIC_RULES -> error("unreachable")
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            if (attempt.isSuccess) return attempt.getOrThrow()
+            errors += "${pid.id}: ${attempt.exceptionOrNull()?.message ?: "unknown"}"
+        }
+        return AiWorkflowBuilder.buildDeterministicPlan(req)
+    }
+
+    /** 构造已脱敏的零代码工作流生成 Prompt（供云端外发预览与真实调用共用）。 */
+    fun buildWorkflowUserPrompt(req: AiWorkflowRequest): String {
+        val raw = buildJsonObject {
+            put("mode", req.mode.id)
+            put("userGoal", req.prompt.trim())
+            put("appPackage", req.appPackage)
+            put("appName", req.appName)
+            put("screenNodes", AiWorkflowBuilder.summarizeScreenNodes(req.screenNodes))
+            if (req.deepLinks.isNotEmpty()) {
+                put("deepLinks", buildJsonArray { req.deepLinks.take(8).forEach { add(JsonPrimitive(it)) } })
+            }
+            if (req.trafficEndpoints.isNotEmpty()) {
+                put("trafficEndpoints", buildJsonArray { req.trafficEndpoints.take(12).forEach { add(JsonPrimitive(it)) } })
+            }
+            if (req.currentBlocksSummary.isNotBlank()) {
+                put("currentBlocks", req.currentBlocksSummary.take(2500))
+            }
+            if (req.lastErrorLog.isNotBlank()) {
+                put("lastErrorLog", req.lastErrorLog.take(1500))
+            }
+        }
+        return Redaction.redactTrafficPayload(
+            raw,
+            RedactionOptions(maxStringLength = 12_000, maxArrayLength = 100, maxDepth = 8)
+        ).redactedPayload.toString()
+    }
+
+    private suspend fun callGeminiRawJson(
+        systemPrompt: String,
+        userPrompt: String,
+        config: LlmConfig,
+        timeoutMs: Long
+    ): Pair<String, String> {
+        val key = config.geminiApiKey.trim()
+        require(key.isNotEmpty()) { "未配置 Gemini API Key" }
+        val model = config.geminiModel.ifBlank { "gemini-2.5-flash" }
+        val endpoint = "${geminiBaseUrl.trimEnd('/')}/v1beta/models/${model.encodeURLPathPart()}:generateContent"
+        val payload = buildJsonObject {
+            put("systemInstruction", buildJsonObject {
+                put("parts", buildJsonArray { add(buildJsonObject { put("text", systemPrompt) }) })
+            })
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("parts", buildJsonArray { add(buildJsonObject { put("text", userPrompt) }) })
+                })
+            })
+            put("generationConfig", buildJsonObject {
+                put("responseMimeType", "application/json")
+                put("temperature", 0.15)
+            })
+        }
+        val resp = http.post(endpoint) {
+            timeout { requestTimeoutMillis = timeoutMs }
+            header("x-goog-api-key", key)
+            contentType(ContentType.Application.Json)
+            setBody(payload.toString())
+        }
+        val rawText = readLlmBodyCapped(resp)
+        if (resp.status.value !in 200..299) {
+            error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText, maxStringLength = Int.MAX_VALUE).text.take(180)}")
+        }
+        val root = json.parseToJsonElement(rawText).jsonObject
+        val text = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?.get("content")?.jsonObject
+            ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
+            ?.get("text")?.jsonPrimitive?.contentOrNull
+            ?: error("Gemini 返回缺少文本内容")
+        return text to model
+    }
+
+    private suspend fun callOpenAiRawJson(
+        pid: LlmProviderId,
+        rawBaseUrl: String,
+        apiKey: String,
+        model: String,
+        allowLocal: Boolean,
+        systemPrompt: String,
+        userPrompt: String,
+        timeoutMs: Long
+    ): Pair<String, String> {
+        require(rawBaseUrl.isNotBlank()) { "未配置 ${pid.label} Base URL" }
+        if (pid == LlmProviderId.OPENAI_COMPATIBLE) {
+            require(apiKey.isNotBlank()) { "未配置 OpenAI 兼容 API Key" }
+        }
+        val check = UrlSecurity.validateEndpointUrlResolved(
+            rawBaseUrl,
+            allowLocal = allowLocal,
+            requireHttpsForPublic = apiKey.isNotBlank()
+        )
+        if (!check.valid || check.normalizedUrl == null) {
+            error(check.reason ?: "URL 校验失败")
+        }
+        val resolvedModel = model.ifBlank { "gpt-4o-mini" }
+        val endpoint = chatCompletionsUrl(check.normalizedUrl)
+        val payload = buildJsonObject {
+            put("model", resolvedModel)
+            put("temperature", 0.15)
+            put("messages", buildJsonArray {
+                add(buildJsonObject { put("role", "system"); put("content", systemPrompt) })
+                add(buildJsonObject { put("role", "user"); put("content", userPrompt) })
+            })
+        }
+        val resp = http.post(endpoint) {
+            timeout { requestTimeoutMillis = timeoutMs }
+            if (apiKey.isNotBlank()) header("Authorization", "Bearer ${apiKey.trim()}")
+            contentType(ContentType.Application.Json)
+            setBody(payload.toString())
+        }
+        val rawText = readLlmBodyCapped(resp)
+        if (resp.status.value !in 200..299) {
+            error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText, maxStringLength = Int.MAX_VALUE).text.take(180)}")
+        }
+        val root = json.parseToJsonElement(rawText).jsonObject
+        val text = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?.get("message")?.jsonObject
+            ?.get("content")?.jsonPrimitive?.contentOrNull
+            ?: error("${pid.label} 返回缺少 choices[0].message.content")
+        return text to resolvedModel
     }
 
     /**

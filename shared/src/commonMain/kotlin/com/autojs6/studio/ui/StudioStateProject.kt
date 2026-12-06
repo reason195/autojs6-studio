@@ -210,7 +210,8 @@ import kotlinx.serialization.json.put
                 val resp = withContext(Dispatchers.Default) {
                     proxyPin.listHttpFlows(
                         domain = proxyPinDomainFilter,
-                        limit = 20,
+                        limit = 50,
+                        historyId = selectedProxyPinHistoryId,
                         transport = effectiveTransport,
                         devMode = devMode
                     )
@@ -227,10 +228,24 @@ import kotlinx.serialization.json.put
                     lastTrafficReport = report
                     lastTrafficIsSynthetic = resp.isSynthetic
                     val tag = if (resp.isSynthetic) "【合成数据】" else ""
-                    val loaded = ((resp.data as? JsonObject)?.get("flows") as? JsonArray)?.size ?: 0
-                    trafficStatus = "$statusSummary；已载入 $loaded 条流量"
+                    val flowsArr = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
+                    val tf = parseTrafficFlowsArray(flowsArr)
+                    val doms = LinkedHashSet<String>()
+                    val eps = LinkedHashSet<String>()
+                    tf.forEach { item ->
+                        if (item.domain.isNotBlank()) doms += item.domain
+                        if (item.path.isNotBlank()) eps += "${item.method} ${item.path}"
+                    }
+                    trafficDomains = doms.toList().take(12)
+                    trafficEndpoints = eps.toList().take(30)
+                    trafficFlows = tf
+                    if (selectedTrafficFlowId.isBlank() || tf.none { it.flowId == selectedTrafficFlowId }) {
+                        selectedTrafficFlowId = tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.flowId
+                            ?: tf.firstOrNull()?.flowId.orEmpty()
+                    }
+                    trafficStatus = "$statusSummary；已载入 ${tf.size} 条流量（${trafficDomains.size} 个域名）"
                     aiStatusMsg = "${tag}$trafficStatus 并脱敏（${resp.latencyMs}ms）：屏蔽键 ${report.stats.redactedKeyCount}，掩码 ${report.stats.maskedPatternCount}"
-                    toast("${tag}ProxyPin 流量已脱敏载入")
+                    toast("${tag}ProxyPin 流量已脱敏载入（${tf.size} 条）")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

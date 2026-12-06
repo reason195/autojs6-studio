@@ -381,28 +381,36 @@ import kotlinx.serialization.json.put
                     }
                     if (!applyRecognizedTarget(pkg, apps)) return@launchStepper
                 }
-                // 2. 直接让 AutoJs6 识别当前屏幕。
-                //    ocr_recognize 的 image 只接受 "screen" 或「AutoJs6 工作目录内的图片路径」，
-                //    并没有 lang 参数——传 base64 图片或 lang 都会被判 INVALID_ARGUMENTS。
-                val ocrOut = runCatching {
+                // 2. 直接让 AutoJs6 识别当前屏幕，同时利用 structuredContent.items 提取带屏幕坐标的 OCR 框叠加进布局范围。
+                val ocrRes = runSuspendCatching {
                     withContext(Dispatchers.Default) {
                         bridge.callTool("ocr_recognize", buildJsonObject {
                             put("image", "screen")
                             put("engine", "auto")
-                        }, timeoutMs = 30_000).text
+                        }, timeoutMs = 30_000)
                     }
                 }.getOrElse { e ->
                     stepStatus = "OCR 失败（设备需开启 OCR 工具组）：${e.message}"
                     return@launchStepper
                 }
-                val lines = parseOcrLines(ocrOut)
-                stepCandidates = emptyList()
-                if (lines.isEmpty()) {
+                val ocrNodes = com.autojs6.studio.picker.NodeSelectorEngine.parseOcrItemsAsLayoutNodes(ocrRes.structuredContent)
+                val lines = parseOcrLines(ocrRes.text)
+                if (ocrNodes.isNotEmpty()) {
+                    val withoutOldOcr = stepAllBoundsNodes.filterNot { it.isOcrOnly }
+                    stepAllBoundsNodes = withoutOldOcr + ocrNodes
+                    val shot = runSuspendCatching {
+                        withContext(Dispatchers.Default) { bridge.screenCapture(maxWidth = 720, quality = 65) }
+                    }.getOrNull()
+                    if (shot != null && shot.base64.isNotBlank()) stepScreenshotBase64 = shot.base64
+                    stepStatus = "✓ OCR 识别到 ${ocrNodes.size} 处带坐标文字（青色框），已叠加到布局范围画布可直接点选"
+                    toast("OCR 识别到 ${ocrNodes.size} 处文字框")
+                    if (stepWizardStage == 1 || stepWizardStage == 2) stepperGoToStage(2)
+                } else if (lines.isEmpty()) {
                     stepStatus = "没识别到文字：确认屏幕有文字内容、OCR 工具组已开，再试一次。"
                     return@launchStepper
+                } else {
+                    stepStatus = "OCR 识别到 ${lines.size} 段文字（旧版未返回坐标）：${lines.take(5).joinToString(" / ")}"
                 }
-                // OCR 文本暂不当作点击目标：坐标点击的缩放/偏移还未在真机逐机型校验，避免点错位置。
-                stepStatus = "OCR 识别到 ${lines.size} 段文字。本轮仍只用它辅助确认页面内容；点击请改用「界面树识别」选择可定位节点。"
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1125,7 +1133,7 @@ import kotlinx.serialization.json.put
                 val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
                 autoPkg = pkg
                 autoPkgLabel = label.ifBlank { win.packageName }
-                val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 350, maxDepth = 30) }
+                val dump = withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
                 autoCands = extractAutoCandidates(dump)
                 autoCandidates = autoCands.map { it.value }
                 autoStatus = if (autoCands.isEmpty()) {
@@ -1266,7 +1274,13 @@ import kotlinx.serialization.json.put
                     proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
                 }
                 val resp = withContext(Dispatchers.Default) {
-                    proxyPin.listHttpFlows(domain = proxyPinDomainFilter, limit = 50, transport = effectiveTransport, devMode = devMode)
+                    proxyPin.listHttpFlows(
+                        domain = proxyPinDomainFilter,
+                        limit = 50,
+                        historyId = selectedProxyPinHistoryId,
+                        transport = effectiveTransport,
+                        devMode = devMode
+                    )
                 }
                 if (!resp.ok) {
                     clearTrafficCapture()
@@ -1276,26 +1290,20 @@ import kotlinx.serialization.json.put
                 lastTrafficReport = resp.redactionReport
                 lastTrafficIsSynthetic = resp.isSynthetic
                 val flows = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
+                val tf = parseTrafficFlowsArray(flows)
                 val doms = LinkedHashSet<String>()
                 val eps = LinkedHashSet<String>()
-                val tf = mutableListOf<TrafficFlow>()
-                fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                flows.forEach { el ->
-                    val o = el as? JsonObject ?: return@forEach
-                    val url = s(o, "url").ifBlank { s(o, "requestUrl") }
-                    val dom = s(o, "host").ifBlank { s(o, "domain") }.ifBlank {
-                        Regex("^https?://([^/:]+)").find(url)?.groupValues?.get(1).orEmpty()
-                    }
-                    val path = s(o, "path").ifBlank { Regex("^https?://[^/]+(/.*)$").find(url)?.groupValues?.get(1).orEmpty() }
-                    val method = s(o, "method").ifBlank { "GET" }
-                    if (dom.isNotBlank()) doms += dom
-                    if (path.isNotBlank()) eps += "$method $path"
-                    // ProxyPin 1.4 的摘要字段是 id；旧版才是 flowId
-                    tf += TrafficFlow(s(o, "id").ifBlank { s(o, "flowId") }, method, url, dom, path)
+                tf.forEach { item ->
+                    if (item.domain.isNotBlank()) doms += item.domain
+                    if (item.path.isNotBlank()) eps += "${item.method} ${item.path}"
                 }
                 trafficDomains = doms.toList().take(12)
                 trafficEndpoints = eps.toList().take(30)
                 trafficFlows = tf
+                if (selectedTrafficFlowId.isBlank() || tf.none { it.flowId == selectedTrafficFlowId }) {
+                    selectedTrafficFlowId = tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.flowId
+                        ?: tf.firstOrNull()?.flowId.orEmpty()
+                }
                 // 自动把第一条 POST 的请求体拆成参数，后面生成请求积木直接用它，无需用户写 JSON
                 trafficParamValues = emptyMap()
                 trafficParamOriginal = emptyMap()
@@ -1347,9 +1355,11 @@ import kotlinx.serialization.json.put
     }
 
 
-    /** 用抓到的第一条接口，自动生成一个 GET/POST 请求积木（URL、方法、请求体都来自抓包）。 */
-    fun StudioState.autoGenerateRequestFromTraffic() {
-        val f = trafficFlows.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }
+    /** 用抓到的目标接口（优先当前选中条目，否则第一条 POST/首条），自动生成 GET/POST 请求积木。 */
+    fun StudioState.autoGenerateRequestFromTraffic(flowOverride: TrafficFlow? = null) {
+        val f = flowOverride
+            ?: trafficFlows.firstOrNull { it.flowId == selectedTrafficFlowId && selectedTrafficFlowId.isNotBlank() }
+            ?: trafficFlows.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }
             ?: trafficFlows.firstOrNull()
         if (f == null) { trafficStatus = "先点「自动解析接口」拿到抓包"; return }
         if (aiBusy) return

@@ -847,6 +847,7 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
     val tabs = if (state.beginnerMode) {
         listOf(
             Pane.RUN to "运行",
+            Pane.AI to "AI 生成",
             Pane.DIAG to "检查问题",
             Pane.HELP to "帮助"
         )
@@ -857,7 +858,7 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
             Pane.DEVICE to "真机",
             Pane.DIAG to "诊断",
             Pane.TEST to "测试",
-            Pane.AI to "抓包",
+            Pane.AI to "AI·抓包",
             Pane.HELP to "帮助"
         )
     }

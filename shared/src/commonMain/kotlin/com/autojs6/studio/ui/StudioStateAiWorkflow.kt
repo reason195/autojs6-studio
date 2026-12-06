@@ -1,0 +1,480 @@
+package com.autojs6.studio.ui
+
+import com.autojs6.studio.ai.AiGenMode
+import com.autojs6.studio.ai.AiWorkflowBuilder
+import com.autojs6.studio.ai.AiWorkflowRequest
+import com.autojs6.studio.bridge.McpTransport
+import com.autojs6.studio.bridge.ProxyPinFlow
+import com.autojs6.studio.model.Block
+import com.autojs6.studio.model.ParamValue
+import com.autojs6.studio.model.newBlock
+import com.autojs6.studio.security.Redaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+
+// ---- 零代码大模型脚本生成与自动修复 ----
+
+/**
+ * 发起零代码 AI 流程规划：
+ *  - 自动按需采集真机当前页面控件树（含 compass 路径），杜绝模型瞎编按钮名；
+ *  - 自动融合 ProxyPin 深链与接口摘要、当前工程积木与最近报错日志；
+ *  - 若将调用云端模型，先弹出脱敏载荷预览由用户确认，严守隐私安全门禁。
+ */
+fun StudioState.requestAiWorkflowGenerate(
+    rawPrompt: String = aiWorkflowPrompt,
+    mode: AiGenMode = aiWorkflowMode
+) {
+    if (aiWorkflowBusy) return
+    val prompt = rawPrompt.trim().ifBlank {
+        when (mode) {
+            AiGenMode.FIX_CURRENT -> "分析当前脚本报错与真机屏幕控件，修复找不到的选择器并补全弹窗/等待护栏"
+            AiGenMode.APPEND_STEPS -> "根据当前真机页面控件，为当前脚本追加下一步核心操作"
+            AiGenMode.CREATE_FULL -> "自动完成当前应用页面的核心任务，并处理倒计时与弹窗"
+        }
+    }
+    aiWorkflowPrompt = prompt
+    aiWorkflowMode = mode
+    scope.launch {
+        aiWorkflowBusy = true
+        aiWorkflowStatus = "正在汇总真机画面与抓包上下文…"
+        try {
+            var nodes = stepAllBoundsNodes.ifEmpty { stepLayoutNodes }
+            var pkg = stepTargetPkg.ifBlank { autoPkg }
+            var appName = stepTargetApp.ifBlank { autoPkgLabel }
+
+            // 勾选了读取真机画面时，尝试实时抓取一次最新前台窗口与控件树（失败容错不阻断生成）
+            if (aiIncludeScreenContext && bridgeUrl.isNotBlank()) {
+                runSuspendCatching {
+                    applyBridgeConfig()
+                    val win = withContext(Dispatchers.Default) { bridge.currentWindow(timeoutMs = 5_000) }
+                    if (win.packageName.isNotBlank() && win.packageName != "com.autojs6.studio") {
+                        pkg = win.packageName
+                        if (appName.isBlank()) appName = pkg
+                    }
+                    val dump = withContext(Dispatchers.Default) {
+                        bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32, timeoutMs = 8_000)
+                    }
+                    val freshBounds = parseAllBoundsNodes(dump)
+                    if (freshBounds.isNotEmpty()) {
+                        nodes = freshBounds
+                        stepAllBoundsNodes = freshBounds
+                        stepLayoutNodes = parseLayoutNodes(dump)
+                    }
+                }
+            }
+
+            // 若未连真机，尝试从工程已有 kitBoot 读取包名
+            if (pkg.isBlank()) {
+                val boot = repo.current.root.children["body"].orEmpty().firstOrNull { it.type == "kitBoot" }
+                pkg = boot?.params?.get("pkg")?.asText().orEmpty()
+            }
+
+            // 汇总最近运行/真机日志中的异常或未命中线索（供「自动诊断修复」模式使用）
+            val errLogs = (deviceLog + runLogs)
+                .filter { it.level == "error" || it.level == "warn" || it.msg.contains("失败") || it.msg.contains("未找到") || it.msg.contains("超时") }
+                .takeLast(8)
+                .joinToString("\n") { "[${it.level}] ${it.msg}" }
+
+            val req = AiWorkflowRequest(
+                prompt = prompt,
+                mode = mode,
+                appPackage = pkg,
+                appName = appName,
+                screenNodes = if (aiIncludeScreenContext) nodes else emptyList(),
+                deepLinks = if (aiIncludeTrafficContext) stepDeepLinks else emptyList(),
+                trafficEndpoints = if (aiIncludeTrafficContext) trafficEndpoints else emptyList(),
+                currentBlocksSummary = AiWorkflowBuilder.summarizeProjectBlocks(repo.current),
+                lastErrorLog = if (mode == AiGenMode.FIX_CURRENT) errLogs else "",
+                provider = llmProvider
+            )
+
+            if (mayUseCloudProvider()) {
+                val preview = llmClient.buildWorkflowUserPrompt(req)
+                pendingAiWorkflowRequest = req
+                pendingAiWorkflowPreview = buildString {
+                    appendLine("模式：${mode.label} · 通道：${llmProvider.label}")
+                    appendLine("已自动脱敏载荷（共 ${preview.length} 字符，以下为预览）：")
+                    append(preview.take(1200))
+                    if (preview.length > 1200) append("\n…")
+                }
+                aiWorkflowStatus = "即将发送脱敏上下文至云端大模型，请核对下方预览并点「确认生成」"
+                return@launch
+            }
+
+            pendingAiWorkflowRequest = null
+            pendingAiWorkflowPreview = null
+            executeAiWorkflowGenerate(req)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            aiWorkflowStatus = "准备上下文失败：${safeErrorMessage(e)}"
+        } finally {
+            aiWorkflowBusy = false
+        }
+    }
+}
+
+fun StudioState.confirmAiWorkflowCloudSend() {
+    val req = pendingAiWorkflowRequest ?: return
+    if (aiWorkflowBusy) return
+    pendingAiWorkflowRequest = null
+    pendingAiWorkflowPreview = null
+    scope.launch {
+        aiWorkflowBusy = true
+        try {
+            executeAiWorkflowGenerate(req)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            aiWorkflowStatus = "AI 生成失败：${safeErrorMessage(e)}"
+        } finally {
+            aiWorkflowBusy = false
+        }
+    }
+}
+
+fun StudioState.cancelAiWorkflowCloudSend() {
+    pendingAiWorkflowRequest = null
+    pendingAiWorkflowPreview = null
+    aiWorkflowStatus = "已取消发送云端"
+}
+
+private suspend fun StudioState.executeAiWorkflowGenerate(req: AiWorkflowRequest) {
+    aiWorkflowStatus = "正在由 ${llmProvider.label} 规划可视化积木流程…"
+    val plan = withContext(Dispatchers.Default) {
+        llmClient.generateWorkflow(req, llmConfig)
+    }
+    aiWorkflowPlan = plan
+    aiWorkflowStatus = "✓ ${plan.routingNote}（共 ${plan.steps.size} 步，点下方一键写入画布）"
+    toast("AI 流程已生成：${plan.steps.size} 步")
+}
+
+/** 将 AI 生成的蓝图经安全护栏编译写入画布，并自动跳转到运行页供试跑。 */
+fun StudioState.applyAiWorkflowPlan(replaceCurrent: Boolean) {
+    val plan = aiWorkflowPlan ?: return
+    val mode = if (replaceCurrent) AiGenMode.CREATE_FULL else AiGenMode.APPEND_STEPS
+    val res = AiWorkflowBuilder.compileToProject(plan, repo.current, mode)
+    if (!res.accepted) {
+        aiWorkflowStatus = "护栏拦截：${res.errors.joinToString("；")}"
+        toast(aiWorkflowStatus)
+        return
+    }
+    repo.snapshot(if (replaceCurrent) "AI 生成整套脚本" else "AI 追加步骤")
+    repo.setProjectDirect(res.project)
+    refreshAll()
+    val warnSuffix = if (res.warnings.isNotEmpty()) "（提示：${res.warnings.first()}）" else ""
+    aiWorkflowStatus = "✓ 已写入画布（${res.addedCount} 个积木）$warnSuffix，可直接点「▶ 运行」试跑"
+    toast("已写入画布，点「▶ 运行」即可试跑")
+    showPane(Pane.RUN)
+}
+
+/** 一键把当前运行/真机报错交由 AI 诊断并生成修复方案。 */
+fun StudioState.openAiFixCurrentProject() {
+    aiWorkflowMode = AiGenMode.FIX_CURRENT
+    aiWorkflowPrompt = "结合当前工程积木、最近运行日志与真机当前页面控件，修复找不到节点或执行失败的问题，并补齐防弹窗/防跳出护栏"
+    showPane(Pane.AI)
+    mobileSheet = MobileSheet.PANE
+    requestAiWorkflowGenerate(aiWorkflowPrompt, AiGenMode.FIX_CURRENT)
+}
+
+// ---- ProxyPin 1.4+ 全链路 MCP 深度能力 ----
+
+private fun StudioState.ensureProxyPinConfigured(): McpTransport {
+    val tr = effectiveMcpTransport
+    if (tr == McpTransport.HTTP_JSONRPC) {
+        proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
+    }
+    return tr
+}
+
+/** 读取 ProxyPin 已保存的历史抓包会话列表（`list_histories`）。 */
+fun StudioState.loadProxyPinHistories() {
+    if (proxyPinActionBusy) return
+    scope.launch {
+        proxyPinActionBusy = true
+        trafficStatus = "正在读取 ProxyPin 历史抓包会话…"
+        try {
+            val tr = ensureProxyPinConfigured()
+            val resp = withContext(Dispatchers.Default) {
+                proxyPin.listHistories(transport = tr, devMode = devMode)
+            }
+            if (!resp.ok) {
+                trafficStatus = "读取历史会话失败：${resp.errorMessage}"
+                return@launch
+            }
+            val list = ProxyPinFlow.parseHistories(resp.data)
+            proxyPinHistories = list
+            trafficStatus = if (list.isEmpty()) "ProxyPin 暂无已保存的历史会话（当前使用实时缓冲）"
+            else "✓ 已读取 ${list.size} 个历史会话，点选即可切换数据源"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            trafficStatus = "读取历史会话异常：${safeErrorMessage(e)}"
+        } finally {
+            proxyPinActionBusy = false
+        }
+    }
+}
+
+fun StudioState.selectProxyPinHistory(historyId: Long?) {
+    selectedProxyPinHistoryId = historyId
+    val label = if (historyId == null) "实时抓包缓冲" else {
+        proxyPinHistories.firstOrNull { it.id == historyId }?.name ?: "历史会话 #$historyId"
+    }
+    trafficStatus = "已切换抓包来源：$label"
+    autoAnalyzeProxyPin()
+}
+
+/** 使用 ProxyPin `search_flows` 在请求/响应体全文中搜索业务关键词（如 sign / taskList / openapp）。 */
+fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQuery, side: String = "both") {
+    val kw = rawKeyword.trim()
+    if (kw.isEmpty()) {
+        trafficStatus = "先输入要在请求/响应体中搜索的关键词（如 sign、taskList、openapp）"
+        return
+    }
+    if (proxyPinActionBusy || aiBusy) return
+    proxyPinBodySearchQuery = kw
+    scope.launch {
+        proxyPinActionBusy = true
+        trafficStatus = "正在 ProxyPin 请求/响应体全文搜索「$kw」…"
+        try {
+            val tr = ensureProxyPinConfigured()
+            val resp = withContext(Dispatchers.Default) {
+                proxyPin.searchFlows(
+                    keyword = kw,
+                    side = side,
+                    limit = 30,
+                    historyId = selectedProxyPinHistoryId,
+                    transport = tr,
+                    devMode = devMode
+                )
+            }
+            if (!resp.ok) {
+                trafficStatus = "全文搜索失败：${resp.errorMessage}"
+                return@launch
+            }
+            lastTrafficReport = resp.redactionReport
+            lastTrafficIsSynthetic = resp.isSynthetic
+            val flowsArr = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
+            val parsed = parseTrafficFlowsArray(flowsArr)
+            trafficFlows = parsed
+            trafficDomains = parsed.map { it.domain }.filter { it.isNotBlank() }.distinct().take(12)
+            trafficEndpoints = parsed.map { "${it.method} ${it.path}" }.distinct().take(30)
+            trafficStatus = if (parsed.isEmpty()) "未在请求/响应体中搜到「$kw」（可尝试开启 HTTPS 解密或切换历史会话）"
+            else "✓ 全文搜索「$kw」命中 ${parsed.size} 条请求，点任意条目可查看详情/重放/生成积木"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            trafficStatus = "全文搜索异常：${safeErrorMessage(e)}"
+        } finally {
+            proxyPinActionBusy = false
+        }
+    }
+}
+
+/** 选中列表中的某条抓包，读取其脱敏详情、响应业务字段与可编辑请求参数。 */
+fun StudioState.inspectTrafficFlow(flow: TrafficFlow) {
+    if (proxyPinActionBusy) return
+    selectedTrafficFlowId = flow.flowId
+    scope.launch {
+        proxyPinActionBusy = true
+        selectedTrafficDetailText = "正在读取 ${flow.method} ${flow.path} 详情…"
+        try {
+            val tr = ensureProxyPinConfigured()
+            val detail = withContext(Dispatchers.Default) {
+                proxyPin.getFlowDetail(flow.flowId, historyId = selectedProxyPinHistoryId, transport = tr, devMode = devMode)
+            }
+            if (!detail.ok) {
+                selectedTrafficDetailText = "读取详情失败：${detail.errorMessage}"
+                return@launch
+            }
+            val reqBody = ProxyPinFlow.requestBody(detail.data)
+            val respBody = ProxyPinFlow.responseBody(detail.data)
+            val respKeys = ProxyPinFlow.extractResponseKeys(detail.data)
+            selectedTrafficResponseKeys = respKeys
+
+            // 同步更新参数编辑区，让「生成请求积木」直接针对当前选中的接口！
+            trafficPayloadRaw = "{}"
+            trafficParamValues = emptyMap()
+            trafficParamOriginal = emptyMap()
+            if (!reqBody.isNullOrBlank()) {
+                val safe = ProxyPinFlow.sanitizeBody(reqBody)
+                if (safe != null) {
+                    trafficPayloadRaw = safe
+                    val p = ProxyPinFlow.requestParams(detail.data)
+                    trafficParamValues = p
+                    trafficParamOriginal = p
+                }
+            }
+
+            // 顺手提取响应体里的隐藏深链并补充进深链列表
+            if (!respBody.isNullOrBlank()) {
+                val extraLinks = extractDeepLinksFromBodyText(respBody)
+                if (extraLinks.isNotEmpty()) {
+                    stepDeepLinks = (stepDeepLinks + extraLinks).distinct().take(40)
+                }
+            }
+
+            selectedTrafficDetailText = buildString {
+                appendLine("${flow.method} ${flow.url.ifBlank { "https://${flow.domain}${flow.path}" }}")
+                if (flow.status > 0) appendLine("状态码：${flow.status}" + if (flow.durationMs >= 0) " · 耗时 ${flow.durationMs}ms" else "")
+                if (respKeys.isNotEmpty()) appendLine("响应关键字段：${respKeys.joinToString(", ")}")
+                if (!reqBody.isNullOrBlank()) {
+                    appendLine("── 请求正文（脱敏预览）──")
+                    appendLine(reqBody.take(600))
+                }
+                if (!respBody.isNullOrBlank()) {
+                    appendLine("── 响应正文（脱敏预览）──")
+                    append(respBody.take(900))
+                }
+            }.trim()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            selectedTrafficDetailText = "读取详情异常：${safeErrorMessage(e)}"
+        } finally {
+            proxyPinActionBusy = false
+        }
+    }
+}
+
+/** 在 ProxyPin 侧一键重放当前选中的接口，验证不改参数时能否复现成功。 */
+fun StudioState.replaySelectedTrafficFlow() {
+    val flow = trafficFlows.firstOrNull { it.flowId == selectedTrafficFlowId } ?: trafficFlows.firstOrNull()
+    if (flow == null || flow.flowId.isBlank()) {
+        trafficStatus = "请先拉取并选中一条抓包记录"
+        return
+    }
+    if (proxyPinActionBusy) return
+    scope.launch {
+        proxyPinActionBusy = true
+        trafficStatus = "正在重放 ${flow.method} ${flow.path} …"
+        try {
+            val tr = ensureProxyPinConfigured()
+            val resp = withContext(Dispatchers.Default) {
+                proxyPin.replayFlow(flow.flowId, historyId = selectedProxyPinHistoryId, transport = tr, devMode = devMode)
+            }
+            if (!resp.ok) {
+                trafficStatus = "重放失败：${resp.errorMessage}"
+                return@launch
+            }
+            val dataObj = resp.data as? JsonObject
+            val code = (dataObj?.get("status") as? JsonPrimitive)?.intOrNull
+                ?: ((dataObj?.get("response") as? JsonObject)?.get("status") as? JsonPrimitive)?.intOrNull
+            val preview = resp.data.toString().take(800)
+            selectedTrafficDetailText = "✓ 重放完成（耗时 ${resp.latencyMs}ms" +
+                (if (code != null) "，HTTP $code" else "") +
+                "）：\n$preview"
+            trafficStatus = "✓ 重放完成（${resp.latencyMs}ms）"
+            toast("接口重放完成")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            trafficStatus = "重放异常：${safeErrorMessage(e)}"
+        } finally {
+            proxyPinActionBusy = false
+        }
+    }
+}
+
+/** 导出当前选中抓包的脱敏 cURL 到剪贴板（`export_flow_curl`）。 */
+fun StudioState.exportSelectedFlowCurl() {
+    val flow = trafficFlows.firstOrNull { it.flowId == selectedTrafficFlowId } ?: trafficFlows.firstOrNull()
+    if (flow == null || flow.flowId.isBlank()) {
+        trafficStatus = "请先拉取并选中一条抓包记录"
+        return
+    }
+    if (proxyPinActionBusy) return
+    scope.launch {
+        proxyPinActionBusy = true
+        try {
+            val tr = ensureProxyPinConfigured()
+            val resp = withContext(Dispatchers.Default) {
+                proxyPin.exportFlowCurl(flow.flowId, historyId = selectedProxyPinHistoryId, transport = tr, devMode = devMode)
+            }
+            if (!resp.ok) {
+                trafficStatus = "导出 cURL 失败：${resp.errorMessage}"
+                return@launch
+            }
+            val curl = ((resp.data as? JsonObject)?.get("curl") as? JsonPrimitive)?.contentOrNull
+                ?: resp.data.toString()
+            val safe = Redaction.redactTextPatterns(curl, maxStringLength = 16_000).text
+            platform.copyToClipboard(safe)
+            trafficStatus = "✓ 已复制脱敏 cURL（${safe.length} 字符）"
+            toast("已复制脱敏 cURL 到剪贴板")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            trafficStatus = "导出 cURL 异常：${safeErrorMessage(e)}"
+        } finally {
+            proxyPinActionBusy = false
+        }
+    }
+}
+
+/** 诊断 ProxyPin HTTPS 解密开关与黑白名单配置（`get_ssl_proxying_list`）。 */
+fun StudioState.diagnoseProxyPinSsl() {
+    if (proxyPinActionBusy) return
+    scope.launch {
+        proxyPinActionBusy = true
+        proxyPinSslDiagnosis = "正在检查 ProxyPin HTTPS 解密与黑白名单配置…"
+        try {
+            val tr = ensureProxyPinConfigured()
+            val resp = withContext(Dispatchers.Default) {
+                proxyPin.getSslProxyingList(transport = tr, devMode = devMode)
+            }
+            proxyPinSslDiagnosis = if (!resp.ok) {
+                "诊断失败：${resp.errorMessage}"
+            } else {
+                ProxyPinFlow.diagnoseSslConfig(resp.data, proxyPinDomainFilter)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            proxyPinSslDiagnosis = "诊断异常：${safeErrorMessage(e)}"
+        } finally {
+            proxyPinActionBusy = false
+        }
+    }
+}
+
+internal fun parseTrafficFlowsArray(flows: JsonArray): List<TrafficFlow> {
+    fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+    return flows.mapNotNull { el ->
+        val o = el as? JsonObject ?: return@mapNotNull null
+        val url = s(o, "url").ifBlank { s(o, "requestUrl") }
+        val dom = s(o, "host").ifBlank { s(o, "domain") }.ifBlank {
+            Regex("^https?://([^/:]+)").find(url)?.groupValues?.get(1).orEmpty()
+        }
+        val path = s(o, "path").ifBlank { Regex("^https?://[^/]+(/.*)$").find(url)?.groupValues?.get(1).orEmpty() }
+        val method = s(o, "method").ifBlank { "GET" }
+        val id = s(o, "id").ifBlank { s(o, "flowId") }
+        val status = (o["status"] as? JsonPrimitive)?.intOrNull ?: 0
+        val dur = (o["durationMs"] as? JsonPrimitive)?.intOrNull ?: -1
+        val respSize = (o["responseSize"] as? JsonPrimitive)?.intOrNull ?: 0
+        val ws = (o["websocket"] as? JsonPrimitive)?.booleanOrNull == true
+        TrafficFlow(id, method, url, dom, path, status = status, durationMs = dur, responseSize = respSize, isWebSocket = ws)
+    }
+}
+
+private val BODY_SCHEME_RE = Regex("""\b([a-z][a-z0-9+.-]{2,20}://[^\s"'<>\\]+)""", RegexOption.IGNORE_CASE)
+
+internal fun extractDeepLinksFromBodyText(text: String, maxCount: Int = 12): List<String> {
+    if (text.isBlank()) return emptyList()
+    val out = LinkedHashSet<String>()
+    BODY_SCHEME_RE.findAll(text).forEach { m ->
+        val raw = m.groupValues[1].trimEnd(',', ';', ')', ']', '}')
+        if (isCustomDeepLinkScheme(raw) && raw.length <= 512) {
+            out += raw
+            if (out.size >= maxCount) return out.toList()
+        }
+    }
+    return out.toList()
+}

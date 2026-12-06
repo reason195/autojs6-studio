@@ -4,7 +4,24 @@ package com.autojs6.studio.ui
  * StudioState 拆分后共享的轻量数据类型（原为 StudioState 的内部类）。
  * 提到顶层后，各分组文件（扩展函数）可直接引用，无需 `StudioState.X` 限定。
  */
-data class TrafficFlow(val flowId: String, val method: String, val url: String, val domain: String, val path: String)
+data class TrafficFlow(
+    val flowId: String,
+    val method: String,
+    val url: String,
+    val domain: String,
+    val path: String,
+    val status: Int = 0,
+    val durationMs: Int = -1,
+    val responseSize: Int = 0,
+    val isWebSocket: Boolean = false
+)
+
+/** ProxyPin 已保存的历史抓包会话条目（来自 `list_histories`）。 */
+data class ProxyPinHistorySession(
+    val id: Long,
+    val name: String,
+    val requestCount: Int = 0
+)
 
 data class CodeLine(val text: String, val blockId: String?, val isEmptyMarker: Boolean)
 
@@ -38,7 +55,11 @@ data class LayoutNode(
     /** 自身 clickable=true 时为 0；向上第 N 层祖先可点击时为 N（对应 compass("pN")）；无则为 -1。 */
     val clickableAncestorSteps: Int = if (clickable) 0 else -1,
     /** 子树中存在 clickable=true 节点（如卡片容器本身不可点但内部子容器可点）。 */
-    val clickableDescendant: Boolean = false
+    val clickableDescendant: Boolean = false,
+    /** 在父容器中的子节点下标（来自 ui_dump `index`，用于 AutoJs6 compass 兄弟 `s>N`/`s<N` 与子节点 `cN` 相对路径）。 */
+    val indexInParent: Int = -1,
+    /** 在当前布局节点列表中的父节点下标（-1 表示根节点或未知，支持布局分析器「选父节点 ↑」逐级上爬）。 */
+    val parentIndex: Int = -1
 ) {
     /** 优先 text，其次 desc，再次 id 名，最后类名——仅用于 UI 列表展示（已去首尾空白）。 */
     val label: String
@@ -57,8 +78,11 @@ data class LayoutNode(
             else -> ""
         }
 
-    /** 仅来自视觉检测（如 YOLO）的虚拟框，不属于 Android 无障碍节点树。 */
-    val isVisualOnly: Boolean get() = className.startsWith("YOLO:")
+    /** 来自 OCR 识别的视觉文本框（带屏幕 bounds）。 */
+    val isOcrOnly: Boolean get() = className.startsWith("OCR:")
+
+    /** 仅来自视觉检测（YOLO / OCR）的虚拟框，不属于 Android 无障碍节点树。 */
+    val isVisualOnly: Boolean get() = className.startsWith("YOLO:") || isOcrOnly
 
     val selectorBy: String
         get() = when {

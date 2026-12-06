@@ -201,6 +201,38 @@ class StudioState(
     var pendingCloudPreview by mutableStateOf<String?>(null)
         internal set
     internal var pendingCloudGoal: String = ""
+
+    // ---- 零代码大模型脚本生成与修复状态 ----
+    var aiWorkflowPrompt by mutableStateOf("")
+    var aiWorkflowMode by mutableStateOf(com.autojs6.studio.ai.AiGenMode.CREATE_FULL)
+    var aiIncludeScreenContext by mutableStateOf(true)
+    var aiIncludeTrafficContext by mutableStateOf(true)
+    var aiWorkflowBusy by mutableStateOf(false)
+        internal set
+    var aiWorkflowStatus by mutableStateOf("")
+        internal set
+    var aiWorkflowPlan by mutableStateOf<com.autojs6.studio.ai.AiWorkflowPlan?>(null)
+        internal set
+    var pendingAiWorkflowPreview by mutableStateOf<String?>(null)
+        internal set
+    internal var pendingAiWorkflowRequest: com.autojs6.studio.ai.AiWorkflowRequest? = null
+
+    // ---- ProxyPin 深度抓包增强状态（历史会话 / 全文搜索 / 单条详情 / 重放 / SSL 诊断）----
+    var proxyPinHistories by mutableStateOf<List<ProxyPinHistorySession>>(emptyList())
+        internal set
+    var selectedProxyPinHistoryId by mutableStateOf<Long?>(null)
+        internal set
+    var proxyPinBodySearchQuery by mutableStateOf("")
+    var selectedTrafficFlowId by mutableStateOf("")
+        internal set
+    var selectedTrafficDetailText by mutableStateOf("")
+        internal set
+    var selectedTrafficResponseKeys by mutableStateOf<List<String>>(emptyList())
+        internal set
+    var proxyPinSslDiagnosis by mutableStateOf("")
+        internal set
+    var proxyPinActionBusy by mutableStateOf(false)
+        internal set
     var localMcpEndpoint by mutableStateOf<String?>(null)
         internal set
     var localMcpToken by mutableStateOf<String?>(null)

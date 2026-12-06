@@ -175,7 +175,7 @@ import kotlinx.serialization.json.put
         applyBridgeConfig()
         scope.launch {
             try {
-                val text = withContext(Dispatchers.Default) { bridge.uiDumpText(120, 20) }
+                val text = withContext(Dispatchers.Default) { bridge.uiDumpText(250, 32) }
                 if (normUrl(bridgeUrl) != targetNorm) return@launch
                 deviceLog = text.split('\n').take(80).map { line -> LogEntry("debug", line, 0) }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -355,6 +355,10 @@ import kotlinx.serialization.json.put
     private fun parseLayoutNodesInternal(dump: JsonObject?, keepEmptyContainers: Boolean): List<LayoutNode> {
         if (dump == null) return emptyList()
         val out = ArrayList<LayoutNode>()
+        data class ClickableBox(val depth: Int, val left: Int, val top: Int, val right: Int, val bottom: Int) {
+            val area: Long get() = (right - left).toLong() * (bottom - top).toLong()
+        }
+        val clickableBoxes = ArrayList<ClickableBox>()
 
         val flatNodes = dump["nodes"] as? JsonArray
         val isFlatDump = flatNodes != null && flatNodes.isNotEmpty() &&
@@ -362,12 +366,14 @@ import kotlinx.serialization.json.put
         if (isFlatDump) {
             data class RawEntry(
                 val depth: Int,
+                val indexInParent: Int,
                 val cls: String,
                 val text: String,
                 val desc: String,
                 val id: String,
                 val clickable: Boolean,
                 val bounds: IntArray,
+                var parentRawIndex: Int = -1,
                 var clickableAncestorSteps: Int = -1,
                 var clickableDescendant: Boolean = false
             )
@@ -375,25 +381,36 @@ import kotlinx.serialization.json.put
             val entries = flatNodes.map { el ->
                 val obj = el as JsonObject
                 val depth = (obj["depth"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val idxInParent = (obj["index"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                    ?: (obj["indexInParent"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                    ?: -1
                 val click = jsonBool(obj, "clickable")
+                val b = parseBounds(obj)
+                if (click && b[2] > b[0] && b[3] > b[1]) {
+                    clickableBoxes += ClickableBox(depth, b[0], b[1], b[2], b[3])
+                }
                 RawEntry(
                     depth = depth,
+                    indexInParent = idxInParent,
                     cls = jsonStr(obj, "className", "class"),
                     text = jsonRawStr(obj, "text"),
                     desc = jsonRawStr(obj, "desc", "contentDescription", "description"),
                     id = jsonStr(obj, "resourceId", "id", "viewId"),
                     clickable = click,
-                    bounds = parseBounds(obj),
+                    bounds = b,
                     clickableAncestorSteps = if (click) 0 else -1
                 )
             }
 
-            // 先序遍历利用 depth 栈回溯父链，计算向上最近 clickable 祖先步数与向下 clickable 子孙标记
+            // 先序遍历利用 depth 栈回溯父链，计算 parentRawIndex、向上最近 clickable 祖先步数与向下 clickable 子孙标记
             val stack = ArrayList<Int>()
             for (i in entries.indices) {
                 val cur = entries[i]
                 while (stack.isNotEmpty() && entries[stack.last()].depth >= cur.depth) {
                     stack.removeAt(stack.lastIndex)
+                }
+                if (stack.isNotEmpty()) {
+                    cur.parentRawIndex = stack.last()
                 }
                 if (!cur.clickable) {
                     var steps = 1
@@ -412,11 +429,25 @@ import kotlinx.serialization.json.put
                 stack.add(i)
             }
 
-            for (e in entries) {
+            // 把保留下来的节点按原始索引映射到输出索引，从而为 LayoutBoundsInspector 提供精确 parentIndex 链
+            val rawToOut = IntArray(entries.size) { -1 }
+            for (i in entries.indices) {
+                val e = entries[i]
                 if (out.size >= 800) break
                 val hasValidBounds = e.bounds[2] > e.bounds[0] && e.bounds[3] > e.bounds[1]
                 val hasMeta = e.text.isNotEmpty() || e.desc.isNotEmpty() || e.id.isNotEmpty()
                 if (hasMeta || (keepEmptyContainers && hasValidBounds)) {
+                    var pRaw = e.parentRawIndex
+                    var pOut = -1
+                    while (pRaw in entries.indices) {
+                        val mapped = rawToOut[pRaw]
+                        if (mapped >= 0) {
+                            pOut = mapped
+                            break
+                        }
+                        pRaw = entries[pRaw].parentRawIndex
+                    }
+                    rawToOut[i] = out.size
                     out += LayoutNode(
                         depth = e.depth,
                         className = e.cls,
@@ -429,7 +460,9 @@ import kotlinx.serialization.json.put
                         right = e.bounds[2],
                         bottom = e.bounds[3],
                         clickableAncestorSteps = e.clickableAncestorSteps,
-                        clickableDescendant = e.clickableDescendant
+                        clickableDescendant = e.clickableDescendant,
+                        indexInParent = e.indexInParent,
+                        parentIndex = pOut
                     )
                 }
             }
@@ -510,6 +543,19 @@ import kotlinx.serialization.json.put
                 if (!seen.add(key)) continue
                 val click = jsonBool(obj, "clickable")
                 val depth = (obj["depth"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+                val ancSteps = if (click) 0 else {
+                    val enclosing = clickableBoxes
+                        .filter { box ->
+                            box.left <= bounds[0] + 4 && box.top <= bounds[1] + 4 &&
+                                box.right >= bounds[2] - 4 && box.bottom >= bounds[3] - 4
+                        }
+                        .minByOrNull { it.area }
+                    when {
+                        enclosing != null && depth > enclosing.depth && enclosing.depth > 0 ->
+                            (depth - enclosing.depth).coerceAtMost(12)
+                        else -> -1
+                    }
+                }
                 out += LayoutNode(
                     depth = depth,
                     className = jsonStr(obj, "className", "class"),
@@ -521,7 +567,7 @@ import kotlinx.serialization.json.put
                     top = bounds[1],
                     right = bounds[2],
                     bottom = bounds[3],
-                    clickableAncestorSteps = if (click) 0 else -1
+                    clickableAncestorSteps = ancSteps
                 )
             }
         }
@@ -594,7 +640,7 @@ import kotlinx.serialization.json.put
             .firstOrNull { it.first == pkg }?.second.orEmpty()
         autoPkg = pkg
         autoPkgLabel = label.ifBlank { pkg }
-        val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 350, maxDepth = 30) }
+        val dump = withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
         autoCands = extractAutoCandidates(dump)
         autoCandidates = autoCands.map { it.value }
         autoStatus = if (autoCands.isEmpty()) {
@@ -641,7 +687,7 @@ import kotlinx.serialization.json.put
             return false
         }
         val cands = if (autoCands.isNotEmpty()) autoCands else {
-            val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 400, maxDepth = 32) }
+            val dump = withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
             extractAutoCandidates(dump).also { autoCands = it }
         }
         if (cands.isEmpty()) {
@@ -775,7 +821,7 @@ import kotlinx.serialization.json.put
             try {
                 val cands = if (autoCands.isNotEmpty()) autoCands else {
                     applyBridgeConfig()
-                    val dump = withContext(Dispatchers.Default) { bridge.uiDumpJson(maxNodes = 400, maxDepth = 32) }
+                    val dump = withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
                     extractAutoCandidates(dump).also { autoCands = it }
                 }
                 if (cands.isEmpty()) {

@@ -210,7 +210,8 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
         Divider()
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 if (state.sendToDevice) "真机日志" else "运行日志",
@@ -219,6 +220,23 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                 color = P.textDim
             )
             Spacer(Modifier.weight(1f))
+            val activeLogs = if (state.sendToDevice) state.deviceLog else state.runLogs
+            val hasProblem = activeLogs.any {
+                it.level == "error" || it.level == "warn" ||
+                    it.msg.contains("失败") || it.msg.contains("未找到") || it.msg.contains("超时")
+            }
+            if (hasProblem) {
+                Text(
+                    "🤖 AI 修复",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = P.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { state.openAiFixCurrentProject() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
             Text(
                 "清空",
                 fontSize = 11.5.sp,

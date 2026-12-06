@@ -1,13 +1,17 @@
 package com.autojs6.studio.bridge
 
+import com.autojs6.studio.ui.ProxyPinHistorySession
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 
 /**
  * ProxyPin 抓包响应的纯解析工具（与 UI 解耦，便于单测）。
@@ -131,5 +135,73 @@ object ProxyPinFlow {
             }
         }
         return JsonObject(out).toString()
+    }
+
+    /** 取 ProxyPin `get_flow_detail` 的响应正文（已脱敏，自动跳过二进制体）。 */
+    fun responseBody(detail: JsonElement?): String? {
+        val root = detail as? JsonObject ?: return null
+        val response = root["response"] as? JsonObject
+        if (response != null) return bodyText(response["body"])
+        return bodyText(root["responseBody"])
+    }
+
+    /** 解析 ProxyPin `list_histories` 返回的历史会话列表。 */
+    fun parseHistories(payload: JsonElement?): List<ProxyPinHistorySession> {
+        val root = payload as? JsonObject ?: return emptyList()
+        val arr = root["histories"] as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = (o["id"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
+            val name = (o["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: "历史会话 #$id"
+            val count = (o["requestCount"] as? JsonPrimitive)?.intOrNull
+                ?: (o["count"] as? JsonPrimitive)?.intOrNull ?: 0
+            ProxyPinHistorySession(id = id, name = name, requestCount = count)
+        }
+    }
+
+    /** 解析 `get_ssl_proxying_list` 返回，按目标域名生成人话 HTTPS 抓包诊断结论。 */
+    fun diagnoseSslConfig(payload: JsonElement?, targetDomain: String = ""): String {
+        val root = payload as? JsonObject ?: return "未能读取 ProxyPin HTTPS 解密配置"
+        val sslOn = (root["sslInterception"] as? JsonPrimitive)?.booleanOrNull
+        if (sslOn == false) {
+            return "⚠ ProxyPin 未开启 HTTPS 解密（sslInterception=false），当前无法解析 HTTPS 接口与深链；请在 ProxyPin 开启「HTTPS 代理」并信任证书。"
+        }
+        val black = root["blacklist"] as? JsonObject
+        val blackEnabled = (black?.get("enabled") as? JsonPrimitive)?.booleanOrNull == true
+        val blackDomains = (black?.get("domains") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        val white = root["whitelist"] as? JsonObject
+        val whiteEnabled = (white?.get("enabled") as? JsonPrimitive)?.booleanOrNull == true
+        val whiteDomains = (white?.get("domains") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+
+        val dom = targetDomain.trim().lowercase()
+        fun matchesPattern(host: String, pattern: String): Boolean {
+            val p = pattern.trim().lowercase()
+            if (p.isEmpty()) return false
+            if (p.startsWith("*.")) return host.endsWith(p.removePrefix("*")) || host == p.removePrefix("*.")
+            return host == p || host.contains(p)
+        }
+
+        if (dom.isNotEmpty() && blackEnabled && blackDomains.any { matchesPattern(dom, it) }) {
+            return "⚠ 目标域名「$dom」命中 ProxyPin HTTPS 黑名单，已被直通放行未解密；请在黑名单中移除。"
+        }
+        if (dom.isNotEmpty() && whiteEnabled && whiteDomains.none { matchesPattern(dom, it) }) {
+            return "⚠ ProxyPin 启用了 HTTPS 白名单（${whiteDomains.size} 项），但未包含「$dom」，请将该域名加入白名单。"
+        }
+        return buildString {
+            append("✓ HTTPS 解密已开启")
+            if (whiteEnabled) append(" · 白名单已启用（${whiteDomains.size} 项）")
+            if (blackEnabled && blackDomains.isNotEmpty()) append(" · 黑名单 ${blackDomains.size} 项")
+        }
+    }
+
+    /** 从响应 JSON 提炼顶层/data 核心业务字段名，供界面摘要与大模型规划脚本使用。 */
+    fun extractResponseKeys(detail: JsonElement?): List<String> {
+        val raw = responseBody(detail) ?: return emptyList()
+        val parsed = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return emptyList()
+        val keys = LinkedHashSet<String>()
+        parsed.keys.take(12).forEach { keys += it }
+        val dataObj = parsed["data"] as? JsonObject
+        dataObj?.keys?.take(12)?.forEach { keys += "data.$it" }
+        return keys.toList()
     }
 }
