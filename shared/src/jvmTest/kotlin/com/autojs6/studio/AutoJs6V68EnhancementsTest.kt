@@ -1,7 +1,9 @@
 package com.autojs6.studio
 
+import com.autojs6.studio.bridge.DeviceFilesListPage
 import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.bridge.DevicePluginStatus
+import com.autojs6.studio.bridge.DeviceScriptEntry
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.diagnose.Level
@@ -11,10 +13,13 @@ import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.runtime.Runner
+import com.autojs6.studio.ui.filterDeviceJsScripts
 import com.autojs6.studio.ui.formatDeviceDocContent
 import com.autojs6.studio.ui.formatExplainSelectorResult
 import com.autojs6.studio.ui.parseYoloDetectionsAsLayoutNodes
 import com.autojs6.studio.ui.resolveDeviceDocUri
+import com.autojs6.studio.ui.scanDeviceJsScripts
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
@@ -264,5 +269,88 @@ class AutoJs6V68EnhancementsTest {
         assertTrue(diagIssues.any { it.title.contains("idx") }, "for (const idx ...; idx++) 应检出: $diagIssues")
         assertTrue(diagIssues.any { it.title.contains("acc") }, "acc += 2 应检出: $diagIssues")
         assertTrue(diagIssues.any { it.title.contains("YOLO") }, "设备缺少 YOLO 插件条目时应告警: $diagIssues")
+    }
+
+    @Test
+    fun `device scripts scanner preserves root scripts even when recursive listing truncates`() = runBlocking {
+        // 模拟真实手机场景：recursive=true 因大子目录 Unify-Sign 占满配额而 truncated=true，完全不含根目录脚本
+        val calls = mutableListOf<Triple<String, Boolean, Int>>()
+        val scan = scanDeviceJsScripts { path, recursive, maxEntries ->
+            calls.add(Triple(path, recursive, maxEntries))
+            when {
+                path == "" && !recursive -> DeviceFilesListPage(
+                    entries = listOf(
+                        DeviceScriptEntry(".logs", ".logs", isDir = true),
+                        DeviceScriptEntry("Unify-Sign", "Unify-Sign", isDir = true),
+                        DeviceScriptEntry("archive", "archive", isDir = true),
+                        DeviceScriptEntry("jd_root.js", "./jd_root.js", isDir = false),
+                        DeviceScriptEntry("alpha_root.js", "alpha_root.js", isDir = false),
+                        DeviceScriptEntry("note.log", "note.log", isDir = false)
+                    ),
+                    truncated = false
+                )
+                path == "" && recursive -> DeviceFilesListPage(
+                    entries = listOf(
+                        DeviceScriptEntry("Unify-Sign", "Unify-Sign", isDir = true),
+                        DeviceScriptEntry("Main.js", "Unify-Sign/core/Main.js", isDir = false)
+                    ),
+                    truncated = true
+                )
+                path == "Unify-Sign" && recursive -> DeviceFilesListPage(
+                    entries = listOf(DeviceScriptEntry("Main.js", "Unify-Sign/core/Main.js", isDir = false)),
+                    truncated = false
+                )
+                path == "archive" && recursive -> DeviceFilesListPage(
+                    entries = listOf(DeviceScriptEntry("old.js", "archive/old.js", isDir = false)),
+                    truncated = false
+                )
+                else -> DeviceFilesListPage(emptyList(), truncated = false)
+            }
+        }
+
+        assertEquals(2, scan.rootCount, "应完整保留根目录下的 2 个 .js 脚本")
+        assertEquals(
+            listOf("alpha_root.js", "jd_root.js", "archive/old.js", "Unify-Sign/core/Main.js"),
+            scan.scripts.map { it.path },
+            "根目录脚本应排在子目录脚本之前，且 ./ 前缀被规范化并去重"
+        )
+        assertTrue(!scan.truncated, "分目录补偿扫描均未截断时应标记 truncated=false")
+        assertTrue(calls.none { it.first == ".logs" }, "补偿扫描应跳过隐藏目录 .logs: $calls")
+
+        // 验证未截断时不发多余的分目录请求
+        val fastCalls = mutableListOf<Triple<String, Boolean, Int>>()
+        val fastScan = scanDeviceJsScripts { path, recursive, maxEntries ->
+            fastCalls.add(Triple(path, recursive, maxEntries))
+            if (!recursive) {
+                DeviceFilesListPage(
+                    listOf(
+                        DeviceScriptEntry("sub", "sub", isDir = true),
+                        DeviceScriptEntry("root.js", "root.js", isDir = false)
+                    ),
+                    truncated = false
+                )
+            } else {
+                DeviceFilesListPage(
+                    listOf(
+                        DeviceScriptEntry("root.js", "root.js", isDir = false),
+                        DeviceScriptEntry("a.js", "sub/a.js", isDir = false)
+                    ),
+                    truncated = false
+                )
+            }
+        }
+        assertEquals(2, fastCalls.size, "未截断时只应发根目录与全量递归 2 次请求: $fastCalls")
+        assertEquals(listOf("root.js", "sub/a.js"), fastScan.scripts.map { it.path })
+
+        // 验证去重与排序
+        val dedup = filterDeviceJsScripts(
+            listOf(
+                DeviceScriptEntry("b.js", "sub/b.js", isDir = false),
+                DeviceScriptEntry("z.js", "./z.js", isDir = false),
+                DeviceScriptEntry("z.js", "z.js", isDir = false),
+                DeviceScriptEntry("a.js", "a.js", isDir = false)
+            )
+        )
+        assertEquals(listOf("a.js", "z.js", "sub/b.js"), dedup.map { it.path })
     }
 }

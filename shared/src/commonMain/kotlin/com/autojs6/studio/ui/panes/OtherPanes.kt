@@ -1738,6 +1738,16 @@ fun HelpPane(
  */
 @Composable
 fun DeviceScriptsDialog(state: StudioState) {
+    var searchQuery by remember { mutableStateOf("") }
+    var rootOnly by remember { mutableStateOf(false) }
+    val rootCount = remember(state.deviceScripts) { state.deviceScripts.count { !it.path.contains('/') } }
+    val filteredScripts = remember(state.deviceScripts, searchQuery, rootOnly) {
+        val q = searchQuery.trim()
+        state.deviceScripts.filter { item ->
+            (!rootOnly || !item.path.contains('/')) &&
+                (q.isEmpty() || item.name.contains(q, ignoreCase = true) || item.path.contains(q, ignoreCase = true))
+        }
+    }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { state.closeDeviceScriptsDialog() },
         containerColor = P.card,
@@ -1776,12 +1786,32 @@ fun DeviceScriptsDialog(state: StudioState) {
                     }
                 }
 
+                if (state.deviceScripts.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        InlineField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = "筛选脚本名或路径…",
+                            modifier = Modifier.weight(1f)
+                        )
+                        SmallButton(
+                            label = if (rootOnly) "仅根目录($rootCount)" else "根目录($rootCount)",
+                            primary = rootOnly
+                        ) {
+                            rootOnly = !rootOnly
+                        }
+                    }
+                }
+
                 Divider()
                 if (state.deviceScripts.isEmpty()) {
                     EmptyHint(if (state.deviceScriptsLoading) "正在扫描手机工作区…" else "未读到 .js 脚本文件；先点上方「刷新列表」或直接推送当前脚本。")
+                } else if (filteredScripts.isEmpty()) {
+                    EmptyHint("没有匹配当前筛选条件的 .js 脚本")
                 } else {
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(state.deviceScripts, key = { it.path }) { item ->
+                        items(filteredScripts, key = { it.path }) { item ->
+                            val isRoot = !item.path.contains('/')
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -1797,10 +1827,10 @@ fun DeviceScriptsDialog(state: StudioState) {
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        item.path,
+                                        if (isRoot) "根目录 · ${item.path}" else item.path,
                                         fontSize = 9.5.sp,
                                         fontFamily = FontFamily.Monospace,
-                                        color = P.textDim,
+                                        color = if (isRoot) P.accent else P.textDim,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)

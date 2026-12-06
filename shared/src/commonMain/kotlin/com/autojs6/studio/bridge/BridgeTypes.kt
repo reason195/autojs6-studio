@@ -62,6 +62,12 @@ data class DeviceScriptEntry(
     val size: Long = 0L
 )
 
+/** `files_list` 单次响应（含服务端是否截断标记）。 */
+data class DeviceFilesListPage(
+    val entries: List<DeviceScriptEntry>,
+    val truncated: Boolean = false
+)
+
 /** Device info shown on the 真机 page. */
 data class DeviceInfo(
     val manufacturer: String = "",

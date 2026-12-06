@@ -1042,18 +1042,26 @@ class McpClient(
             ?: buildJsonObject { put("rawText", r.text) }
     }
 
-    /** 列出 AutoJs6 工作区文件/目录（files_list）。 */
-    suspend fun filesList(path: String = "", recursive: Boolean = false, timeoutMs: Long = 15_000): List<DeviceScriptEntry> {
+    /** 列出 AutoJs6 工作区文件/目录（files_list），保留服务端 `truncated` 截断标记。 */
+    suspend fun filesListPage(
+        path: String = "",
+        recursive: Boolean = false,
+        maxEntries: Int = 2000,
+        timeoutMs: Long = 15_000
+    ): DeviceFilesListPage {
+        val safeMax = maxEntries.coerceIn(1, 2000)
         val r = callTool("files_list", buildJsonObject {
             if (path.isNotBlank()) put("path", path)
             put("recursive", recursive)
-            put("maxEntries", 200)
+            put("maxEntries", safeMax)
         }, timeoutMs)
         val root = r.structuredContent
             ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
-            ?: return emptyList()
-        val arr = (root["entries"] as? JsonArray) ?: (root["files"] as? JsonArray) ?: return emptyList()
-        return arr.mapNotNull { el ->
+            ?: return DeviceFilesListPage(emptyList(), truncated = false)
+        val truncated = (root["truncated"] as? JsonPrimitive)?.contentOrNullSafe()?.toBoolean() ?: false
+        val arr = (root["entries"] as? JsonArray) ?: (root["files"] as? JsonArray)
+            ?: return DeviceFilesListPage(emptyList(), truncated = truncated)
+        val entries = arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val p = (o["path"] as? JsonPrimitive)?.contentOrNullSafe()
                 ?: (o["name"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
@@ -1066,7 +1074,16 @@ class McpClient(
             val size = (o["size"] as? JsonPrimitive)?.contentOrNullSafe()?.toLongOrNull() ?: 0L
             DeviceScriptEntry(name = name, path = p, isDir = isDir, size = size)
         }
+        return DeviceFilesListPage(entries = entries, truncated = truncated)
     }
+
+    /** 列出 AutoJs6 工作区文件/目录（files_list）。 */
+    suspend fun filesList(
+        path: String = "",
+        recursive: Boolean = false,
+        maxEntries: Int = 2000,
+        timeoutMs: Long = 15_000
+    ): List<DeviceScriptEntry> = filesListPage(path, recursive, maxEntries, timeoutMs).entries
 
     /** 写入文本文件到手机 AutoJs6 工作区（files_write）。 */
     suspend fun filesWrite(path: String, content: String, overwrite: Boolean = true, timeoutMs: Long = 15_000): String {

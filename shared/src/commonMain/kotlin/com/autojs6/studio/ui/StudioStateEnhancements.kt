@@ -242,10 +242,93 @@ internal fun parseYoloDetectionsAsLayoutNodes(root: JsonObject): List<LayoutNode
 }
 
 private val UNSAFE_FILENAME_RE = Regex("""[\\/:*?"<>|\s]+""")
+private val SKIPPED_SCAN_DIRS = setOf("node_modules", "build", ".git", ".gradle", ".logs")
+private const val MAX_FALLBACK_SUBDIRS = 30
 
-private fun filterDeviceJsScripts(entries: List<com.autojs6.studio.bridge.DeviceScriptEntry>) =
-    entries.filter { !it.isDir && it.path.endsWith(".js", ignoreCase = true) }
-        .sortedBy { it.path.lowercase() }
+internal data class DeviceScriptsScanResult(
+    val scripts: List<com.autojs6.studio.bridge.DeviceScriptEntry>,
+    val rootCount: Int,
+    val truncated: Boolean = false
+)
+
+internal fun normalizeDeviceScriptPath(raw: String): String {
+    var p = raw.trim().replace('\\', '/')
+    while (p.startsWith("./")) p = p.removePrefix("./")
+    return p
+}
+
+internal fun filterDeviceJsScripts(
+    entries: List<com.autojs6.studio.bridge.DeviceScriptEntry>
+): List<com.autojs6.studio.bridge.DeviceScriptEntry> =
+    entries
+        .asSequence()
+        .filter { !it.isDir }
+        .map { entry ->
+            val normPath = normalizeDeviceScriptPath(entry.path)
+            val normName = entry.name.ifBlank { normPath.substringAfterLast('/') }
+            entry.copy(name = normName, path = normPath)
+        }
+        .filter { it.path.isNotBlank() && it.path.endsWith(".js", ignoreCase = true) }
+        .distinctBy { it.path }
+        .sortedWith(
+            compareBy<com.autojs6.studio.bridge.DeviceScriptEntry>(
+                { it.path.contains('/') },
+                { it.path.lowercase() }
+            )
+        )
+        .toList()
+
+/**
+ * 扫描手机 AutoJs6 工作区 `.js` 脚本：
+ *  1) 先非递归读取根目录（`recursive=false`），确保根目录脚本绝不会被大子目录的 DFS 截断挤掉；
+ *  2) 若存在子目录，再尝试一次全量递归（`maxEntries=2000`）；若服务端返回 `truncated=true`，
+ *     则按根目录的一级子目录逐个补偿扫描（跳过隐藏目录与构建依赖目录），避免单个大子目录截断其余目录。
+ */
+internal suspend fun scanDeviceJsScripts(
+    listPage: suspend (path: String, recursive: Boolean, maxEntries: Int) -> com.autojs6.studio.bridge.DeviceFilesListPage
+): DeviceScriptsScanResult {
+    val rootPage = listPage("", false, 2000)
+    val collected = ArrayList<com.autojs6.studio.bridge.DeviceScriptEntry>(rootPage.entries.size + 64)
+    collected.addAll(rootPage.entries)
+    var truncated = rootPage.truncated
+
+    val rootDirs = rootPage.entries
+        .filter { it.isDir }
+        .map { normalizeDeviceScriptPath(it.path) }
+        .filter { it.isNotBlank() }
+        .distinct()
+
+    if (rootDirs.isNotEmpty()) {
+        val recPage = runSuspendCatching { listPage("", true, 2000) }.getOrNull()
+        if (recPage != null) {
+            collected.addAll(recPage.entries)
+        }
+        if (recPage == null || recPage.truncated) {
+            val scanDirs = rootDirs
+                .filter { dir ->
+                    val seg = dir.substringAfterLast('/')
+                    !seg.startsWith(".") && seg.lowercase() !in SKIPPED_SCAN_DIRS
+                }
+                .sortedBy { it.lowercase() }
+            var subTruncated = recPage == null && scanDirs.isEmpty()
+            if (scanDirs.size > MAX_FALLBACK_SUBDIRS) subTruncated = true
+            for (dir in scanDirs.take(MAX_FALLBACK_SUBDIRS)) {
+                val subPage = runSuspendCatching { listPage(dir, true, 500) }.getOrNull()
+                if (subPage != null) {
+                    collected.addAll(subPage.entries)
+                    if (subPage.truncated) subTruncated = true
+                } else {
+                    subTruncated = true
+                }
+            }
+            if (subTruncated) truncated = true
+        }
+    }
+
+    val scripts = filterDeviceJsScripts(collected)
+    val rootCount = scripts.count { !it.path.contains('/') }
+    return DeviceScriptsScanResult(scripts = scripts, rootCount = rootCount, truncated = truncated)
+}
 
 private fun validateWorkspaceRelativePath(raw: String): String? {
     val clean = raw.trim().trimStart('/')
@@ -281,15 +364,20 @@ fun StudioState.refreshDeviceScripts() {
     deviceScriptsStatus = "正在读取手机 AutoJs6 工作区脚本…"
     deviceScriptsJob = scope.launch {
         try {
-            val entries = withContext(Dispatchers.Default) {
-                filterDeviceJsScripts(bridge.filesList(recursive = true))
+            val scan = withContext(Dispatchers.Default) {
+                scanDeviceJsScripts { path, recursive, maxEntries ->
+                    bridge.filesListPage(path = path, recursive = recursive, maxEntries = maxEntries)
+                }
             }
             if (normUrl(bridgeUrl) != targetNorm) return@launch
-            deviceScripts = entries
-            deviceScriptsStatus = if (entries.isEmpty()) {
+            deviceScripts = scan.scripts
+            deviceScriptsStatus = if (scan.scripts.isEmpty()) {
                 "手机 AutoJs6 工作区暂未发现 .js 脚本，可直接将当前积木推送保存到手机"
             } else {
-                "已读取 ${entries.size} 个 .js 脚本（点「转积木」自动按 AST 转积木/模块）"
+                buildString {
+                    append("已读取 ${scan.scripts.size} 个 .js 脚本（根目录 ${scan.rootCount} 个）")
+                    if (scan.truncated) append(" · 部分子目录条目过多已截断")
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -385,10 +473,14 @@ fun StudioState.pushCurrentProjectToDevice(targetPath: String) {
             devicePushPath = cleanPath
             deviceScriptsStatus = "✓ 已保存到手机 AutoJs6 工作区：$cleanPath"
             toast("已推送保存到手机：$cleanPath")
-            val entries = runSuspendCatching {
-                withContext(Dispatchers.Default) { filterDeviceJsScripts(bridge.filesList(recursive = true)) }
+            val scan = runSuspendCatching {
+                withContext(Dispatchers.Default) {
+                    scanDeviceJsScripts { path, recursive, maxEntries ->
+                        bridge.filesListPage(path = path, recursive = recursive, maxEntries = maxEntries)
+                    }
+                }
             }.getOrNull()
-            if (entries != null && normUrl(bridgeUrl) == targetNorm) deviceScripts = entries
+            if (scan != null && normUrl(bridgeUrl) == targetNorm) deviceScripts = scan.scripts
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
