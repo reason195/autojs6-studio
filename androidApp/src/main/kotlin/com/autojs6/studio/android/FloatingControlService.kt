@@ -164,24 +164,24 @@ class FloatingControlService : Service() {
 
         val container = FrameLayout(this)
 
-        // 1) 展开态悬浮控制面板：顶栏（拖动/折叠/关闭）+ 遥控排 + 录制与联动排
+        // 1) 展开态悬浮控制面板：顶栏（拖动/状态/折叠/关闭）+ 分隔线 + 遥控排 + 录制与联动排
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            minimumWidth = dp(268)
+            minimumWidth = panelTargetWidthPx()
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(0xF5191C24.toInt())
-                setStroke(dp(1), 0x80E09F5A.toInt())
+                setColor(0xF2161A22.toInt())
+                setStroke(dp(1), 0x4DF5B06B.toInt())
             }
             elevation = dp(8).toFloat()
-            setPadding(dp(9), dp(7), dp(9), dp(8))
+            setPadding(dp(10), dp(8), dp(10), dp(9))
         }
 
         // 顶栏（按住整条顶栏均可拖动）
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(5))
+            setPadding(0, 0, 0, dp(6))
         }
 
         val badge = TextView(this).apply {
@@ -195,17 +195,18 @@ class FloatingControlService : Service() {
                 setColor(0xFFE09F5A.toInt())
             }
             layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
-                marginEnd = dp(6)
+                marginEnd = dp(7)
             }
             setOnClickListener { toggleCollapsed() }
         }
 
         statusView = TextView(this).apply {
             setTextColor(0xFFD6DCE8.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            isSingleLine = true
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(176)
+            includeFontPadding = false
             text = "已连接 · 控制目标设备"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(6)
@@ -220,7 +221,14 @@ class FloatingControlService : Service() {
         header.addView(collapseBtn)
         header.addView(closeBtn)
 
-        // 第一排：遥控按键（返回 / 主页 / 最近 / 上滑 / 下滑）
+        val divider = View(this).apply {
+            setBackgroundColor(0x1FFFFFFF)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                bottomMargin = dp(6)
+            }
+        }
+
+        // 第一排：设备遥控（返回 / 主页 / 最近 / 上滑 / 下滑）
         val navRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -234,18 +242,18 @@ class FloatingControlService : Service() {
         navRow.addView(navButton("▣", "最近") {
             act("最近任务") { stepperQuickPressKey("recents", "最近任务", recordToScript = recordToScript) }
         })
-        navRow.addView(navButton("⌃", "上滑") {
+        navRow.addView(navButton("↑", "上滑") {
             act("页面上滑") { stepperQuickScroll(false, "页面上滑", recordToScript = recordToScript) }
         })
-        navRow.addView(navButton("⌄", "下滑", last = true) {
+        navRow.addView(navButton("↓", "下滑", last = true) {
             act("页面下滑") { stepperQuickScroll(true, "页面下滑", recordToScript = recordToScript) }
         })
 
-        // 第二排：录制开关 + 一键识屏 + 返回 Studio
+        // 第二排：录制开关 + 一键识屏 + 返回工作台
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(5), 0, 0)
+            setPadding(0, dp(6), 0, 0)
         }
         val recBtn = actionChip("● 记步骤", active = true) {
             recordToScript = !recordToScript
@@ -253,18 +261,19 @@ class FloatingControlService : Service() {
         }
         recordChip = recBtn
         actionRow.addView(recBtn)
-        actionRow.addView(actionChip("识屏") {
+        actionRow.addView(actionChip("◎ 识屏") {
             act("识别页面") { stepperRecognize() }
         })
-        actionRow.addView(actionChip("回 Studio", last = true) {
+        actionRow.addView(actionChip("↩ 回工作台", last = true) {
             bringStudioToFront()
         })
 
         panel.addView(header)
+        panel.addView(divider)
         panel.addView(navRow)
         panel.addView(actionRow)
 
-        // 2) 折叠态悬浮球：46dp 圆形胶囊，拖动贴边，轻点展开
+        // 2) 折叠态悬浮球：48dp 圆形胶囊，拖动贴边，轻点展开
         val ball = TextView(this).apply {
             text = "A6"
             setTextColor(0xFFFFF4E6.toInt())
@@ -273,7 +282,7 @@ class FloatingControlService : Service() {
             gravity = Gravity.CENTER
             background = buildBallBackground()
             elevation = dp(8).toFloat()
-            layoutParams = FrameLayout.LayoutParams(dp(46), dp(46))
+            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48))
             visibility = View.GONE
         }
 
@@ -388,16 +397,23 @@ class FloatingControlService : Service() {
         })
     }
 
+    /** 根据屏幕宽度计算展开面板的安全宽度，避免窄屏越界。 */
+    private fun panelTargetWidthPx(): Int {
+        val available = (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(180))
+        return dp(268).coerceAtMost(available)
+    }
+
     /** 限制悬浮窗停留在屏幕安全区内；折叠为球时松手自动吸附左/右边。 */
     private fun clampPosition(lp: WindowManager.LayoutParams, snapToEdge: Boolean) {
         val dm = resources.displayMetrics
         val margin = dp(8)
-        val estWidth = if (collapsed) dp(46) else (expandedPanel?.width?.takeIf { it > 0 } ?: dp(250))
-        val estHeight = if (collapsed) dp(46) else (expandedPanel?.height?.takeIf { it > 0 } ?: dp(112))
+        val estWidth = if (collapsed) dp(48) else (expandedPanel?.width?.takeIf { it > 0 } ?: panelTargetWidthPx())
+        val estHeight = if (collapsed) dp(48) else (expandedPanel?.height?.takeIf { it > 0 } ?: dp(122))
         val maxX = (dm.widthPixels - estWidth - margin).coerceAtLeast(margin)
-        val maxY = (dm.heightPixels - estHeight - dp(32)).coerceAtLeast(dp(24))
+        val minY = dp(24)
+        val maxY = (dm.heightPixels - estHeight - dp(36)).coerceAtLeast(minY)
         lp.x = lp.x.coerceIn(margin, maxX)
-        lp.y = lp.y.coerceIn(dp(24), maxY)
+        lp.y = lp.y.coerceIn(minY, maxY)
         if (snapToEdge) {
             val mid = dm.widthPixels / 2
             lp.x = if (lp.x + estWidth / 2 < mid) margin else maxX
@@ -414,8 +430,8 @@ class FloatingControlService : Service() {
                 cornerRadius = dp(7).toFloat()
                 setColor(if (danger) 0x33FF6B6B else 0x24FFFFFF)
             }
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(22)).apply {
-                marginStart = dp(4)
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(24)).apply {
+                marginStart = dp(5)
             }
             isClickable = true
             setOnClickListener { onClick() }
@@ -427,7 +443,7 @@ class FloatingControlService : Service() {
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 cornerRadius = dp(10).toFloat()
-                setColor(0x28FFFFFF)
+                setColor(0x1FFFFFFF)
             }
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
                 if (!last) marginEnd = dp(5)
@@ -441,8 +457,9 @@ class FloatingControlService : Service() {
             })
             addView(TextView(context).apply {
                 text = sub
-                setTextColor(0xFFAAB3C2.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
+                setTextColor(0xFFB4BDCC.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                maxLines = 1
                 gravity = Gravity.CENTER
                 includeFontPadding = false
             })
@@ -459,13 +476,16 @@ class FloatingControlService : Service() {
         text = label
         setTextColor(if (active) 0xFF7BE8B0.toInt() else 0xFFF2F5FA.toInt())
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        isSingleLine = true
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER
-        setPadding(dp(8), dp(5), dp(8), dp(5))
+        setPadding(dp(6), dp(5), dp(6), dp(5))
         background = GradientDrawable().apply {
             cornerRadius = dp(9).toFloat()
-            setColor(if (active) 0x3334B578 else 0x26FFFFFF)
+            setColor(if (active) 0x3334B578 else 0x22FFFFFF)
         }
-        layoutParams = LinearLayout.LayoutParams(0, dp(28), 1f).apply {
+        layoutParams = LinearLayout.LayoutParams(0, dp(30), 1f).apply {
             if (!last) marginEnd = dp(5)
         }
         isClickable = true
@@ -517,7 +537,7 @@ class FloatingControlService : Service() {
         )
         return Notification.Builder(this, CHANNEL)
             .setContentTitle("悬浮控制条已开启")
-            .setContentText("支持遥控目标设备、记入分步脚本、识屏与悬浮球折叠")
+            .setContentText("支持遥控设备、记入步骤、识屏与悬浮球折叠")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .build()

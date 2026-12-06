@@ -51,12 +51,20 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import com.autojs6.studio.platform.BackHandler
 import com.autojs6.studio.ui.components.Badge
 import com.autojs6.studio.ui.components.BadgeKind
 import com.autojs6.studio.ui.components.Divider
+import com.autojs6.studio.ui.components.EmptyHint
+import com.autojs6.studio.ui.fields.SearchField
 import com.autojs6.studio.ui.panes.SmallButton
 
 /**
@@ -72,23 +80,24 @@ private data class GuideStep(
 
 @Composable
 fun GuideOverlay(state: StudioState) {
+    BackHandler(enabled = true) { state.dismissGuide() }
     var step by remember { mutableStateOf(0) }
 
     val steps = listOf(
         GuideStep(
             title = "这是干什么用的？",
             body = listOf(
-                "把「点开某个 App、按一下这里的按钮、填一段文字」这类重复操作，做成一个能自动执行的脚本。",
-                "你不用写代码：点一下「积木」，它就加到画布上，改改里面的文字就是你的脚本了。",
-                "下面几页教你把第一个脚本跑起来，大约 2 分钟。"
+                "把「打开某个 App、点一下按钮、填一段文字」这类重复操作，做成自动执行的脚本。",
+                "不用写代码：点一下「积木」就能加到画布上，改改里面的文字就是你的脚本。",
+                "接下来 5 步带你把第一个脚本跑起来，大约只需 2 分钟。"
             ),
             tryLabel = "开始（1/5）"
         ),
         GuideStep(
-            title = "先看一个能跑的模板",
+            title = "先挑一个现成模板",
             body = listOf(
-                "「模板」里已经写好了几个能直接用的脚本，比如「打开 App 并点一个按钮」。",
-                "选一个最接近你想法的，不用从零开始。"
+                "「模板库」里已经准备好了几个常用脚本，比如「打开 App 并点一个按钮」。",
+                "挑一个最接近你想法的，不用从空白开始。"
             ),
             tryLabel = "打开模板库",
             tryAction = {
@@ -97,30 +106,30 @@ fun GuideOverlay(state: StudioState) {
             }
         ),
         GuideStep(
-            title = "在这里点「运行」看效果",
+            title = "点顶栏「运行」先看效果",
             body = listOf(
-                "顶栏有个「▶ 运行」，点它会在内置的模拟手机里跑一遍，不会碰你真实的手机。",
-                "跑完能看到手机上出现了什么、每一步做了什么，确认没问题再考虑上真机。"
+                "顶栏的「▶ 运行」会在内置模拟手机里试跑一遍，不会影响你真实的手机。",
+                "跑完就能看到每一步做了什么，确认没问题后再连真机执行。"
             ),
             tryLabel = "我知道了"
         ),
         GuideStep(
-            title = "想改成你自己的？改文字就行",
+            title = "想改成自己的？改文字就行",
             body = listOf(
-                "点画布上任意一个积木卡片，里面的文字都能直接改。",
-                "比如「点击控件 立即领取」，把「立即领取」改成你屏幕上真实看到的字即可。",
-                "不知道那个按钮叫什么？点旁边的 ⌖ 按钮，连着手机时能直接从屏幕上点选。"
+                "点画布上任意一张积木卡片，里面的文字都能直接改。",
+                "比如把「立即领取」改成你屏幕上实际看到的按钮文字即可。",
+                "不确定按钮叫什么？点旁边的 ⌖ 图标，连着手机时能直接从屏幕上点选。"
             ),
             tryLabel = "我知道了"
         ),
         GuideStep(
-            title = "出错了怎么办",
+            title = "遇到问题怎么办？",
             body = listOf(
-                "「诊断」会提前告诉你哪里可能有问题，并直接说人话（比如「这个按钮可能找不到」）。",
-                "运行失败时，日志里会写清楚停在哪一步、可能是哪块没点上。",
-                "实在不行，回「帮助」页，或者重新选一个模板，改动小一点再试。"
+                "「诊断」会提前用大白话提示哪里可能出错（比如「这个按钮可能找不到」）。",
+                "运行没通过时，看底部日志最后一行，那里写明了停在哪一步。",
+                "也可以回到「帮助」页，或者换个模板、每次少改一点再试。"
             ),
-            tryLabel = "开始用吧"
+            tryLabel = "开始使用"
         )
     )
 
@@ -130,111 +139,223 @@ fun GuideOverlay(state: StudioState) {
         Modifier.fillMaxSize().background(Palette.scrim).clickable(enabled = false) { },
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Palette.panel)
-                .border(1.dp, Palette.border, RoundedCornerShape(12.dp))
-                .padding(20.dp)
+        Surface(
+            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(0.92f),
+            shape = RoundedCornerShape(14.dp),
+            color = Palette.card,
+            border = BorderStroke(1.dp, Palette.borderSoft),
+            shadowElevation = 10.dp
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "第 ${step + 1} 步 / 共 ${steps.size} 步",
-                    fontSize = 10.5.sp,
-                    color = Palette.accent,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Palette.accent.copy(alpha = 0.15f))
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "跳过", fontSize = 11.sp, color = Palette.textDim,
-                    modifier = Modifier.clickable { state.dismissGuide() }.padding(6.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(current.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-            Spacer(Modifier.height(10.dp))
-            current.body.forEach { line ->
-                Row(Modifier.padding(vertical = 3.dp)) {
-                    Text("·", fontSize = 13.sp, color = Palette.accent)
-                    Spacer(Modifier.width(6.dp))
-                    Text(line, fontSize = 12.5.sp, color = Palette.text, lineHeight = 19.sp)
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (step > 0) {
-                    SmallButton("上一步") { step -= 1 }
-                }
-                Spacer(Modifier.weight(1f))
-                val advance = {
-                    if (step >= steps.size - 1) state.dismissGuide() else step += 1
-                }
-                if (current.tryAction != null) {
-                    SmallButton(current.tryLabel ?: "下一步", primary = true) {
-                        current.tryAction.invoke()
-                    }
-                } else {
-                    SmallButton(current.tryLabel ?: "下一步", primary = true) { advance() }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                steps.indices.forEach { i ->
-                    Box(
-                        Modifier.size(width = 18.dp, height = 3.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(if (i <= step) Palette.accent else Palette.border)
+            Column(Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "第 ${step + 1} 步 / 共 ${steps.size} 步",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Palette.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Palette.accent.copy(alpha = 0.13f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "跳过", fontSize = 11.5.sp, color = Palette.textDim,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { state.dismissGuide() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(current.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Spacer(Modifier.height(10.dp))
+                current.body.forEach { line ->
+                    Row(Modifier.padding(vertical = 3.dp)) {
+                        Text("·", fontSize = 13.sp, color = Palette.accent)
+                        Spacer(Modifier.width(6.dp))
+                        Text(line, fontSize = 12.5.sp, color = Palette.text, lineHeight = 19.sp)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (step > 0) {
+                        SmallButton("上一步") { step -= 1 }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    val advance = {
+                        if (step >= steps.size - 1) state.dismissGuide() else step += 1
+                    }
+                    if (current.tryAction != null) {
+                        SmallButton(current.tryLabel ?: "下一步", primary = true) {
+                            current.tryAction.invoke()
+                        }
+                    } else {
+                        SmallButton(current.tryLabel ?: "下一步", primary = true) { advance() }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    steps.indices.forEach { i ->
+                        Box(
+                            Modifier.size(width = 18.dp, height = 3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (i <= step) Palette.accent else Palette.border)
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+internal enum class TemplateCategory(val label: String) {
+    ALL("全部"),
+    SIM_READY("免手机试跑"),
+    BASICS("基础入门"),
+    JD_TASKS("京东任务")
+}
+
+internal object TemplateFilter {
+    fun matchesCategory(template: Template, category: TemplateCategory): Boolean = when (category) {
+        TemplateCategory.ALL -> true
+        TemplateCategory.SIM_READY -> !template.needsDevice
+        TemplateCategory.BASICS -> !template.id.startsWith("jd")
+        TemplateCategory.JD_TASKS -> template.id.startsWith("jd")
+    }
+
+    fun filter(
+        templates: List<Template>,
+        query: String,
+        category: TemplateCategory = TemplateCategory.ALL
+    ): List<Template> {
+        val q = query.trim()
+        return templates.filter { t ->
+            matchesCategory(t, category) && (
+                q.isEmpty() ||
+                    t.title.contains(q, ignoreCase = true) ||
+                    t.summary.contains(q, ignoreCase = true) ||
+                    t.id.contains(q, ignoreCase = true)
+                )
+        }
+    }
+}
+
 /** Pick a ready-made script; each card states exactly what it does and whether it needs a phone. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TemplateOverlay(state: StudioState) {
+    BackHandler(enabled = true) { state.closeTemplates() }
+    var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(TemplateCategory.ALL) }
+    val filtered = remember(query, category) {
+        TemplateFilter.filter(Templates.all, query, category)
+    }
+    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+
     Box(
         Modifier.fillMaxSize().background(Palette.scrim).clickable { state.closeTemplates() },
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            Modifier.widthIn(max = 720.dp).fillMaxWidth(0.94f).fillMaxHeight(0.86f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Palette.panel)
-                .border(1.dp, Palette.border, RoundedCornerShape(12.dp))
-                .clickable(enabled = false) { }
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.88f)
+                .clickable(interactionSource = cardInteraction, indication = null, onClick = { }),
+            shape = RoundedCornerShape(14.dp),
+            color = Palette.card,
+            border = BorderStroke(1.dp, Palette.borderSoft),
+            shadowElevation = 10.dp
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("选一个现成的脚本", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                    Text("选好后可以直接运行；想改成自己的，改积木上的文字就行", fontSize = 11.sp, color = Palette.textDim)
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("选一个现成的脚本", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                        Text("选好后直接试跑；想改成自己的，改积木上的文字就行", fontSize = 11.5.sp, color = Palette.textDim)
+                    }
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(Palette.panelAlt)
+                            .clickable { state.closeTemplates() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            tint = Palette.textDim,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
+                Divider()
+
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SearchField(query, { query = it }, "搜索模板名称或用途，如：微信、签到、滑动")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TemplateCategory.entries.forEach { cat ->
+                            val selected = cat == category
+                            Text(
+                                cat.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) Palette.onAccent else Palette.textDim,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) Palette.accent else Palette.panelAlt)
+                                    .clickable { category = cat }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    Modifier.weight(1f).padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(bottom = 10.dp)
+                ) {
+                    if (filtered.isEmpty()) {
+                        item {
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                EmptyHint("没有找到匹配的模板，试试换个关键词或切换分类。")
+                                SmallButton("查看全部模板") {
+                                    query = ""
+                                    category = TemplateCategory.ALL
+                                }
+                            }
+                        }
+                    } else {
+                        items(count = filtered.size) { i ->
+                            val t = filtered[i]
+                            TemplateCard(t) { state.applyTemplate(t) }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                }
+
+                Divider()
                 Text(
-                    "✕", fontSize = 14.sp, color = Palette.textDim,
-                    modifier = Modifier.height(32.dp).clip(RoundedCornerShape(8.dp))
-                        .clickable { state.closeTemplates() }.padding(horizontal = 9.dp)
+                    "标「可直接运行」的模板在模拟手机里就能试跑；标「需要手机」的需先连接真机。",
+                    fontSize = 10.5.sp, color = Palette.textDim,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
             }
-            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                items(count = Templates.all.size) { i ->
-                    val t = Templates.all[i]
-                    TemplateCard(t) { state.applyTemplate(t) }
-                    Spacer(Modifier.height(8.dp))
-                }
-            }
-            Text(
-                "标「可直接运行」的模板在内置模拟手机里就能跑；标「需要手机」的要先连真机（打开 App、点按钮才真正生效）。",
-                fontSize = 10.5.sp, color = Palette.textDim,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
         }
     }
 }
@@ -253,7 +374,15 @@ private fun TemplateCard(template: Template, onPick: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(template.title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Text(
+                    template.title,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Palette.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
                 if (template.needsDevice) {
                     Badge("需要手机", BadgeKind.WARN)
                 } else {
@@ -292,7 +421,7 @@ fun EmptyCanvasGuide(
             onTemplates()
         }
         Spacer(Modifier.height(10.dp))
-        NextStepCard("② 点下方的积木", "一个积木 = 一个动作，比如「点击控件」「等待」「滑动」（宽屏在左侧）") {
+        NextStepCard("② 点积木加动作", "一个积木 = 一个动作，比如「点按钮」「等一会儿」「上下滑」（手机在下方、宽屏在左侧）") {
             onShowPalette()
         }
         Spacer(Modifier.height(10.dp))
