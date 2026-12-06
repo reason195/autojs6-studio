@@ -86,6 +86,7 @@ fun AiTrafficPane(state: StudioState, modifier: Modifier = Modifier) {
 @Composable
 private fun AiWorkflowSubPane(state: StudioState) {
     var modelConfigOpen by remember { mutableStateOf(false) }
+    var advancedOptionsOpen by remember { mutableStateOf(false) }
 
     // 1. 零代码一句话生成主卡
     StudioCard {
@@ -96,13 +97,48 @@ private fun AiWorkflowSubPane(state: StudioState) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("🤖 AI 零代码脚本生成", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                Text("说一句人话，自动结合真机画面控件与抓包生成完整可视化积木，无需写任何代码", fontSize = 11.sp, color = Palette.textDim)
+                Text("描述需求 → 生成/控机探索 → 审阅人话步骤 → 一键写入画布", fontSize = 11.sp, color = Palette.textDim)
             }
-            if (state.aiWorkflowBusy) {
-                Badge("规划中", BadgeKind.RUN)
-            } else if (state.aiWorkflowPlan != null) {
-                Badge("${state.aiWorkflowPlan!!.steps.size} 步", BadgeKind.OK)
+            when {
+                state.aiWorkflowBusy -> Badge("规划中", BadgeKind.RUN)
+                state.aiAgentRunning -> Badge("控机中", BadgeKind.RUN)
+                state.aiWorkflowPlan != null -> Badge("${state.aiWorkflowPlan!!.steps.size} 步", BadgeKind.OK)
             }
+        }
+
+        // 未连真机 / 已感知页面上下文的友好引导条
+        if (state.bridgeUrl.isBlank()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.panelAlt)
+                    .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "未连接真机：仍可直接生成离线脚本；如需自动读屏幕控件或 AI 控机，请先连真机。",
+                    fontSize = 10.5.sp,
+                    color = Palette.textDim,
+                    modifier = Modifier.weight(1f)
+                )
+                SmallButton("去连接真机") {
+                    state.showPane(Pane.DEVICE)
+                    state.mobileSheet = MobileSheet.DEVICE
+                }
+            }
+        } else if (state.stepAllBoundsNodes.isNotEmpty() || state.stepDeepLinks.isNotEmpty()) {
+            val ctxParts = buildList {
+                if (state.stepAllBoundsNodes.isNotEmpty()) add("当前页 ${state.stepAllBoundsNodes.size} 个控件")
+                if (state.stepDeepLinks.isNotEmpty()) add("${state.stepDeepLinks.size} 条深链")
+            }
+            Text(
+                "📱 已连接真机（已感知${ctxParts.joinToString(" · ")}）",
+                fontSize = 10.5.sp,
+                color = Palette.ok
+            )
         }
 
         // 生成模式切换
@@ -118,12 +154,21 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
         )
 
-        InlineField(
-            value = state.aiWorkflowPrompt,
-            onValueChange = { state.aiWorkflowPrompt = it },
-            placeholder = "描述你想让手机做什么，例如：打开京东特价页，点领京豆，逛 15 秒浏览任务并关弹窗",
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            InlineField(
+                value = state.aiWorkflowPrompt,
+                onValueChange = { state.aiWorkflowPrompt = it },
+                placeholder = "描述你想让手机做什么，例如：打开京东特价页，点领京豆，逛 15 秒浏览任务并关弹窗",
+                modifier = Modifier.weight(1f)
+            )
+            if (state.aiWorkflowPrompt.isNotBlank() && !state.aiWorkflowBusy) {
+                SmallButton("清空") { state.aiWorkflowPrompt = "" }
+            }
+        }
 
         // 零门槛场景快捷模板
         FlowRow(
@@ -143,21 +188,13 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
         }
 
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TinyToggle("自动读真机画面", state.aiIncludeScreenContext) { state.aiIncludeScreenContext = it }
-            TinyToggle("结合抓包深链", state.aiIncludeTrafficContext) { state.aiIncludeTrafficContext = it }
-        }
-
+        // 核心主操作区：突出「一键生成 / AI 控机探索」，进阶选项收拢进设置条
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SmallButton(
-                if (state.aiWorkflowBusy) "AI 规划中…" else "✨ 一键生成积木脚本",
+                if (state.aiWorkflowBusy) "AI 规划中…" else "✨ 一键生成脚本",
                 primary = true,
                 enabled = !state.aiWorkflowBusy && !state.aiAgentRunning
             ) {
@@ -169,37 +206,78 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 }
             } else {
                 SmallButton(
-                    "🕹️ AI 控机探索并生成",
+                    "🕹️ AI 控机探索",
                     enabled = !state.aiWorkflowBusy
                 ) {
                     state.requestAiDeviceAgentExplore()
                 }
-                SmallButton(
-                    "🔁 真机试跑并修错",
-                    enabled = !state.aiWorkflowBusy
-                ) {
-                    state.requestAiAutoVerifyRepair()
-                }
             }
-            SmallButton("🔧 配置大模型（${state.llmProvider.label.substringBefore("（")}）") {
-                modelConfigOpen = !modelConfigOpen
+            SmallButton(if (advancedOptionsOpen) "⚙️ 收起选项" else "⚙️ 更多选项") {
+                advancedOptionsOpen = !advancedOptionsOpen
             }
         }
 
-        // AI 控机参数行：视觉看图开关 + 最大探索步数
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(Modifier.align(Alignment.CenterVertically)) {
-                TinyToggle("控机附带截屏(多模态)", state.aiAgentUseVision) { state.aiAgentUseVision = it }
-            }
-            listOf(8, 12, 20).forEach { limit ->
-                SmallButton(
-                    "${limit}步上限",
-                    primary = state.aiAgentMaxSteps == limit,
-                    enabled = !state.aiAgentRunning
-                ) { state.aiAgentMaxSteps = limit }
+        // 紧凑摘要条 + 可折叠进阶设置（避免首屏按钮堆砌）
+        val optionSummary = buildString {
+            append(if (state.aiIncludeScreenContext) "读屏幕✓" else "读屏幕✗")
+            append(" · ")
+            append(if (state.aiIncludeTrafficContext) "抓包深链✓" else "抓包深链✗")
+            append(" · ")
+            append("控机${if (state.aiAgentUseVision) "截屏✓" else "纯文本"}(${state.aiAgentMaxSteps}步)")
+            append(" · ")
+            append(state.llmProvider.label.substringBefore("（"))
+        }
+        Text(
+            "当前配置：$optionSummary",
+            fontSize = 10.sp,
+            color = Palette.textDim,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { advancedOptionsOpen = !advancedOptionsOpen }
+        )
+
+        if (advancedOptionsOpen) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.panelAlt)
+                    .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TinyToggle("自动读真机画面", state.aiIncludeScreenContext) { state.aiIncludeScreenContext = it }
+                    TinyToggle("结合抓包深链", state.aiIncludeTrafficContext) { state.aiIncludeTrafficContext = it }
+                    TinyToggle("控机附带截屏(多模态)", state.aiAgentUseVision) { state.aiAgentUseVision = it }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("控机步数上限：", fontSize = 10.5.sp, color = Palette.textDim, modifier = Modifier.align(Alignment.CenterVertically))
+                    listOf(8, 12, 20).forEach { limit ->
+                        SmallButton(
+                            "${limit}步",
+                            primary = state.aiAgentMaxSteps == limit,
+                            enabled = !state.aiAgentRunning
+                        ) { state.aiAgentMaxSteps = limit }
+                    }
+                    if (!state.aiAgentRunning) {
+                        SmallButton(
+                            "🔁 真机试跑并修错",
+                            enabled = !state.aiWorkflowBusy
+                        ) {
+                            state.requestAiAutoVerifyRepair()
+                        }
+                    }
+                    SmallButton("🔧 ${if (modelConfigOpen) "收起" else "配置"}大模型") {
+                        modelConfigOpen = !modelConfigOpen
+                    }
+                }
             }
         }
 
@@ -379,21 +457,30 @@ private fun AiWorkflowSubPane(state: StudioState) {
     }
 
     // 2. AI 生成结果（纯人话步骤卡片，零代码即可审阅与一键应用）
-    state.aiWorkflowPlan?.let { plan ->
+    val plan = state.aiWorkflowPlan
+    if (plan == null && !state.aiWorkflowBusy && !state.aiAgentRunning) {
+        Text(
+            "💡 提示：输入需求后点「✨ 一键生成脚本」，步骤会以通俗人话清单显示在这里，审阅无误后再写入画布。",
+            fontSize = 11.sp,
+            color = Palette.textDim,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+    }
+    plan?.let { p ->
         StudioCard(accentBorder = Palette.ok.copy(alpha = 0.45f)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("📋 ${plan.projectName}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text, modifier = Modifier.weight(1f))
-                Badge(plan.providerUsed.label.substringBefore("（"), BadgeKind.OK)
+                Text("📋 ${p.projectName}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text, modifier = Modifier.weight(1f))
+                Badge(p.providerUsed.label.substringBefore("（"), BadgeKind.OK)
             }
-            Text(plan.summary, fontSize = 11.5.sp, color = Palette.textDim)
+            Text(p.summary, fontSize = 11.5.sp, color = Palette.textDim)
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                plan.steps.forEachIndexed { idx, step ->
+                p.steps.forEachIndexed { idx, step ->
                     AiStepPreviewRow(index = idx + 1, step = step, indent = 0)
                 }
             }
 
-            if (plan.tips.isNotEmpty()) {
+            if (p.tips.isNotEmpty()) {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -402,7 +489,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    plan.tips.forEach { tip ->
+                    p.tips.forEach { tip ->
                         Text("💡 $tip", fontSize = 10.5.sp, color = Palette.textDim)
                     }
                 }
@@ -556,15 +643,44 @@ private fun AiWorkflowSubPane(state: StudioState) {
     }
 }
 
+/** 将 AI 生成步骤的核心参数格式化为人话摘要，兼顾空值、毫秒转秒与超长截断边界。 */
+internal fun formatAiStepSummary(step: AiStepSpec): String {
+    val orderedKeys = listOf("value", "url", "pkg", "times", "ms", "compass")
+    val parts = mutableListOf<String>()
+    for (k in orderedKeys) {
+        val raw = step.params[k]?.content?.trim().orEmpty()
+        if (raw.isEmpty()) continue
+        val formatted = when (k) {
+            "value" -> "目标「${truncateWithEllipsis(raw, 20)}」"
+            "url" -> "链接 ${truncateWithEllipsis(raw, 28)}"
+            "pkg" -> "应用 ${truncateWithEllipsis(raw, 28)}"
+            "times" -> "循环 $raw 次"
+            "ms" -> formatDurationMsHuman(raw)
+            "compass" -> "定位 ${truncateWithEllipsis(raw, 20)}"
+            else -> "$k=$raw"
+        }
+        parts += formatted
+        if (parts.size >= 3) break
+    }
+    return parts.joinToString(" · ")
+}
+
+private fun truncateWithEllipsis(text: String, maxLen: Int): String =
+    if (text.length <= maxLen) text else text.take((maxLen - 1).coerceAtLeast(1)) + "…"
+
+private fun formatDurationMsHuman(raw: String): String {
+    val ms = raw.toLongOrNull() ?: return "等待 ${raw}ms"
+    if (ms < 1000L) return "等待 ${ms}ms"
+    val tenths = (ms + 50L) / 100L
+    return if (tenths % 10L == 0L) "等待 ${tenths / 10L}秒" else "等待 ${tenths / 10L}.${tenths % 10L}秒"
+}
+
 @Composable
 private fun AiStepPreviewRow(index: Int, step: AiStepSpec, indent: Int) {
     val label = step.title.ifBlank {
         com.autojs6.studio.catalog.Catalog.byType(step.type)?.let { com.autojs6.studio.catalog.Catalog.cleanName(it) } ?: step.type
     }
-    val summaryParam = listOf("value", "url", "pkg", "times", "ms", "compass")
-        .mapNotNull { k -> step.params[k]?.content?.takeIf { it.isNotBlank() }?.let { "$k=$it" } }
-        .take(3)
-        .joinToString(" · ")
+    val summaryParam = formatAiStepSummary(step)
     Column(Modifier.fillMaxWidth().padding(start = (indent * 12).dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(
             Modifier
@@ -584,7 +700,7 @@ private fun AiStepPreviewRow(index: Int, step: AiStepSpec, indent: Int) {
             Column(Modifier.weight(1f)) {
                 Text(label, fontSize = 11.5.sp, color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (summaryParam.isNotBlank()) {
-                    Text(summaryParam, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, color = Palette.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(summaryParam, fontSize = 9.5.sp, color = Palette.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Text(step.type, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = Palette.textDim)
@@ -1040,55 +1156,144 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
             }
         }
 
-        // 可点选的抓包条目列表（不再局限于第一条！）
-        if (state.trafficFlows.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
+        // 可点选的抓包条目列表（支持合并同名接口、方法/关键词即时筛选与静态噪音过滤）
+        if (state.trafficFlows.isEmpty()) {
             Text(
-                "抓包接口列表（共 ${state.trafficFlows.size} 条，点击查看详情/重放/生成积木）",
+                "点击「拉取并脱敏流量」或「自动解析接口」，即可自动去重埋点、筛选关键业务接口并生成请求积木。",
+                fontSize = 11.sp,
+                color = Palette.textDim
+            )
+        } else {
+            var dedupeSimilar by remember { mutableStateOf(true) }
+            var hideStaticNoise by remember { mutableStateOf(true) }
+            var methodFilter by remember { mutableStateOf(TrafficMethodFilter.ALL) }
+            var localKeyword by remember { mutableStateOf("") }
+
+            val groupedFlows = remember(state.trafficFlows, methodFilter, localKeyword, hideStaticNoise, dedupeSimilar) {
+                filterAndGroupTrafficFlows(
+                    flows = state.trafficFlows,
+                    methodFilter = methodFilter,
+                    keyword = localKeyword,
+                    hideStaticNoise = hideStaticNoise,
+                    dedupeSimilar = dedupeSimilar
+                )
+            }
+
+            Spacer(Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TrafficMethodFilter.entries.forEach { mf ->
+                    SmallButton(mf.label, primary = methodFilter == mf) {
+                        methodFilter = mf
+                    }
+                }
+                Box(Modifier.align(Alignment.CenterVertically)) {
+                    TinyToggle("合并同名接口", dedupeSimilar) { dedupeSimilar = it }
+                }
+                Box(Modifier.align(Alignment.CenterVertically)) {
+                    TinyToggle("过滤图片/字体", hideStaticNoise) { hideStaticNoise = it }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InlineField(
+                    value = localKeyword,
+                    onValueChange = { localKeyword = it },
+                    placeholder = "即时筛选当前列表（路径 / 域名 / 状态码）",
+                    mono = true,
+                    modifier = Modifier.weight(1f)
+                )
+                if (localKeyword.isNotBlank()) {
+                    SmallButton("清空") { localKeyword = "" }
+                }
+            }
+
+            Text(
+                if (groupedFlows.size == state.trafficFlows.size && !dedupeSimilar) {
+                    "抓包接口列表（共 ${state.trafficFlows.size} 条，点击查看详情/重放/生成积木）"
+                } else {
+                    "抓包接口列表（原始 ${state.trafficFlows.size} 条 → 显示 ${groupedFlows.size} 组，点击查看详情）"
+                },
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Palette.text
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                state.trafficFlows.take(20).forEach { f ->
-                    val active = f.flowId.isNotBlank() && f.flowId == state.selectedTrafficFlowId
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (active) Palette.accent.copy(alpha = 0.14f) else Palette.panelAlt)
-                            .border(1.dp, if (active) Palette.accent else Palette.borderSoft, RoundedCornerShape(7.dp))
-                            .clickable(enabled = !state.proxyPinActionBusy) { state.inspectTrafficFlow(f) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(f.method, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Palette.accent, fontFamily = FontFamily.Monospace)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                f.path.ifBlank { f.url },
-                                fontSize = 10.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = Palette.text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (f.domain.isNotBlank()) {
+
+            if (groupedFlows.isEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Palette.panelAlt)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "当前筛选条件下无匹配接口（可尝试清空关键词或关闭静态过滤）。",
+                        fontSize = 10.5.sp,
+                        color = Palette.textDim,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SmallButton("重置筛选") {
+                        methodFilter = TrafficMethodFilter.ALL
+                        localKeyword = ""
+                        hideStaticNoise = false
+                        dedupeSimilar = true
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    groupedFlows.take(40).forEach { group ->
+                        val f = group.representative
+                        val active = f.flowId.isNotBlank() && f.flowId == state.selectedTrafficFlowId
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (active) Palette.accent.copy(alpha = 0.14f) else Palette.panelAlt)
+                                .border(1.dp, if (active) Palette.accent else Palette.borderSoft, RoundedCornerShape(7.dp))
+                                .clickable(enabled = !state.proxyPinActionBusy) { state.inspectTrafficFlow(f) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(f.method, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Palette.accent, fontFamily = FontFamily.Monospace)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
-                                    f.domain,
-                                    fontSize = 9.5.sp,
+                                    f.path.ifBlank { f.url },
+                                    fontSize = 10.5.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    color = Palette.textDim,
+                                    color = Palette.text,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (f.domain.isNotBlank()) {
+                                    Text(
+                                        f.domain,
+                                        fontSize = 9.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = Palette.textDim,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
-                        }
-                        if (f.status > 0) {
-                            Text("${f.status}", fontSize = 9.5.sp, color = if (f.status in 200..299) Palette.ok else Palette.warn, fontFamily = FontFamily.Monospace)
-                        }
-                        if (f.isWebSocket) {
-                            Text("WS", fontSize = 9.sp, color = Palette.info)
+                            if (group.count > 1) {
+                                Badge("×${group.count}", BadgeKind.RUN)
+                            }
+                            if (f.status > 0) {
+                                Text("${f.status}", fontSize = 9.5.sp, color = if (f.status in 200..299) Palette.ok else Palette.warn, fontFamily = FontFamily.Monospace)
+                            }
+                            if (f.isWebSocket) {
+                                Text("WS", fontSize = 9.sp, color = Palette.info)
+                            }
                         }
                     }
                 }
