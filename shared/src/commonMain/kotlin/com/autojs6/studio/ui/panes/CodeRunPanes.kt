@@ -162,9 +162,49 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
     }
 }
 
+enum class RunLogFilter {
+    ALL,
+    PROBLEMS
+}
+
+internal fun isProblemLog(entry: LogEntry): Boolean =
+    entry.level == "error" ||
+        entry.level == "warn" ||
+        entry.msg.contains("失败") ||
+        entry.msg.contains("未找到") ||
+        entry.msg.contains("超时") ||
+        entry.msg.contains("异常") ||
+        entry.msg.contains("超限") ||
+        entry.msg.contains("LIMIT_EXCEEDED", ignoreCase = true)
+
+internal fun filterRunLogs(logs: List<LogEntry>, filter: RunLogFilter): List<LogEntry> =
+    when (filter) {
+        RunLogFilter.ALL -> logs
+        RunLogFilter.PROBLEMS -> logs.filter(::isProblemLog)
+    }
+
+internal fun formatLogsForCopy(logs: List<LogEntry>): String =
+    logs.joinToString("\n") { entry ->
+        val levelTag = when (entry.level) {
+            "error" -> "错误"
+            "warn" -> "警告"
+            "ok" -> "成功"
+            "sys" -> "系统"
+            "debug" -> "调试"
+            else -> "信息"
+        }
+        val timePrefix = if (entry.t > 0) "[${entry.t}] " else ""
+        "$timePrefix[$levelTag] ${entry.msg}"
+    }
+
 @Composable
 fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean = false) {
     val deviceReady = state.deviceStatusLevel == "ok" || state.deviceInfo != null
+    var logFilter by remember(state.sendToDevice) { mutableStateOf(RunLogFilter.ALL) }
+    val activeLogs = if (state.sendToDevice) state.deviceLog else state.runLogs
+    val problemCount = remember(activeLogs) { activeLogs.count(::isProblemLog) }
+    val visibleLogs = remember(activeLogs, logFilter) { filterRunLogs(activeLogs, logFilter) }
+    val hasProblem = problemCount > 0
 
     Column(modifier) {
         // 顶部清爽状态与运行目标切换
@@ -181,6 +221,34 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                     if (beginner) BeginnerCopy.runStatus(state.runStatus) else state.runStatus,
                     badgeKindOf(state.runStatusLevel)
                 )
+                if (state.running && state.sendToDevice) {
+                    Text(
+                        "正在与真机通信…",
+                        fontSize = 11.sp,
+                        color = P.textDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (!state.sendToDevice) {
+                    Text(
+                        "沙盒模拟 · 不操作真机",
+                        fontSize = 11.sp,
+                        color = P.textDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (deviceReady) {
+                    val devLabel = state.deviceInfo?.let { info ->
+                        listOf(info.manufacturer, info.model).filter { it.isNotBlank() }.joinToString(" ")
+                    }.orEmpty().ifBlank { "真机已就绪" }
+                    Text(
+                        devLabel,
+                        fontSize = 11.sp,
+                        color = P.ok,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 if (state.sendToDevice && !deviceReady) {
                     Text(
@@ -221,83 +289,171 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                         color = P.text
                     )
                     Text(
-                        "需先在「真机 → 连接」配置 AutoJs6 MCP 地址并连上手机，才能将脚本直接发送到真机执行。",
+                        "先在「真机 → 连接」填好 AutoJs6 地址并连上手机，就能把脚本直接发到真机执行。",
                         fontSize = 11.5.sp,
                         color = P.textDim,
                         lineHeight = 17.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SmallButton("去连接真机", primary = true) { state.openDeviceConnection() }
-                        SmallButton("切回模拟手机") { state.sendToDevice = false }
+                        SmallButton("先用模拟手机") { state.sendToDevice = false }
                     }
                 }
             }
         }
 
         Divider()
-        Row(
+        Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                if (state.sendToDevice) "真机日志" else "运行日志",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = P.textDim
-            )
-            Spacer(Modifier.weight(1f))
-            val activeLogs = if (state.sendToDevice) state.deviceLog else state.runLogs
-            val hasProblem = activeLogs.any {
-                it.level == "error" || it.level == "warn" ||
-                    it.msg.contains("失败") || it.msg.contains("未找到") || it.msg.contains("超时")
-            }
-            if (hasProblem) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
-                    "🤖 AI 修复",
+                    if (state.sendToDevice) "真机日志" else "运行日志",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = P.accent,
+                    color = P.textDim
+                )
+                LogFilterPill(
+                    label = "全部",
+                    selected = logFilter == RunLogFilter.ALL,
+                    warn = false
+                ) { logFilter = RunLogFilter.ALL }
+                LogFilterPill(
+                    label = if (problemCount > 0) "仅问题 $problemCount" else "仅问题",
+                    selected = logFilter == RunLogFilter.PROBLEMS,
+                    warn = problemCount > 0
+                ) { logFilter = RunLogFilter.PROBLEMS }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "复制",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (visibleLogs.isNotEmpty()) P.accent else P.textDim.copy(alpha = 0.55f),
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { state.openAiFixCurrentProject() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clickable {
+                            if (visibleLogs.isEmpty()) {
+                                state.toast("当前没有可复制的日志")
+                            } else {
+                                state.platformRef.copyToClipboard(formatLogsForCopy(visibleLogs))
+                                state.toast("已复制 ${visibleLogs.size} 条日志")
+                            }
+                        }
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
                 )
-                if (state.bridgeUrl.isNotBlank() && !state.aiAgentRunning) {
+                Text(
+                    "清空",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = P.textDim,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { state.clearActiveRunLogs() }
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+
+            if (hasProblem) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(P.err.copy(alpha = 0.06f))
+                        .border(1.dp, P.err.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        "🔁 自动试跑修错",
-                        fontSize = 11.5.sp,
+                        "发现 $problemCount 条问题",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = P.err,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "🤖 AI 修复",
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = P.ok,
+                        color = P.accent,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable { state.requestAiAutoVerifyRepair() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .clickable { state.openAiFixCurrentProject() }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
+                    if (state.bridgeUrl.isNotBlank() && !state.aiAgentRunning) {
+                        Text(
+                            "🔁 自动修错",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = P.ok,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { state.requestAiAutoVerifyRepair() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
-            Text(
-                "清空",
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = P.textDim,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { state.clearActiveRunLogs() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
         }
         LogList(
-            logs = if (state.sendToDevice) state.deviceLog else state.runLogs,
+            logs = visibleLogs,
             modifier = Modifier.weight(1f),
             beginner = beginner,
-            emptyHintText = if (state.sendToDevice) {
-                "暂无真机日志，发送运行后将在此实时显示手机端输出。"
-            } else {
-                "暂无运行日志，点顶栏「▶ 运行」即可在模拟手机中试跑并查看输出。"
+            emptyHintText = when {
+                logFilter == RunLogFilter.PROBLEMS && activeLogs.isNotEmpty() ->
+                    "当前没有错误或警告日志，运行一切正常。"
+                state.sendToDevice ->
+                    "暂无真机日志，点顶栏「▶ 运行」后将实时显示手机端执行输出。"
+                else ->
+                    "暂无运行日志，点顶栏「▶ 运行」即可在模拟手机中试跑并查看每步输出。"
             }
         )
     }
+}
+
+@Composable
+private fun LogFilterPill(
+    label: String,
+    selected: Boolean,
+    warn: Boolean,
+    onClick: () -> Unit
+) {
+    val activeColor = if (warn) P.err else P.accent
+    val bg = when {
+        selected -> activeColor.copy(alpha = 0.14f)
+        else -> P.panelAlt
+    }
+    val borderColor = when {
+        selected -> activeColor.copy(alpha = 0.45f)
+        else -> P.borderSoft
+    }
+    val textColor = when {
+        selected -> activeColor
+        warn -> P.err.copy(alpha = 0.85f)
+        else -> P.textDim
+    }
+    Text(
+        label,
+        fontSize = 10.5.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        color = textColor,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    )
 }
 
 @Composable

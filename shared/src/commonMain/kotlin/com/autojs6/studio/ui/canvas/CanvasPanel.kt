@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.autojs6.studio.catalog.BlockDef
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.catalog.Friendly
 import com.autojs6.studio.catalog.ParamDef
@@ -367,8 +368,15 @@ private fun BlockCard(
             }
 
             if (def.params.isNotEmpty()) {
-                Spacer(Modifier.height(9.dp))
-                ParamRow(block, def.params, repo, onPick, onCommit, beginner = beginner)
+                Spacer(Modifier.height(8.dp))
+                if (selected) {
+                    ParamRow(block, def.params, repo, onPick, onCommit, beginner = beginner)
+                } else {
+                    val summaryChips = remember(block.params, def.type) { formatBlockSummary(block, def) }
+                    if (summaryChips.isNotEmpty()) {
+                        BlockSummaryRow(summaryChips, accent = accent)
+                    }
+                }
             }
 
             def.slots.forEach { slotDef ->
@@ -749,5 +757,175 @@ private fun CommentParamField(
             modifier = Modifier.fillMaxWidth(),
             onEditingFinished = { repo.endParamEdit() }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BlockSummaryRow(chips: List<String>, accent: Color) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(start = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        chips.forEachIndexed { idx, label ->
+            val primary = idx == 0
+            Text(
+                label,
+                fontSize = 11.sp,
+                fontWeight = if (primary) FontWeight.Medium else FontWeight.Normal,
+                color = if (primary) P.text else P.textDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (primary) accent.copy(alpha = 0.09f) else P.panelAlt)
+                    .border(
+                        1.dp,
+                        if (primary) accent.copy(alpha = 0.24f) else P.borderSoft,
+                        RoundedCornerShape(7.dp)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+internal fun formatDurationMs(ms: Double): String {
+    if (!ms.isFinite() || ms <= 0.0) return "0ms"
+    if (ms < 1000.0) return "${ms.toLong()}ms"
+    val tenths = kotlin.math.round(ms / 100.0).toLong()
+    val whole = tenths / 10
+    val frac = tenths % 10
+    return if (frac == 0L) "${whole}s" else "${whole}.${frac}s"
+}
+
+private fun shortSummaryText(s: String, max: Int = 18): String {
+    val clean = s.replace('\n', ' ').replace('\r', ' ').trim()
+    return if (clean.length > max) clean.take(max - 1) + "…" else clean
+}
+
+private fun selectorByLabel(by: String): String = when (by) {
+    "text" -> "按文字"
+    "desc" -> "按描述"
+    "id" -> "按ID"
+    "textContains" -> "文字包含"
+    "textMatches" -> "文字匹配"
+    "descContains" -> "描述包含"
+    "descMatches" -> "描述匹配"
+    "idMatches" -> "ID匹配"
+    "className" -> "按类名"
+    "classNameMatches" -> "类名匹配"
+    else -> by
+}
+
+private fun paramVal(block: Block, def: BlockDef, key: String): ParamValue =
+    block.params[key]?.takeUnless { it.isBlank() }
+        ?: def.params.firstOrNull { it.key == key }?.default
+        ?: ParamValue.Text("")
+
+private fun selectOptionLabel(def: BlockDef, key: String, raw: String): String =
+    def.params.firstOrNull { it.key == key }?.options?.firstOrNull { it.value == raw }?.label ?: raw
+
+/** 将积木参数转为不懂代码的用户也能看懂的中文人话摘要标签。 */
+internal fun formatBlockSummary(block: Block, def: BlockDef): List<String> {
+    if (def.params.isEmpty()) return emptyList()
+    fun str(key: String) = paramVal(block, def, key).asText().trim()
+    fun num(key: String) = paramVal(block, def, key).asNumber(0.0)
+
+    return when (block.type) {
+        "clickNode" -> buildList {
+            val v = str("value")
+            val expr = str("expr")
+            val by = str("by")
+            val compass = str("compass")
+            if (expr.isNotEmpty() && v.isEmpty()) {
+                add("点自定义控件" + if (compass.isNotEmpty()) " ↑$compass" else "")
+            } else {
+                val target = shortSummaryText(v.ifEmpty { "未填写" })
+                val compassSuffix = if (compass.isNotEmpty()) " ↑$compass" else ""
+                add("点「$target」$compassSuffix")
+                if (by.isNotEmpty() && by != "text") add(selectorByLabel(by))
+            }
+            val timeout = num("timeout")
+            if (timeout > 0 && timeout != 3000.0) add("超时 ${formatDurationMs(timeout)}")
+        }
+        "longClickNode" -> buildList {
+            val v = shortSummaryText(str("value").ifEmpty { "未填写" })
+            add("长按「$v」")
+            val by = str("by")
+            if (by.isNotEmpty() && by != "text") add(selectorByLabel(by))
+        }
+        "setTextNode" -> listOf(
+            "向「${shortSummaryText(str("value").ifEmpty { "输入框" })}」输入「${shortSummaryText(str("text"))}」"
+        )
+        "waitText" -> buildList {
+            add("等「${shortSummaryText(str("value").ifEmpty { "控件" })}」出现")
+            val t = num("timeout")
+            if (t > 0) add("最多 ${formatDurationMs(t)}")
+        }
+        "nodeTextVar" -> listOf("读「${shortSummaryText(str("value"))}」文字 → ${str("var").ifEmpty { "t" }}")
+        "existsVar" -> listOf("查「${shortSummaryText(str("value"))}」是否存在 → ${str("var").ifEmpty { "ok" }}")
+        "scrollNode" -> buildList {
+            add(if (str("dir") == "backward") "向上/后滚动" else "向下/前滚动")
+            val times = num("times").toLong()
+            if (times > 1) add("${times} 次")
+        }
+        "sleep" -> listOf("等 ${formatDurationMs(num("ms"))}")
+        "keepScreenOn" -> listOf("常亮 ${formatDurationMs(num("ms"))}")
+        "vibrate" -> listOf("震动 ${formatDurationMs(num("ms"))}")
+        "coordClick" -> listOf("点坐标 (${num("x").toLong()}, ${num("y").toLong()})")
+        "swipe" -> buildList {
+            add("(${num("x1").toLong()},${num("y1").toLong()}) → (${num("x2").toLong()},${num("y2").toLong()})")
+            val dur = num("dur")
+            if (dur > 0) add("耗时 ${formatDurationMs(dur)}")
+        }
+        "launchPackage" -> buildList {
+            add("打开 ${shortSummaryText(str("pkg"), 22)}")
+            val wait = num("wait")
+            if (wait > 0) add("等 ${formatDurationMs(wait)}")
+        }
+        "killApp" -> listOf("关闭 ${shortSummaryText(str("pkg"), 22)}")
+        "waitForPackage" -> listOf(
+            "等应用 ${shortSummaryText(str("pkg"), 20)}",
+            "最多 ${formatDurationMs(num("timeout"))}"
+        )
+        "openUrl" -> listOf("打开 ${shortSummaryText(str("url"), 24)}")
+        "toast" -> listOf("提示「${shortSummaryText(str("text"))}」")
+        "log" -> listOf("记录「${shortSummaryText(str("text"))}」")
+        "comment" -> listOf(shortSummaryText(str("text").ifEmpty { "备注" }, 30))
+        "forRange" -> listOf("重复 ${num("n").toLong()} 次")
+        "retry" -> listOf("失败重试 ${num("times").toLong()} 次", "间隔 ${formatDurationMs(num("delay"))}")
+        "whileGuard" -> listOf("最多循环 ${num("max").toLong()} 轮")
+        "flowWhenPresent" -> listOf("出现「${shortSummaryText(str("value"))}」时执行")
+        "flowRepeatUntil" -> listOf(
+            "重复直到出现「${shortSummaryText(str("value"))}」",
+            "最多 ${num("max").toLong()} 轮"
+        )
+        "if" -> listOf("条件：${shortSummaryText(str("cond"), 24)}")
+        "varSet", "varAssign" -> listOf("${str("name").ifEmpty { "v" }} = ${shortSummaryText(str("expr"), 20)}")
+        "funcDef", "funcCall" -> listOf("${str("name").ifEmpty { "fn" }}(${shortSummaryText(str("args"), 16)})")
+        "pressKey" -> listOf("按「${selectOptionLabel(def, "key", str("key"))}」键")
+        "ocrSelect" -> listOf("${selectOptionLabel(def, "engine", str("engine"))} → ${str("var").ifEmpty { "ocrTxt" }}")
+        else -> def.params.mapNotNull { param ->
+            val v = paramVal(block, def, param.key)
+            val txt = v.asText().trim()
+            when (param.kind) {
+                ParamKind.CHECKBOX -> if (v.asBool()) param.label else null
+                ParamKind.CODE -> if (txt.isNotEmpty()) "${param.label} · ${txt.lines().size} 行" else null
+                ParamKind.SELECT -> {
+                    val opt = selectOptionLabel(def, param.key, txt)
+                    if (opt.isNotEmpty()) "${param.label}：$opt" else null
+                }
+                ParamKind.NUMBER -> {
+                    val isTime = param.key in setOf("ms", "timeout", "delay", "wait", "dur", "gapMs") ||
+                        param.label.contains("毫秒") || param.label.contains("超时") ||
+                        param.label.contains("时长") || param.label.contains("间隔")
+                    if (isTime) "${param.label} ${formatDurationMs(v.asNumber(0.0))}"
+                    else "${param.label} ${txt}"
+                }
+                else -> if (txt.isNotEmpty()) "${param.label}：${shortSummaryText(txt)}" else null
+            }
+        }.take(3)
     }
 }
