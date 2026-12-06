@@ -238,12 +238,25 @@ fun LayoutBoundsInspector(
                 n.shortClass.lowercase().contains(kw)
         }
     }
-    var searchCursor by remember(searchMatches) { mutableStateOf(0) }
+    var searchCursor by remember(searchMatches) { mutableStateOf(-1) }
 
     var hitStack by remember(nodes, screenshotBase64, onlyLocatable) { mutableStateOf<List<LayoutNode>>(emptyList()) }
     var selected by remember(nodes, screenshotBase64, onlyLocatable) { mutableStateOf<LayoutNode?>(null) }
     // 手动覆盖弹窗上下停靠位置（切换选中节点后自动还原为智能避让）
     var manualDockTop by remember(selected) { mutableStateOf<Boolean?>(null) }
+
+    fun jumpSearchMatch(delta: Int) {
+        if (searchMatches.isEmpty()) return
+        val next = if (searchCursor !in searchMatches.indices) {
+            if (delta >= 0) 0 else searchMatches.lastIndex
+        } else {
+            ((searchCursor + delta) % searchMatches.size + searchMatches.size) % searchMatches.size
+        }
+        searchCursor = next
+        val target = searchMatches[next]
+        selected = target
+        hitStack = listOf(target)
+    }
 
     fun selectParentOf(cur: LayoutNode) {
         val pIdx = cur.parentIndex
@@ -269,29 +282,35 @@ fun LayoutBoundsInspector(
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (searchOpen) {
                     com.autojs6.studio.ui.fields.InlineField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = "搜画布节点 text / desc / id…",
+                        placeholder = "搜 text / desc / id…",
                         modifier = Modifier.weight(1f)
                     )
+                    if (searchQuery.isNotEmpty()) {
+                        CompactChipButton("清空") { searchQuery = "" }
+                    }
                     if (searchMatches.isNotEmpty()) {
-                        SmallButton("${searchCursor % searchMatches.size + 1}/${searchMatches.size} 跳选", primary = true) {
-                            val target = searchMatches[searchCursor % searchMatches.size]
-                            searchCursor = (searchCursor + 1) % searchMatches.size
-                            selected = target
-                            hitStack = listOf(target)
-                        }
+                        val shown = if (searchCursor in searchMatches.indices) searchCursor + 1 else 0
+                        CompactChipButton("‹") { jumpSearchMatch(-1) }
+                        Text(
+                            "$shown/${searchMatches.size}",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = P.textDim
+                        )
+                        CompactChipButton("›", primary = true) { jumpSearchMatch(1) }
                     } else if (searchQuery.isNotBlank()) {
                         Text("0 命中", fontSize = 10.sp, color = P.warn)
                     }
-                    SmallButton("收起") { searchOpen = false; searchQuery = "" }
+                    CompactChipButton("收起") { searchOpen = false; searchQuery = "" }
                 }
                 if (hiddenBoundsKeys.isNotEmpty()) {
-                    SmallButton("恢复隐藏(${hiddenBoundsKeys.size})") { hiddenBoundsKeys = emptySet() }
+                    CompactChipButton("恢复(${hiddenBoundsKeys.size})") { hiddenBoundsKeys = emptySet() }
                 }
             }
         }
@@ -723,14 +742,15 @@ private fun SelectedNodeCard(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(7.dp))
                 .background(P.codeBg)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            val fieldMaxLines = if (compact) 1 else 2
             if (sel.text.isNotBlank()) {
-                Text("text: \"${sel.text}\"", fontSize = 10.5.sp, color = P.text, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("text: \"${sel.text}\"", fontSize = 10.5.sp, color = P.text, fontFamily = FontFamily.Monospace, maxLines = fieldMaxLines, overflow = TextOverflow.Ellipsis)
             }
             if (sel.desc.isNotBlank()) {
-                Text("desc: \"${sel.desc}\"", fontSize = 10.5.sp, color = P.text, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("desc: \"${sel.desc}\"", fontSize = 10.5.sp, color = P.text, fontFamily = FontFamily.Monospace, maxLines = fieldMaxLines, overflow = TextOverflow.Ellipsis)
             }
             if (sel.compassPath.isNotEmpty()) {
                 Text("compass: \"${sel.compassPath}\"（向上寻父点击）", fontSize = 10.sp, color = P.accent, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -751,7 +771,7 @@ private fun SelectedNodeCard(
         if (proposals.isNotEmpty()) {
             val best = proposals.first()
             Text(
-                "推荐定位：${best.title}" + if (best.uniqueOnScreen) "（唯一）" else "（多处匹配）",
+                "推荐：${best.title}" + if (best.uniqueOnScreen) "（唯一）" else "（多处）",
                 fontSize = 10.sp,
                 color = if (best.uniqueOnScreen) P.ok else P.warn,
                 maxLines = 1,
@@ -769,6 +789,7 @@ private fun SelectedNodeCard(
             )
         }
 
+        // 主操作行：最高频操作置顶突出
         @OptIn(ExperimentalLayoutApi::class)
         FlowRow(
             Modifier.fillMaxWidth(),
@@ -777,28 +798,73 @@ private fun SelectedNodeCard(
         ) {
             val clickLabel = when {
                 busy -> "执行中…"
-                sel.isVisualOnly -> "按坐标点击并记步"
+                sel.isVisualOnly -> "坐标点击记步"
                 else -> "点击并记步"
             }
             SmallButton(clickLabel, primary = true, enabled = !busy) { onClickNode() }
             SmallButton(if (sel.isVisualOnly) "复制定位" else "复制选择器") { onCopySelector() }
-            val kProposal = proposals.firstOrNull { it.compass == "k" }
-            if (kProposal != null && onCopyCode != null) {
-                SmallButton("复制抗改版(k)") { onCopyCode(kProposal.code, "抗改版 compass(\"k\") 代码") }
-            }
-            val pickupProposal = proposals.firstOrNull { it.pickupCode.isNotBlank() }
-            if (pickupProposal != null && onCopyCode != null) {
-                SmallButton("pickup") { onCopyCode(pickupProposal.pickupCode, "pickup() 选择器") }
-            }
             if (canSelectParent) {
                 SmallButton("父节点 ↑") { onSelectParent() }
             }
-            SmallButton("隐藏同框") { onHideSameBounds() }
-            if (onExplainNode != null && sel.locatable && !sel.isVisualOnly) {
-                SmallButton("排查", enabled = !busy) { onExplainNode() }
-            }
-            SmallButton("刷新", enabled = !busy) { onRefresh() }
         }
+
+        // 紧凑进阶工具行：横向单行收拢，避免手机窄屏弹窗过高
+        val kProposal = proposals.firstOrNull { it.compass == "k" }
+        val pickupProposal = proposals.firstOrNull { it.pickupCode.isNotBlank() }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (kProposal != null && onCopyCode != null) {
+                CompactChipButton("抗改版(k)") { onCopyCode(kProposal.code, "抗改版 compass(\"k\") 代码") }
+            }
+            if (pickupProposal != null && onCopyCode != null) {
+                CompactChipButton("pickup") { onCopyCode(pickupProposal.pickupCode, "pickup() 选择器") }
+            }
+            CompactChipButton("隐藏同框") { onHideSameBounds() }
+            if (onExplainNode != null && sel.locatable && !sel.isVisualOnly) {
+                CompactChipButton("排查", enabled = !busy) { onExplainNode() }
+            }
+            CompactChipButton("刷新", enabled = !busy) { onRefresh() }
+        }
+    }
+}
+
+@Composable
+private fun CompactChipButton(
+    label: String,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        !enabled -> P.panelAlt.copy(alpha = 0.5f)
+        primary -> P.accent
+        else -> P.panelAlt
+    }
+    val fg = when {
+        !enabled -> P.textDim.copy(alpha = 0.5f)
+        primary -> P.onAccent
+        else -> P.textDim
+    }
+    val border = if (primary && enabled) P.accent else P.borderSoft
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = bg,
+        border = BorderStroke(1.dp, border),
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+        )
     }
 }
 

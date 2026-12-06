@@ -32,10 +32,25 @@ data class SelectorProposal(
 object NodeSelectorEngine {
 
     private val WIDGET_PREFIX_RE = Regex("""^android\.widget\.""")
+    private val WHITESPACE_RUN_RE = Regex("""\s+""")
+    private const val LONG_TEXT_THRESHOLD = 36
 
     /** 对齐 AutoJs6 `NodeSelectorSnippets.simplifyClassName`：去掉 `android.widget.` 前缀。 */
     fun simplifyClassName(className: String): String =
         WIDGET_PREFIX_RE.replace(className.trim(), "")
+
+    /** 单行标题预览：折叠换行/制表符，避免卡片标题折行错乱。 */
+    internal fun previewValue(raw: String, maxLen: Int = 12): String {
+        val collapsed = WHITESPACE_RUN_RE.replace(raw, " ").trim()
+        return if (collapsed.length > maxLen) collapsed.take(maxLen) + "…" else collapsed
+    }
+
+    /** 从超长或多行文案中提取稳定的连续片段，供 `textContains` / `descContains` 使用。 */
+    internal fun extractStableSnippet(raw: String, maxLen: Int = 24): String {
+        val lines = raw.split('\r', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+        val chosen = lines.firstOrNull { it.length >= 2 } ?: lines.firstOrNull() ?: raw.trim()
+        return chosen.take(maxLen).trimEnd()
+    }
 
     /** 生成标准 AutoJs6 定位与点击代码（含 `compass` 路径）。 */
     fun buildLocateCode(by: String, value: String, compass: String = ""): String {
@@ -126,9 +141,61 @@ object NodeSelectorEngine {
             val cnt = if (by == "text") (textCounts[raw] ?: 0) else (descCounts[raw] ?: 0)
             val uniq = cnt <= 1
             val cp = target.compassPath
+            val isLongOrMultiline = raw.length > LONG_TEXT_THRESHOLD || raw.contains('\n') || raw.contains('\r')
+            val shortLabel = previewValue(raw, 12)
+
+            if (isLongOrMultiline) {
+                val containsBy = if (by == "desc") "descContains" else "textContains"
+                val snippet = extractStableSnippet(raw)
+                if (snippet.isNotBlank()) {
+                    val snippetCnt = realNodes.count { n ->
+                        val v = if (by == "desc") n.desc else n.text
+                        v.contains(snippet)
+                    }
+                    val snippetUniq = snippetCnt <= 1
+                    val snippetPreview = previewValue(snippet, 12)
+                    if (cp.isNotEmpty()) {
+                        out += SelectorProposal(
+                            title = "${containsBy}(\"$snippetPreview\") ↑$cp",
+                            strategy = "contains+compass_p",
+                            by = containsBy,
+                            value = snippet,
+                            compass = cp,
+                            code = buildLocateCode(containsBy, snippet, cp),
+                            pickupCode = buildPickupCode(target, cp),
+                            uniqueOnScreen = snippetUniq,
+                            score = if (snippetUniq) 96 else 71
+                        )
+                        out += SelectorProposal(
+                            title = "${containsBy}(\"$snippetPreview\") ↑k（抗改版）",
+                            strategy = "contains+compass_k",
+                            by = containsBy,
+                            value = snippet,
+                            compass = "k",
+                            code = buildLocateCode(containsBy, snippet, "k"),
+                            pickupCode = buildPickupCode(target, "k"),
+                            uniqueOnScreen = snippetUniq,
+                            score = if (snippetUniq) 94 else 68
+                        )
+                    } else {
+                        out += SelectorProposal(
+                            title = "${containsBy}(\"$snippetPreview\")",
+                            strategy = "contains",
+                            by = containsBy,
+                            value = snippet,
+                            compass = "",
+                            code = buildLocateCode(containsBy, snippet, ""),
+                            pickupCode = buildPickupCode(target, ""),
+                            uniqueOnScreen = snippetUniq,
+                            score = (if (snippetUniq) 95 else 67) + (if (target.clickable) 2 else 0)
+                        )
+                    }
+                }
+            }
+
             if (cp.isNotEmpty()) {
                 out += SelectorProposal(
-                    title = "${by}(\"${raw.trim().take(12)}\") ↑$cp",
+                    title = "${by}(\"$shortLabel\") ↑$cp",
                     strategy = "self+compass_p",
                     by = by,
                     value = raw,
@@ -136,11 +203,11 @@ object NodeSelectorEngine {
                     code = buildLocateCode(by, raw, cp),
                     pickupCode = buildPickupCode(target, cp),
                     uniqueOnScreen = uniq,
-                    score = if (uniq) 95 else 68
+                    score = if (uniq) (if (isLongOrMultiline) 84 else 95) else 68
                 )
                 // AutoJs6 6.8+ UiObject.compass("k")：自动向上寻最近 clickable=true 祖先，抗 H5 层级微调
                 out += SelectorProposal(
-                    title = "${by}(\"${raw.trim().take(12)}\") ↑k（抗改版）",
+                    title = "${by}(\"$shortLabel\") ↑k（抗改版）",
                     strategy = "self+compass_k",
                     by = by,
                     value = raw,
@@ -148,11 +215,11 @@ object NodeSelectorEngine {
                     code = buildLocateCode(by, raw, "k"),
                     pickupCode = buildPickupCode(target, "k"),
                     uniqueOnScreen = uniq,
-                    score = if (uniq) 93 else 66
+                    score = if (uniq) (if (isLongOrMultiline) 82 else 93) else 66
                 )
             } else {
                 out += SelectorProposal(
-                    title = "${by}(\"${raw.trim().take(12)}\")",
+                    title = "${by}(\"$shortLabel\")",
                     strategy = "self",
                     by = by,
                     value = raw,
@@ -160,7 +227,8 @@ object NodeSelectorEngine {
                     code = buildLocateCode(by, raw, ""),
                     pickupCode = buildPickupCode(target, ""),
                     uniqueOnScreen = uniq,
-                    score = (if (uniq) 94 else 64) + (if (target.clickable) 4 else 0)
+                    score = (if (uniq) (if (isLongOrMultiline) 84 else 94) else 64) +
+                        (if (target.clickable && !isLongOrMultiline) 4 else 0)
                 )
             }
         }
@@ -190,8 +258,9 @@ object NodeSelectorEngine {
                         else -> 0
                     }
                     val cp = if (steps > 0) "p$steps" else "k"
+                    val anchorPreview = previewValue(raw, 10)
                     out += SelectorProposal(
-                        title = "子锚点 $by(\"${raw.trim().take(10)}\") ↑$cp",
+                        title = "子锚点 $by(\"$anchorPreview\") ↑$cp",
                         strategy = "child_anchor",
                         by = by,
                         value = raw,
@@ -203,7 +272,7 @@ object NodeSelectorEngine {
                     )
                     if (cp != "k") {
                         out += SelectorProposal(
-                            title = "子锚点 $by(\"${raw.trim().take(10)}\") ↑k（抗改版）",
+                            title = "子锚点 $by(\"$anchorPreview\") ↑k（抗改版）",
                             strategy = "child_anchor_k",
                             by = by,
                             value = raw,
@@ -226,29 +295,39 @@ object NodeSelectorEngine {
                     n.parentIndex == target.parentIndex &&
                     n.indexInParent >= 0 && n.locatable
             }
-            val uniqueSibling = siblings.firstOrNull { sib ->
-                val cnt = if (sib.selectorBy == "text") (textCounts[sib.rawSelectorValue] ?: 0) else (descCounts[sib.rawSelectorValue] ?: 0)
-                cnt <= 1
-            }
-            if (uniqueSibling != null) {
-                val delta = target.indexInParent - uniqueSibling.indexInParent
-                if (delta != 0) {
-                    val step = if (delta > 0) "s>$delta" else "s<${-delta}"
-                    val fullCompass = if (target.clickable) step else "$step>k"
-                    val by = uniqueSibling.selectorBy
-                    val raw = uniqueSibling.rawSelectorValue
-                    out += SelectorProposal(
-                        title = "兄弟锚点 $by(\"${raw.trim().take(10)}\") → $fullCompass",
-                        strategy = "sibling_compass",
-                        by = by,
-                        value = raw,
-                        compass = fullCompass,
-                        code = buildLocateCode(by, raw, fullCompass),
-                        pickupCode = buildPickupCode(uniqueSibling, fullCompass),
-                        uniqueOnScreen = true,
-                        score = 89
-                    )
+            val rankedSiblings = siblings
+                .filter { sib ->
+                    val cnt = if (sib.selectorBy == "text") (textCounts[sib.rawSelectorValue] ?: 0) else (descCounts[sib.rawSelectorValue] ?: 0)
+                    cnt <= 1
                 }
+                .sortedWith(
+                    compareBy<LayoutNode> { kotlin.math.abs(target.indexInParent - it.indexInParent) }
+                        .thenByDescending { if (it.id.isNotBlank()) 1 else 0 }
+                        .thenBy { it.rawSelectorValue.length }
+                )
+            val seenSiblingCompass = mutableSetOf<String>()
+            var addedSiblings = 0
+            for (uniqueSibling in rankedSiblings) {
+                val delta = target.indexInParent - uniqueSibling.indexInParent
+                if (delta == 0) continue
+                val step = if (delta > 0) "s>$delta" else "s<${-delta}"
+                val fullCompass = if (target.clickable) step else "$step>k"
+                if (!seenSiblingCompass.add(fullCompass)) continue
+                val by = uniqueSibling.selectorBy
+                val raw = uniqueSibling.rawSelectorValue
+                out += SelectorProposal(
+                    title = "兄弟锚点 $by(\"${previewValue(raw, 10)}\") → $fullCompass",
+                    strategy = "sibling_compass",
+                    by = by,
+                    value = raw,
+                    compass = fullCompass,
+                    code = buildLocateCode(by, raw, fullCompass),
+                    pickupCode = buildPickupCode(uniqueSibling, fullCompass),
+                    uniqueOnScreen = true,
+                    score = if (addedSiblings == 0) 89 else 85
+                )
+                addedSiblings++
+                if (addedSiblings >= 2) break
             }
         }
 
