@@ -397,7 +397,7 @@ internal fun StepStageContent(
                     ) {
                         Text(
                             if (state.stepBusy) "正在读取真机截屏与布局范围…"
-                            else "还没有布局数据，点下方按钮立即读取",
+                            else "暂无当前页布局数据，请保持真机亮屏后点「重新识别」",
                             fontSize = 12.sp, color = P.textDim
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -476,7 +476,7 @@ private fun StageTargetApp(state: StudioState) {
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var advancedTargetOpen by remember { mutableStateOf(false) }
-            Text("① 目标 App：从已装应用启动", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+            Text("① 选择目标 App", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.text)
             // 当前目标
             if (state.stepTargetApp.isNotBlank() || state.stepTargetPkg.isNotBlank()) {
                 Row(
@@ -497,6 +497,13 @@ private fun StageTargetApp(state: StudioState) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 SmallButton("从已装应用选", primary = true) { state.loadInstalledApps() }
                 if (state.appsLoading) Text("读取中…", fontSize = 9.5.sp, color = P.textDim)
+            }
+            if (state.installedApps.isEmpty() && state.stepTargetPkg.isBlank() && !state.appsLoading) {
+                Text(
+                    "点「从已装应用选」加载列表，或直接点「下一步」自动识别当前前台 App。",
+                    fontSize = 9.5.sp,
+                    color = P.textDim
+                )
             }
             if (state.installedApps.isNotEmpty()) {
                 InlineField(
@@ -545,7 +552,7 @@ private fun StageTargetApp(state: StudioState) {
                     )
                 }
                 if (state.stepDeepLinks.isNotEmpty()) {
-                    Text("抓到候选（点一下 = 作为「打开深链」积木插入脚本，生成时先直达该页）：", fontSize = 9.sp, color = P.textDim)
+                    Text("点选深链即可插入「打开深链」步骤：", fontSize = 9.sp, color = P.textDim)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -557,7 +564,7 @@ private fun StageTargetApp(state: StudioState) {
                     }
                 } else if (state.stepDeepLinkStatus.isBlank()) {
                     Text(
-                        "先在手机打开目标页、让 ProxyPin 抓到它，再点上面按钮——深链会自动从抓包筛出并作为一步插入脚本。",
+                        "先在真机打开目标页并让 ProxyPin 抓到请求，再点击上方抓取深链。",
                         fontSize = 8.5.sp, color = P.textDim
                     )
                 }
@@ -636,12 +643,12 @@ private fun StageRecognize(state: StudioState) {
                             "已识别 $locatableCount 个可定位节点（$clickableCount 个可点）",
                             fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = P.text
                         )
-                        Text("去「③ 选择节点」点一行 = 真机点击 + 记一步", fontSize = 8.5.sp, color = P.textDim)
+                        Text("去「③ 选择节点」点布局框即可真机点击并记步", fontSize = 8.5.sp, color = P.textDim)
                     }
-                    SmallButton("查看全部节点 →", primary = true) { state.stepperGoToStage(2) }
+                    SmallButton("去选节点 →", primary = true) { state.stepperGoToStage(2) }
                 }
             } else if (!state.stepBusy) {
-                Text("还没有节点：点上面的「界面树识别」读取当前屏幕上的按钮。", fontSize = 9.5.sp, color = P.textDim)
+                Text("点「界面树识别」读取当前真机画面与控件树。", fontSize = 9.5.sp, color = P.textDim)
             }
             // 原始界面树属于高级调试信息。
             if (advancedRecognitionOpen && state.stepLayoutsText.isNotBlank()) {
@@ -705,7 +712,7 @@ private fun LazyListScope.stagePickNodes(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("绿色框为控件范围，直接点任意一格查看并点击", fontSize = 11.sp, color = P.textDim)
+                    Text("点任意布局框查看属性并点击", fontSize = 11.sp, color = P.textDim)
                     TinyToggle("仅可定位", boundsOnlyLocatable, onBoundsOnlyLocatableChange)
                 }
             } else {
@@ -894,7 +901,7 @@ private fun CandidateNodeRow(state: StudioState, row: CandidateRow) {
 private fun StageAddActions(state: StudioState) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "④ 添加动作到脚本（提示：在「3. 选择节点」时也可随时点右上角「+ 动作」浮窗直接插入）",
+            "④ 插入等待、弹窗防护等动作（选节点时也可点右上角「+ 动作」）",
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
             color = P.textDim
@@ -956,8 +963,8 @@ private fun LazyListScope.stageReview(state: StudioState) {
                     )
                     val target = state.stepTargetApp.ifBlank { state.stepTargetPkg }
                     Text(
-                        if (target.isNotBlank()) "目标：$target（生成时自动补齐打开目标 App）"
-                        else "直接选节点时会自动识别当前前台 App 并补齐打开步骤",
+                        if (target.isNotBlank()) "目标：$target · 生成时自动补齐启动步骤"
+                        else "选节点时将自动识别前台 App 并补齐启动步骤",
                         fontSize = 9.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -978,7 +985,20 @@ private fun LazyListScope.stageReview(state: StudioState) {
     }
     if (state.stepEntries.isEmpty()) {
         item(key = "review-empty") {
-            Text("还没录步骤：点顶部「3.选择节点」点框记步，或点右上角「+ 动作」插入等待/护栏动作。", fontSize = 10.sp, color = P.textDim)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(P.panelAlt)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("还没有已录步骤：先去选节点点击，或插入等待/防护动作。", fontSize = 10.5.sp, color = P.textDim)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton("去选节点", primary = true) { state.stepperGoToStage(2) }
+                    SmallButton("+ 插入动作") { state.stepperGoToStage(3) }
+                }
+            }
         }
     } else {
         itemsIndexed(state.stepEntries, key = { index, _ -> "step-entry-$index" }) { index, entry ->
@@ -987,7 +1007,7 @@ private fun LazyListScope.stageReview(state: StudioState) {
     }
     item(key = "review-note") {
         Text(
-            "点「✨ 生成脚本」先打开代码预览：可「保存为新 JS」（不改当前工程），或确认后「替换当前工程」。",
+            "点「✨ 生成脚本」预览代码，可另存为新 JS 或替换当前工程。",
             fontSize = 9.sp, color = P.textDim
         )
     }
