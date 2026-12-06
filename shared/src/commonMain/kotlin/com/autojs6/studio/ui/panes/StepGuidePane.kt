@@ -5,6 +5,7 @@ package com.autojs6.studio.ui.panes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -321,10 +323,12 @@ internal fun StepStageContent(
                     }
                 }
             } else {
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!immersiveBounds) {
                         SectionTabs(
@@ -340,8 +344,7 @@ internal fun StepStageContent(
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = P.panelAlt,
-                            border = BorderStroke(1.dp, P.borderSoft),
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            border = BorderStroke(1.dp, P.borderSoft)
                         ) {
                             Text(
                                 "${boundsSource.size} 框",
@@ -354,9 +357,7 @@ internal fun StepStageContent(
                             )
                         }
                     }
-                    Box(Modifier.align(Alignment.CenterVertically)) {
-                        TinyToggle("仅可定位", boundsOnlyLocatable) { boundsOnlyLocatable = it }
-                    }
+                    TinyToggle("仅可定位", boundsOnlyLocatable) { boundsOnlyLocatable = it }
                     if (onOpenActionOverlay != null) {
                         SmallButton("+动作") { onOpenActionOverlay() }
                     }
@@ -420,6 +421,11 @@ internal fun StepStageContent(
                     onClickNode = { node ->
                         val dup = node.locatable && state.stepLayoutNodes.count { it.rawSelectorValue == node.rawSelectorValue } > 1
                         state.stepperClickLayoutNode(node, usePoint = dup)
+                    },
+                    onClickProposal = { node, proposal ->
+                        val dup = !proposal.uniqueOnScreen ||
+                            (node.locatable && state.stepLayoutNodes.count { it.rawSelectorValue == node.rawSelectorValue } > 1)
+                        state.stepperClickLayoutNode(node, usePoint = dup, proposal = proposal)
                     },
                     onCopySelector = { node -> state.stepperCopyNodeSelector(node) },
                     onRefresh = { state.stepperRefreshBoundsShot() },
@@ -757,6 +763,11 @@ private fun LazyListScope.stagePickNodes(
                         // 同文案多个节点时用坐标点当前这一格，避免误点第一个
                         val dup = node.locatable && state.stepLayoutNodes.count { it.rawSelectorValue == node.rawSelectorValue } > 1
                         state.stepperClickLayoutNode(node, usePoint = dup)
+                    },
+                    onClickProposal = { node, proposal ->
+                        val dup = !proposal.uniqueOnScreen ||
+                            (node.locatable && state.stepLayoutNodes.count { it.rawSelectorValue == node.rawSelectorValue } > 1)
+                        state.stepperClickLayoutNode(node, usePoint = dup, proposal = proposal)
                     },
                     onCopySelector = { node -> state.stepperCopyNodeSelector(node) },
                     onRefresh = { state.stepperRefreshBoundsShot() },

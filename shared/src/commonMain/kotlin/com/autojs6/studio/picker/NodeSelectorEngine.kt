@@ -26,14 +26,22 @@ data class SelectorProposal(
     val code: String,
     val pickupCode: String = "",
     val uniqueOnScreen: Boolean = true,
-    val score: Int = 80
+    val score: Int = 80,
+    val description: String = ""
 )
 
 object NodeSelectorEngine {
 
     private val WIDGET_PREFIX_RE = Regex("""^android\.widget\.""")
     private val WHITESPACE_RUN_RE = Regex("""\s+""")
+    private val VOLATILE_COUNTER_RE = Regex("""^\d+(?:\s*[s秒%]|:\d+|/\d+)?$""", RegexOption.IGNORE_CASE)
     private const val LONG_TEXT_THRESHOLD = 36
+
+    /** 判断文本是否为易变的纯数字/倒计时（如 "15s"、"00:12"），选子锚点时应让位给稳定中文文案。 */
+    internal fun isVolatileCounterText(raw: String): Boolean {
+        val trimmed = raw.trim()
+        return trimmed.isNotEmpty() && VOLATILE_COUNTER_RE.matches(trimmed)
+    }
 
     /** 对齐 AutoJs6 `NodeSelectorSnippets.simplifyClassName`：去掉 `android.widget.` 前缀。 */
     fun simplifyClassName(className: String): String =
@@ -106,7 +114,8 @@ object NodeSelectorEngine {
                     value = label,
                     code = code,
                     uniqueOnScreen = true,
-                    score = 65
+                    score = 65,
+                    description = if (target.isOcrOnly) "识别屏幕文字「${label.take(12)}」并点击中心" else "直接点击屏幕固定坐标 (${target.centerX}, ${target.centerY})"
                 )
             )
         }
@@ -131,7 +140,8 @@ object NodeSelectorEngine {
                 code = buildLocateCode("id", target.id, cp),
                 pickupCode = buildPickupCode(target, cp),
                 uniqueOnScreen = uniq,
-                score = (if (uniq) 96 else 72) + (if (target.clickable) 4 else 0)
+                score = (if (uniq) 96 else 72) + (if (target.clickable) 4 else 0),
+                description = if (cp.isNotEmpty()) "通过控件 ID 向上 $cp 级找可点容器" else "通过控件 ID 精准定位${if (uniq) "（屏幕唯一）" else "（屏幕有多处）"}"
             )
         }
 
@@ -164,7 +174,8 @@ object NodeSelectorEngine {
                             code = buildLocateCode(containsBy, snippet, cp),
                             pickupCode = buildPickupCode(target, cp),
                             uniqueOnScreen = snippetUniq,
-                            score = if (snippetUniq) 96 else 71
+                            score = if (snippetUniq) 96 else 71,
+                            description = "截取片段「$snippetPreview」模糊匹配，向上 $cp 级找可点容器"
                         )
                         out += SelectorProposal(
                             title = "${containsBy}(\"$snippetPreview\") ↑k（抗改版）",
@@ -175,7 +186,8 @@ object NodeSelectorEngine {
                             code = buildLocateCode(containsBy, snippet, "k"),
                             pickupCode = buildPickupCode(target, "k"),
                             uniqueOnScreen = snippetUniq,
-                            score = if (snippetUniq) 94 else 68
+                            score = if (snippetUniq) 94 else 68,
+                            description = "抗改版·自动找可点父层（截取稳定文案片段匹配）"
                         )
                     } else {
                         out += SelectorProposal(
@@ -187,7 +199,8 @@ object NodeSelectorEngine {
                             code = buildLocateCode(containsBy, snippet, ""),
                             pickupCode = buildPickupCode(target, ""),
                             uniqueOnScreen = snippetUniq,
-                            score = (if (snippetUniq) 95 else 67) + (if (target.clickable) 2 else 0)
+                            score = (if (snippetUniq) 95 else 67) + (if (target.clickable) 2 else 0),
+                            description = "截取稳定文案片段「$snippetPreview」模糊匹配并直接点击"
                         )
                     }
                 }
@@ -203,7 +216,8 @@ object NodeSelectorEngine {
                     code = buildLocateCode(by, raw, cp),
                     pickupCode = buildPickupCode(target, cp),
                     uniqueOnScreen = uniq,
-                    score = if (uniq) (if (isLongOrMultiline) 84 else 95) else 68
+                    score = if (uniq) (if (isLongOrMultiline) 84 else 95) else 68,
+                    description = "精确匹配「$shortLabel」并向上 $cp 级找可点容器${if (uniq) "（屏幕唯一）" else "（屏幕有多处）"}"
                 )
                 // AutoJs6 6.8+ UiObject.compass("k")：自动向上寻最近 clickable=true 祖先，抗 H5 层级微调
                 out += SelectorProposal(
@@ -215,7 +229,8 @@ object NodeSelectorEngine {
                     code = buildLocateCode(by, raw, "k"),
                     pickupCode = buildPickupCode(target, "k"),
                     uniqueOnScreen = uniq,
-                    score = if (uniq) (if (isLongOrMultiline) 82 else 93) else 66
+                    score = if (uniq) (if (isLongOrMultiline) 82 else 93) else 66,
+                    description = "抗改版·自动找可点父层（页面微调层级也能点中）"
                 )
             } else {
                 out += SelectorProposal(
@@ -228,13 +243,14 @@ object NodeSelectorEngine {
                     pickupCode = buildPickupCode(target, ""),
                     uniqueOnScreen = uniq,
                     score = (if (uniq) (if (isLongOrMultiline) 84 else 94) else 64) +
-                        (if (target.clickable && !isLongOrMultiline) 4 else 0)
+                        (if (target.clickable && !isLongOrMultiline) 4 else 0),
+                    description = "精确匹配自身文案「$shortLabel」并直接点击${if (uniq) "（屏幕唯一）" else "（屏幕有多处）"}"
                 )
             }
         }
 
-        // 2. 无文案可点击容器（如电商 H5 卡片 View）→ 提取容器内部唯一子锚点 + compass("pN") / compass("k")
-        if (!target.locatable && target.clickable && target.hasValidBounds) {
+        // 2. 无文案可点击容器（如电商 H5 卡片 / 悬浮球 View）→ 提取容器内部多个有区分度的子锚点 + compass("pN") / compass("k")
+        if (!target.locatable && (target.clickable || target.compassPath.isNotEmpty()) && target.hasValidBounds) {
             val innerLocatables = realNodes.filter { n ->
                 n !== target && n.locatable && n.hasValidBounds &&
                     n.left >= target.left - 4 && n.top >= target.top - 4 &&
@@ -245,10 +261,15 @@ object NodeSelectorEngine {
                     compareByDescending<LayoutNode> {
                         val c = if (it.selectorBy == "text") (textCounts[it.rawSelectorValue] ?: 0) else (descCounts[it.rawSelectorValue] ?: 0)
                         if (c <= 1) 1 else 0
-                    }.thenBy { if (it.clickableAncestorSteps > 0) it.clickableAncestorSteps else 99 }
+                    }
+                        .thenBy { if (isVolatileCounterText(it.rawSelectorValue)) 1 else 0 }
+                        .thenBy { if (it.clickableAncestorSteps > 0) it.clickableAncestorSteps else 99 }
+                        .thenByDescending { if (it.id.isNotBlank()) 1 else 0 }
+                        .thenBy { it.rawSelectorValue.length }
                 )
+                .distinctBy { it.selectorBy to it.rawSelectorValue }
                 .take(3)
-                .forEach { anchor ->
+                .forEachIndexed { idx, anchor ->
                     val by = anchor.selectorBy
                     val raw = anchor.rawSelectorValue
                     val uniq = (if (by == "text") textCounts[raw] else descCounts[raw])?.let { it <= 1 } ?: true
@@ -259,6 +280,7 @@ object NodeSelectorEngine {
                     }
                     val cp = if (steps > 0) "p$steps" else "k"
                     val anchorPreview = previewValue(raw, 10)
+                    val baseScore = (if (uniq) 94 else 72) - idx * 3
                     out += SelectorProposal(
                         title = "子锚点 $by(\"$anchorPreview\") ↑$cp",
                         strategy = "child_anchor",
@@ -268,7 +290,12 @@ object NodeSelectorEngine {
                         code = buildLocateCode(by, raw, cp),
                         pickupCode = buildPickupCode(anchor, cp),
                         uniqueOnScreen = uniq,
-                        score = if (uniq) 92 else 70
+                        score = baseScore,
+                        description = if (cp == "k") {
+                            "抗改版·自动找可点父层（借用内部「$anchorPreview」）"
+                        } else {
+                            "借用内部「$anchorPreview」向上 $cp 级定位当前容器${if (uniq) "（屏幕唯一）" else "（屏幕有多处）"}"
+                        }
                     )
                     if (cp != "k") {
                         out += SelectorProposal(
@@ -280,7 +307,8 @@ object NodeSelectorEngine {
                             code = buildLocateCode(by, raw, "k"),
                             pickupCode = buildPickupCode(anchor, "k"),
                             uniqueOnScreen = uniq,
-                            score = if (uniq) 90 else 68
+                            score = baseScore - 1,
+                            description = "抗改版·自动找可点父层（借用内部「$anchorPreview」，不易随改版失效）"
                         )
                     }
                 }
@@ -315,8 +343,9 @@ object NodeSelectorEngine {
                 if (!seenSiblingCompass.add(fullCompass)) continue
                 val by = uniqueSibling.selectorBy
                 val raw = uniqueSibling.rawSelectorValue
+                val anchorPreview = previewValue(raw, 10)
                 out += SelectorProposal(
-                    title = "兄弟锚点 $by(\"${previewValue(raw, 10)}\") → $fullCompass",
+                    title = "兄弟锚点 $by(\"$anchorPreview\") → $fullCompass",
                     strategy = "sibling_compass",
                     by = by,
                     value = raw,
@@ -324,7 +353,8 @@ object NodeSelectorEngine {
                     code = buildLocateCode(by, raw, fullCompass),
                     pickupCode = buildPickupCode(uniqueSibling, fullCompass),
                     uniqueOnScreen = true,
-                    score = if (addedSiblings == 0) 89 else 85
+                    score = if (addedSiblings == 0) 89 else 85,
+                    description = "借用旁边唯一控件「$anchorPreview」横向偏移 $fullCompass 定位"
                 )
                 addedSiblings++
                 if (addedSiblings >= 2) break
@@ -362,7 +392,8 @@ object NodeSelectorEngine {
                     code = code,
                     pickupCode = buildPickupCode(target, cp),
                     uniqueOnScreen = comboCount <= 1,
-                    score = if (comboCount <= 1) 86 else 60
+                    score = if (comboCount <= 1) 86 else 60,
+                    description = "同时限定文案与控件类型 $simpleCls，减少重名误点"
                 )
             }
         }
@@ -376,13 +407,15 @@ object NodeSelectorEngine {
                 value = "",
                 code = "click(${target.centerX}, ${target.centerY});",
                 uniqueOnScreen = true,
-                score = 40
+                score = 40,
+                description = "无可用文案或锚点，退化为固定屏幕坐标点击"
             )
         }
 
         return out
             .distinctBy { listOf(it.by, it.value, it.compass, it.strategy) }
             .sortedByDescending { it.score }
+            .take(6)
     }
 
     /**

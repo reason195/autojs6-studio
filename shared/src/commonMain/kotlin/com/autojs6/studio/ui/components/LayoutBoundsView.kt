@@ -58,6 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.autojs6.studio.picker.NodeSelectorEngine
+import com.autojs6.studio.picker.SelectorProposal
 import com.autojs6.studio.ui.LayoutNode
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.image.decodeBase64ToImage
@@ -205,7 +207,8 @@ fun LayoutBoundsInspector(
     modifier: Modifier = Modifier,
     explainText: String = "",
     onExplainNode: ((LayoutNode) -> Unit)? = null,
-    onCopyCode: ((String, String) -> Unit)? = null
+    onCopyCode: ((String, String) -> Unit)? = null,
+    onClickProposal: ((LayoutNode, SelectorProposal) -> Unit)? = null
 ) {
     val dw = screenWidth.coerceAtLeast(320)
     val dh = screenHeight.coerceAtLeast(480)
@@ -277,41 +280,36 @@ fun LayoutBoundsInspector(
     val bitmap = rememberDecodedImage(screenshotBase64)
 
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        // AutoJs6 同款轻量搜索与遮挡恢复条
-        if (searchOpen || hiddenBoundsKeys.isNotEmpty()) {
+        // AutoJs6 同款轻量搜索条（恢复遮挡按钮已移至画布底部胶囊区与工具条，保持顶栏紧凑单行）
+        if (searchOpen) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (searchOpen) {
-                    com.autojs6.studio.ui.fields.InlineField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = "搜 text / desc / id…",
-                        modifier = Modifier.weight(1f)
+                com.autojs6.studio.ui.fields.InlineField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "搜 text / desc / id…",
+                    modifier = Modifier.weight(1f)
+                )
+                if (searchQuery.isNotEmpty()) {
+                    CompactChipButton("清空") { searchQuery = "" }
+                }
+                if (searchMatches.isNotEmpty()) {
+                    val shown = if (searchCursor in searchMatches.indices) searchCursor + 1 else 0
+                    CompactChipButton("‹") { jumpSearchMatch(-1) }
+                    Text(
+                        "$shown/${searchMatches.size}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = P.textDim
                     )
-                    if (searchQuery.isNotEmpty()) {
-                        CompactChipButton("清空") { searchQuery = "" }
-                    }
-                    if (searchMatches.isNotEmpty()) {
-                        val shown = if (searchCursor in searchMatches.indices) searchCursor + 1 else 0
-                        CompactChipButton("‹") { jumpSearchMatch(-1) }
-                        Text(
-                            "$shown/${searchMatches.size}",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = P.textDim
-                        )
-                        CompactChipButton("›", primary = true) { jumpSearchMatch(1) }
-                    } else if (searchQuery.isNotBlank()) {
-                        Text("0 命中", fontSize = 10.sp, color = P.warn)
-                    }
-                    CompactChipButton("收起") { searchOpen = false; searchQuery = "" }
+                    CompactChipButton("›", primary = true) { jumpSearchMatch(1) }
+                } else if (searchQuery.isNotBlank()) {
+                    Text("0 命中", fontSize = 10.sp, color = P.warn)
                 }
-                if (hiddenBoundsKeys.isNotEmpty()) {
-                    CompactChipButton("恢复(${hiddenBoundsKeys.size})") { hiddenBoundsKeys = emptySet() }
-                }
+                CompactChipButton("收起") { searchOpen = false; searchQuery = "" }
             }
         }
 
@@ -350,14 +348,21 @@ fun LayoutBoundsInspector(
                             StudioCard {
                                 Text("点击左侧任意绿框选中控件", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
                                 Text(
-                                    "当前共 ${drawnNodes.size} 个布局框。\n点击后可查看完整 text / desc / compass(\"pN\"/\"k\") / 兄弟锚点，支持「父节点 ↑」逐级上爬与「隐藏同框」穿透遮挡。",
+                                    "当前共 ${drawnNodes.size} 个布局框。\n点击后可点选多种推荐锚点（如子锚点 ↑pN / 抗改版自动找可点父层 / 兄弟锚点），支持「父节点 ↑」逐级上爬与「隐藏遮挡层」穿透遮挡。",
                                     fontSize = 11.5.sp,
                                     color = P.textDim,
                                     lineHeight = 18.sp
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     SmallButton(if (busy) "刷新中…" else "刷新截屏与布局", primary = true, enabled = !busy) { onRefresh() }
                                     SmallButton("搜框") { searchOpen = !searchOpen }
+                                    if (hiddenBoundsKeys.isNotEmpty()) {
+                                        SmallButton("恢复(${hiddenBoundsKeys.size})") { hiddenBoundsKeys = emptySet() }
+                                    }
                                 }
                             }
                         } else {
@@ -368,11 +373,14 @@ fun LayoutBoundsInspector(
                                 busy = busy,
                                 explainText = explainText,
                                 canSelectParent = sel.parentIndex in nodes.indices,
+                                hiddenBoundsCount = hiddenBoundsKeys.size,
                                 onSelect = { selected = it },
                                 onSelectParent = { selectParentOf(sel) },
                                 onHideSameBounds = { hideSameBoundsOf(sel) },
+                                onRestoreHiddenBounds = { hiddenBoundsKeys = emptySet() },
                                 onDismiss = { selected = null },
                                 onClickNode = { onClickNode(sel) },
+                                onClickProposal = onClickProposal?.let { fn -> { proposal -> fn(sel, proposal) } },
                                 onCopySelector = { onCopySelector(sel) },
                                 onCopyCode = onCopyCode,
                                 onExplainNode = onExplainNode?.let { fn -> { fn(sel) } },
@@ -430,6 +438,21 @@ fun LayoutBoundsInspector(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
+                            if (hiddenBoundsKeys.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xCC0F766E),
+                                    modifier = Modifier.clickable { hiddenBoundsKeys = emptySet() }
+                                ) {
+                                    Text(
+                                        "恢复(${hiddenBoundsKeys.size})",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
                     } else {
                         val dockTop = manualDockTop ?: shouldDockNodeCardAtTop(sel, dh)
@@ -450,13 +473,16 @@ fun LayoutBoundsInspector(
                                 compact = true,
                                 explainText = explainText,
                                 canSelectParent = sel.parentIndex in nodes.indices,
+                                hiddenBoundsCount = hiddenBoundsKeys.size,
                                 dockedAtTop = dockTop,
                                 onToggleDockPosition = { manualDockTop = !dockTop },
                                 onSelect = { selected = it },
                                 onSelectParent = { selectParentOf(sel) },
                                 onHideSameBounds = { hideSameBoundsOf(sel) },
+                                onRestoreHiddenBounds = { hiddenBoundsKeys = emptySet() },
                                 onDismiss = { selected = null },
                                 onClickNode = { onClickNode(sel) },
+                                onClickProposal = onClickProposal?.let { fn -> { proposal -> fn(sel, proposal) } },
                                 onCopySelector = { onCopySelector(sel) },
                                 onCopyCode = onCopyCode,
                                 onExplainNode = onExplainNode?.let { fn -> { fn(sel) } },
@@ -597,21 +623,26 @@ private fun SelectedNodeCard(
     compact: Boolean = false,
     explainText: String = "",
     canSelectParent: Boolean = false,
+    hiddenBoundsCount: Int = 0,
     dockedAtTop: Boolean = false,
     onToggleDockPosition: (() -> Unit)? = null,
     onSelect: (LayoutNode) -> Unit,
     onSelectParent: () -> Unit = {},
     onHideSameBounds: () -> Unit = {},
+    onRestoreHiddenBounds: () -> Unit = {},
     onDismiss: () -> Unit,
     onClickNode: () -> Unit,
+    onClickProposal: ((SelectorProposal) -> Unit)? = null,
     onCopySelector: () -> Unit,
     onCopyCode: ((String, String) -> Unit)? = null,
     onExplainNode: (() -> Unit)? = null,
     onRefresh: () -> Unit
 ) {
     val proposals = remember(sel, allNodes) {
-        com.autojs6.studio.picker.NodeSelectorEngine.propose(sel, allNodes)
+        NodeSelectorEngine.propose(sel, allNodes)
     }
+    var selectedProposalIndex by remember(sel, proposals) { mutableStateOf(0) }
+    val selectedProposal = proposals.getOrNull(selectedProposalIndex) ?: proposals.firstOrNull()
     StudioCard(
         accentBorder = P.accent.copy(alpha = 0.5f),
         contentPadding = PaddingValues(if (compact) 10.dp else 14.dp)
@@ -769,14 +800,62 @@ private fun SelectedNodeCard(
         }
 
         if (proposals.isNotEmpty()) {
-            val best = proposals.first()
-            Text(
-                "推荐：${best.title}" + if (best.uniqueOnScreen) "（唯一）" else "（多处）",
-                fontSize = 10.sp,
-                color = if (best.uniqueOnScreen) P.ok else P.warn,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    if (proposals.size > 1) "点选推荐锚点（已选将用于记步和复制）：" else "当前定位方案：",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = P.textDim
+                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    proposals.forEachIndexed { index, proposal ->
+                        val active = index == selectedProposalIndex
+                        val borderColor = when {
+                            active -> P.accent
+                            proposal.uniqueOnScreen -> P.ok.copy(alpha = 0.45f)
+                            else -> P.warn.copy(alpha = 0.45f)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (active) P.accent else P.panelAlt,
+                            border = BorderStroke(1.dp, borderColor),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { selectedProposalIndex = index }
+                        ) {
+                            Text(
+                                text = "${if (active) "✓ " else ""}${proposal.title}",
+                                fontSize = 10.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) P.onAccent else P.text,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                selectedProposal?.let { sp ->
+                    val note = sp.description.ifBlank {
+                        if (sp.uniqueOnScreen) "当前屏幕唯一，可直接用于记步和复制" else "当前屏幕有多处匹配，记步时将精准点击当前位置"
+                    }
+                    Text(
+                        note,
+                        fontSize = 10.sp,
+                        color = if (sp.uniqueOnScreen) P.ok else P.warn,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         if (explainText.isNotBlank()) {
@@ -801,16 +880,30 @@ private fun SelectedNodeCard(
                 sel.isVisualOnly -> "坐标点击记步"
                 else -> "点击并记步"
             }
-            SmallButton(clickLabel, primary = true, enabled = !busy) { onClickNode() }
-            SmallButton(if (sel.isVisualOnly) "复制定位" else "复制选择器") { onCopySelector() }
+            SmallButton(clickLabel, primary = true, enabled = !busy) {
+                val sp = selectedProposal
+                if (sp != null && onClickProposal != null) {
+                    onClickProposal(sp)
+                } else {
+                    onClickNode()
+                }
+            }
+            SmallButton(if (sel.isVisualOnly) "复制定位" else "复制选择器") {
+                val sp = selectedProposal
+                if (sp != null && sp.code.isNotBlank() && onCopyCode != null) {
+                    onCopyCode(sp.code, "「${sp.title}」定位代码")
+                } else {
+                    onCopySelector()
+                }
+            }
             if (canSelectParent) {
                 SmallButton("父节点 ↑") { onSelectParent() }
             }
         }
 
-        // 紧凑进阶工具行：横向单行收拢，避免手机窄屏弹窗过高
-        val kProposal = proposals.firstOrNull { it.compass == "k" }
-        val pickupProposal = proposals.firstOrNull { it.pickupCode.isNotBlank() }
+        // 紧凑进阶工具行：横向单行收拢，采用大白话按钮名称
+        val pickupCode = selectedProposal?.pickupCode?.takeIf { it.isNotBlank() }
+            ?: proposals.firstOrNull { it.pickupCode.isNotBlank() }?.pickupCode
         Row(
             Modifier
                 .fillMaxWidth()
@@ -818,15 +911,17 @@ private fun SelectedNodeCard(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (kProposal != null && onCopyCode != null) {
-                CompactChipButton("抗改版(k)") { onCopyCode(kProposal.code, "抗改版 compass(\"k\") 代码") }
+            if (!pickupCode.isNullOrBlank() && onCopyCode != null) {
+                CompactChipButton("对象选择器(pickup)") {
+                    onCopyCode(pickupCode, "对象选择器 pickup() 代码（适合写 JS 脚本）")
+                }
             }
-            if (pickupProposal != null && onCopyCode != null) {
-                CompactChipButton("pickup") { onCopyCode(pickupProposal.pickupCode, "pickup() 选择器") }
+            CompactChipButton("隐藏遮挡层") { onHideSameBounds() }
+            if (hiddenBoundsCount > 0) {
+                CompactChipButton("恢复($hiddenBoundsCount)", primary = true) { onRestoreHiddenBounds() }
             }
-            CompactChipButton("隐藏同框") { onHideSameBounds() }
             if (onExplainNode != null && sel.locatable && !sel.isVisualOnly) {
-                CompactChipButton("排查", enabled = !busy) { onExplainNode() }
+                CompactChipButton("排查命中", enabled = !busy) { onExplainNode() }
             }
             CompactChipButton("刷新", enabled = !busy) { onRefresh() }
         }
