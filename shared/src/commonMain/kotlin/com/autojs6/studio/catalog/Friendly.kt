@@ -91,6 +91,11 @@ object Friendly {
         "kitWaitFor" to "只等待真正在屏幕可见区域内的控件出现（忽略屏幕外控件）",
         "kitClick" to "按控件正中心安全点击，自动避开屏幕底部误触区与隐藏控件",
         "kitWaitCountdown" to "自动等待页面倒计时归零，并多留 2 秒余量再返回，防止浏览时长不够",
+        "kitSwipeUp" to "用护栏引擎把列表上滑一屏，自动清空控件缓存，避免紧接查找读到滑屏前旧画面",
+        "kitSwipe" to "用护栏引擎按坐标滑动屏幕并立即刷新控件缓存",
+        "kitBack" to "用护栏引擎按返回键并清空缓存，可选自动关闭「确定离开/残忍离开」挽留弹窗",
+        "kitBackToBean" to "自动从浏览/视频/商品落地页退回活动任务页，自动处理挽留弹窗和跨 App 切回",
+        "kitTaskLoop" to "动态扫描当前屏幕的通用任务与领奖按钮，自动读浏览时长、等倒计时返回并滑屏续做",
         "kitFinish" to "汇总本次执行结果：只有标记为未完成的任务才会提示警告",
 
         // 点击和输入
@@ -253,6 +258,22 @@ object Friendly {
         "kitWaitCountdown" to mapOf(
             "minDwellSec" to "如果页面没显示倒计时数字，保底停留几秒",
             "graceSec" to "倒计时归零后再多等几秒，防止时长不足"
+        ),
+        "kitSwipe" to mapOf(
+            "x1" to "起点横向位置",
+            "y1" to "起点纵向位置",
+            "x2" to "终点横向位置",
+            "y2" to "终点纵向位置",
+            "dur" to "滑动耗时（毫秒）"
+        ),
+        "kitBack" to mapOf("dismissLeave" to "勾选后返回时会自动点掉「确定离开/残忍离开」等挽留弹窗"),
+        "kitBackToBean" to mapOf("tries" to "最多连续尝试返回几次（默认 4 次）"),
+        "kitTaskLoop" to mapOf(
+            "taskButtons" to "用逗号分隔的通用任务按钮文案，如 去完成,去浏览,逛一逛",
+            "claimButtons" to "用逗号分隔的领奖/弹窗按钮文案，如 领取奖励,开心收下",
+            "maxRounds" to "最多循环做几轮任务（兜底上限）",
+            "defaultDwellSec" to "任务未标注时长时的保底停留秒数",
+            "graceSec" to "倒计时归零后多停几秒余量"
         ),
         "kitFinish" to mapOf("result" to "「自动判定」会在有未完成任务时发出提醒"),
         "findImage" to mapOf("var" to "找到的位置存到哪个变量", "path" to "模板图片在手机里的路径", "th" to "相似度阈值（0~1，越高越严格）"),

@@ -83,10 +83,16 @@ object AiWorkflowBuilder {
         "kitBoot",
         "kitLaunch",
         "kitEnsureForeground",
+        "kitOpenDeepLink",
         "kitGuard",
         "kitWaitFor",
         "kitClick",
         "kitWaitCountdown",
+        "kitSwipeUp",
+        "kitSwipe",
+        "kitBack",
+        "kitBackToBean",
+        "kitTaskLoop",
         "kitFinish",
         "launchPackage",
         "openUrl",
@@ -373,8 +379,8 @@ object AiWorkflowBuilder {
 
         if (goal.contains("滑动") || goal.contains("下滑") || goal.contains("逛") || goal.contains("浏览")) {
             actionSteps += AiStepSpec(
-                type = "swipeUpList",
-                title = "向下滑动浏览列表"
+                type = "kitSwipeUp",
+                title = "护栏下滑浏览列表并清缓存"
             )
         }
         if (goal.contains("倒计时") || goal.contains("浏览") || goal.contains("逛")) {
@@ -393,7 +399,7 @@ object AiWorkflowBuilder {
                 params = mapOf("ms" to JsonPrimitive(waitSec * 1000))
             )
             if (goal.contains("返回")) {
-                actionSteps += AiStepSpec(type = "pressBack", title = "返回上一页")
+                actionSteps += AiStepSpec(type = "kitBack", title = "护栏返回上一页并清缓存")
             }
         }
         actionSteps += AiStepSpec(type = "kitGuard", title = "每轮后检查弹窗并防跳出")

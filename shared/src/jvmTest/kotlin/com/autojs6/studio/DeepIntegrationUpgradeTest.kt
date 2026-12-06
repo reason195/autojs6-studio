@@ -63,10 +63,10 @@ class DeepIntegrationUpgradeTest {
         val p3 = all[p2.parentIndex]
         assertTrue(p3.clickable && p3.left == 552 && p3.right == 1065, "向上 3 步应精准回到可点击卡片容器")
 
-        // 选中无文案卡片 p3，NodeSelectorEngine 应自动推荐子锚点 desc("sign icon") + p3 与抗改版 k
+        // 选中无文案卡片 p3，NodeSelectorEngine 应自动推荐子锚点 desc("sign icon") + p3 与抗改版 k5
         val cardProposals = NodeSelectorEngine.propose(p3, all)
         assertTrue(cardProposals.any { it.by == "desc" && it.value == "sign icon" && it.compass == "p3" }, cardProposals.toString())
-        assertTrue(cardProposals.any { it.by == "desc" && it.value == "sign icon" && it.compass == "k" }, cardProposals.toString())
+        assertTrue(cardProposals.any { it.by == "desc" && it.value == "sign icon" && it.compass == "k5" }, cardProposals.toString())
         assertTrue(cardProposals.any { it.pickupCode.contains("pickup({ desc: \"sign icon\", className: \"Image\" }") }, cardProposals.toString())
 
         // 选中重名按钮「去完成」，应自动通过同父唯一兄弟「每日浏览好物」算出 s>1

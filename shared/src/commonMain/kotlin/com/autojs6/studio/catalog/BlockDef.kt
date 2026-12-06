@@ -37,7 +37,8 @@ data class BlockDef(
  */
 class GenContext(
     val project: Project,
-    val markers: Boolean = false
+    val markers: Boolean = false,
+    val usesKit: Boolean = false
 ) {
     private var counter = 0
 

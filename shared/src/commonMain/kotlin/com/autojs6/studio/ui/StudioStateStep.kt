@@ -496,7 +496,7 @@ import kotlinx.serialization.json.put
         )
         body += newBlock("kitLaunch")
         body += newBlock("kitGuard")
-        stepEntries.forEach { body += it.toBlocks() }
+        body += expandStepEntriesWithGuard(stepEntries)
         body += newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
         return Project(
             name = "交互 · $label",
@@ -921,15 +921,15 @@ fun StudioState.stepperSkipOptionalStage() {
     }
 }
 
-/** 将分步搭建中的真机按键控制转换为可落盘的脚本步骤。 */
+/** 将分步搭建中的真机按键控制转换为可落盘的脚本步骤（护栏工程中返回键走 kitBack，自动清缓存并关挽留弹窗）。 */
 internal fun buildControlKeyStep(key: String): TemplateStep {
     val id = Ids.nextWith("step")
     return when (key) {
         "back" -> TemplateStep(
             id = id,
             templateId = "deviceControl",
-            label = "控键 · 按返回键",
-            blocks = listOf(newBlock("pressBack"))
+            label = "控键 · 护栏返回",
+            blocks = listOf(newBlock("kitBack", mapOf("dismissLeave" to ParamValue.Bool(true))))
         )
         "home" -> TemplateStep(
             id = id,
@@ -958,7 +958,7 @@ internal fun buildControlKeyStep(key: String): TemplateStep {
     }
 }
 
-/** 将分步搭建中的页面下滑/上滑控制转换为脚本步骤（下滑复用自适应 swipeUpList，上滑按目标屏分辨率生成 swipe）。 */
+/** 将分步搭建中的页面下滑/上滑控制转换为护栏脚本步骤（走 $kit.swipe / $kit.swipePx，自动清空控件树缓存）。 */
 internal fun buildControlScrollStep(
     scrollDown: Boolean,
     screenWidth: Int = 1080,
@@ -969,8 +969,8 @@ internal fun buildControlScrollStep(
         TemplateStep(
             id = id,
             templateId = "deviceControl",
-            label = "手势 · 页面下滑",
-            blocks = listOf(newBlock("swipeUpList"))
+            label = "手势 · 护栏页面下滑",
+            blocks = listOf(newBlock("kitSwipeUp"))
         )
     } else {
         val w = screenWidth.coerceAtLeast(320)
@@ -981,10 +981,10 @@ internal fun buildControlScrollStep(
         TemplateStep(
             id = id,
             templateId = "deviceControl",
-            label = "手势 · 页面上滑",
+            label = "手势 · 护栏页面上滑",
             blocks = listOf(
                 newBlock(
-                    "swipe",
+                    "kitSwipe",
                     mapOf(
                         "x1" to ParamValue.Num(x),
                         "y1" to ParamValue.Num(y1),
@@ -996,6 +996,51 @@ internal fun buildControlScrollStep(
             )
         )
     }
+}
+
+private val RETURN_BUTTON_RE = Regex("立即返回|点击立即返回|已完成.*返回|返回领奖")
+private val DWELL_SEC_RE = Regex("(?:浏览|观看|停留|剩余)[^\\d]{0,6}(\\d{1,3})\\s*[秒sS]|(\\d{1,3})\\s*[秒sS]")
+
+/**
+ * 展开步进录制步骤为护栏积木：
+ * 若前一步刚点进浏览任务、紧接着直接点击「立即返回 / 点击立即返回」且中间缺少倒计时等待，
+ * 自动改用 `kitWaitCountdown`（轮询倒计时归零 + 2s 余量并自动点击「立即返回」，失败自动 `backToBean`），
+ * 避免真机刚进落地页就死等「立即返回」12s 超时或被判浏览时长不足。
+ */
+internal fun expandStepEntriesWithGuard(entries: List<StepEntry>): List<Block> {
+    val out = mutableListOf<Block>()
+    var hasDwellSinceLastTap = false
+    var lastTapText = ""
+    for (entry in entries) {
+        val blocks = entry.toBlocks()
+        if (entry is NodeTapStep && RETURN_BUTTON_RE.containsMatchIn(entry.value) && !hasDwellSinceLastTap && lastTapText.isNotBlank()) {
+            val dwell = DWELL_SEC_RE.find(lastTapText)?.let { m ->
+                (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+            }?.coerceIn(3, 60) ?: 12
+            out += newBlock(
+                "kitWaitCountdown",
+                mapOf(
+                    "minDwellSec" to ParamValue.Num(dwell.toDouble()),
+                    "graceSec" to ParamValue.Num(2.0)
+                )
+            )
+            hasDwellSinceLastTap = true
+            lastTapText = ""
+            continue
+        }
+        out += blocks
+        if (entry is NodeTapStep) {
+            hasDwellSinceLastTap = false
+            lastTapText = entry.value
+        } else {
+            val hasWait = blocks.any { b ->
+                b.type == "kitWaitCountdown" ||
+                    (b.type == "sleep" && (b.params["ms"]?.asNumber() ?: 0.0) >= 5000.0)
+            }
+            if (hasWait) hasDwellSinceLastTap = true
+        }
+    }
+    return out
 }
 
 /** 将最近任务切换转换为脚本步骤：拿到真实包名优先生成 launchPackage，否则退回任务键+点击任务名。 */

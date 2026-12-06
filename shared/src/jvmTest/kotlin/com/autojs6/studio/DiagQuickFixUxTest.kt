@@ -185,4 +185,40 @@ class DiagQuickFixUxTest {
         assertEquals(beforeFixCount, repo.current.root.children["body"].orEmpty().size)
         assertEquals(0.0, repo.current.root.children["body"]?.get(1)?.params?.get("ms")?.asNumber())
     }
+
+    @Test
+    fun `diagnose detects and fixes kit raw gestures missing countdown invalid compass and missing entry`() {
+        val project = Samples.emptyProject("kit_defects").copy(
+            tests = listOf(TestCase("t1", "smoke", "assert(true);")),
+            root = Project.rootBlock().copy(
+                children = mapOf(
+                    "body" to listOf(
+                        newBlock("autoWait"),
+                        newBlock("kitBoot", mapOf("pkg" to ParamValue.Text("com.jingdong.app.mall"))),
+                        newBlock("kitLaunch"),
+                        newBlock("kitClick", mapOf("value" to ParamValue.Text("+1京豆"), "compass" to ParamValue.Text("s>1>k"))),
+                        newBlock("kitWaitFor", mapOf("value" to ParamValue.Text("点击立即返回"))),
+                        newBlock("kitClick", mapOf("value" to ParamValue.Text("点击立即返回"))),
+                        newBlock("swipe"),
+                        newBlock("pressBack"),
+                        newBlock("kitFinish")
+                    )
+                )
+            )
+        )
+        val before = Diagnose.scan(project)
+        assertTrue(before.any { it.ruleId == "invalid_compass" && it.level == Level.ERROR }, before.toString())
+        assertTrue(before.any { it.ruleId == "missing_countdown_before_return" }, before.toString())
+        assertTrue(before.any { it.ruleId == "raw_gesture_in_kit" }, before.toString())
+        assertTrue(before.any { it.ruleId == "kit_launch_without_entry" }, before.toString())
+
+        val (fixed, count) = Diagnose.applyAllAutoFixes(project)
+        assertTrue(count >= 4, "应一键修复罗盘/倒计时/滑动/返回，实际 count=$count")
+        val after = Diagnose.scan(fixed)
+        assertEquals(0, after.count { it.canAutoFix }, "一键修复后不应残留可自动修复项: $after")
+        assertEquals(0, after.count { it.level == Level.ERROR }, "修复后不应残留错误: $after")
+        val bodyTypes = fixed.root.children["body"].orEmpty().map { it.type }
+        assertTrue("kitWaitCountdown" in bodyTypes, "应自动插入 kitWaitCountdown: $bodyTypes")
+        assertTrue("kitSwipe" in bodyTypes && "kitBack" in bodyTypes, "原生手势应升级为护栏版: $bodyTypes")
+    }
 }

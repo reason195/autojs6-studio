@@ -466,29 +466,42 @@ object AiDeviceAgentEngine {
                 }
                 AgentActionType.CLICK_NODE -> {
                     if (t.selectorBy.isNotBlank() && t.selectorValue.isNotBlank()) {
-                        // 点击前自动补等待，提升实机抗网络抖动稳定性
-                        steps += AiStepSpec(
-                            type = "kitWaitFor",
-                            title = "等待「${t.selectorValue.take(16)}」出现",
-                            params = pMap(
-                                "by" to t.selectorBy,
-                                "match" to "contains",
-                                "value" to t.selectorValue,
-                                "timeoutMs" to 8000
+                        val isReturnBtn = Regex("立即返回|点击立即返回|已完成.*返回").containsMatchIn(t.selectorValue)
+                        val hasRecentDwell = steps.takeLast(3).any {
+                            it.type == "kitWaitCountdown" ||
+                                (it.type == "sleep" && (it.params["ms"]?.let { p -> p.content.toLongOrNull() ?: 0L } ?: 0L) >= 5000L)
+                        }
+                        if (isReturnBtn && !hasRecentDwell) {
+                            steps += AiStepSpec(
+                                type = "kitWaitCountdown",
+                                title = "等待倒计时归零并自动点击「立即返回」",
+                                params = pMap("minDwellSec" to 12, "graceSec" to 2)
                             )
-                        )
-                        val clickParams = LinkedHashMap<String, JsonPrimitive>()
-                        clickParams["by"] = JsonPrimitive(t.selectorBy)
-                        clickParams["match"] = JsonPrimitive("contains")
-                        clickParams["value"] = JsonPrimitive(t.selectorValue)
-                        if (t.selectorCompass.isNotBlank()) clickParams["compass"] = JsonPrimitive(t.selectorCompass)
-                        val compassTag = if (t.selectorCompass.isNotBlank()) " (${t.selectorCompass})" else ""
-                        steps += AiStepSpec(
-                            type = "kitClick",
-                            title = t.title.ifBlank { "安全点击「${t.selectorValue.take(14)}」$compassTag" },
-                            params = clickParams
-                        )
-                        steps += AiStepSpec(type = "sleep", title = "等待界面响应", params = pMap("ms" to 1200))
+                        } else {
+                            // 点击前自动补等待，提升实机抗网络抖动稳定性
+                            steps += AiStepSpec(
+                                type = "kitWaitFor",
+                                title = "等待「${t.selectorValue.take(16)}」出现",
+                                params = pMap(
+                                    "by" to t.selectorBy,
+                                    "match" to "contains",
+                                    "value" to t.selectorValue,
+                                    "timeoutMs" to 8000
+                                )
+                            )
+                            val clickParams = LinkedHashMap<String, JsonPrimitive>()
+                            clickParams["by"] = JsonPrimitive(t.selectorBy)
+                            clickParams["match"] = JsonPrimitive("contains")
+                            clickParams["value"] = JsonPrimitive(t.selectorValue)
+                            if (t.selectorCompass.isNotBlank()) clickParams["compass"] = JsonPrimitive(t.selectorCompass)
+                            val compassTag = if (t.selectorCompass.isNotBlank()) " (${t.selectorCompass})" else ""
+                            steps += AiStepSpec(
+                                type = "kitClick",
+                                title = t.title.ifBlank { "安全点击「${t.selectorValue.take(14)}」$compassTag" },
+                                params = clickParams
+                            )
+                            steps += AiStepSpec(type = "sleep", title = "等待界面响应", params = pMap("ms" to 1200))
+                        }
                     } else if (t.clickX != null && t.clickY != null) {
                         steps += AiStepSpec(
                             type = "coordClick",
@@ -522,8 +535,8 @@ object AiDeviceAgentEngine {
                 AgentActionType.SWIPE -> {
                     val (x1, y1, x2, y2) = swipeCoords(t.swipeDirection)
                     steps += AiStepSpec(
-                        type = "swipe",
-                        title = t.title.ifBlank { "滑动屏幕(${t.swipeDirection})" },
+                        type = "kitSwipe",
+                        title = t.title.ifBlank { "护栏滑动屏幕(${t.swipeDirection})" },
                         params = pMap("x1" to x1, "y1" to y1, "x2" to x2, "y2" to y2, "dur" to 450)
                     )
                 }
@@ -531,7 +544,11 @@ object AiDeviceAgentEngine {
                     if (t.pressKey == "home") {
                         steps += AiStepSpec(type = "pressHome", title = "返回桌面")
                     } else {
-                        steps += AiStepSpec(type = "pressBack", title = "返回上一页")
+                        steps += AiStepSpec(
+                            type = "kitBack",
+                            title = "护栏返回上一页（自动关挽留弹窗）",
+                            params = pMap("dismissLeave" to true)
+                        )
                     }
                     steps += AiStepSpec(type = "sleep", title = "等待返回稳定", params = pMap("ms" to 1000))
                 }

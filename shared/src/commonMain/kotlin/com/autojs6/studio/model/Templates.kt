@@ -80,6 +80,13 @@ object Templates {
             build = { jdServiceKitFlow() }
         ),
         Template(
+            id = "jdDynamicTaskLoopKit",
+            title = "活动页通用动态刷任务（探针循环 · aj6_kit）",
+            summary = "深链直达活动页后自动探测「去完成/去浏览/领取奖励/开心收下」，自动读秒等倒计时归零并返回，无需写死任务标题顺序。",
+            needsDevice = true,
+            build = { jdDynamicTaskLoopKitFlow() }
+        ),
+        Template(
             id = "jdJoyKit",
             title = "京东 JOY 游记 · 倒计时护栏（aj6_kit）",
             summary = "源自 Jingdou Studio：轮询落地页倒计时归零 + 2s 余量再返回，避免浏览时长不足。",
@@ -347,7 +354,7 @@ object Templates {
                 newBlock("kitGuard"),
                 newBlock("kitWaitFor", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("签到"), "timeoutMs" to ParamValue.Num(10000.0))),
                 newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("签到"))),
-                newBlock("swipeUpList"),
+                newBlock("kitSwipeUp"),
                 newBlock("kitWaitCountdown", mapOf("minDwellSec" to ParamValue.Num(10.0), "graceSec" to ParamValue.Num(2.0))),
                 newBlock("kitEnsureForeground", mapOf("waitMs" to ParamValue.Num(6000.0))),
                 newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
@@ -379,6 +386,39 @@ object Templates {
                 newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("去完成"))),
                 newBlock("kitWaitCountdown", mapOf("minDwellSec" to ParamValue.Num(10.0), "graceSec" to ParamValue.Num(2.0))),
                 newBlock("kitEnsureForeground", mapOf("waitMs" to ParamValue.Num(6000.0))),
+                newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
+            )
+        )
+
+    private fun jdDynamicTaskLoopKitFlow(): Project =
+        blank("活动页动态刷任务 · 护栏循环").withBody(
+            listOf(
+                newBlock("comment", mapOf("text" to ParamValue.Text("把深链换成目标活动页链接（如国补超补），下方动态循环会自动找「去完成/去浏览/领取奖励」并等倒计时返回"))),
+                newBlock("autoWait"),
+                newBlock(
+                    "kitBoot",
+                    mapOf(
+                        "pkg" to ParamValue.Text("com.jingdong.app.mall"),
+                        "name" to ParamValue.Text("活动动态任务"),
+                        "maxRuntimeMs" to ParamValue.Num(900000.0)
+                    )
+                ),
+                newBlock("kitLaunch"),
+                newBlock(
+                    "kitOpenDeepLink",
+                    mapOf("url" to ParamValue.Text("openapp.jdmobile://virtual?params={\"needLogin\":\"0\",\"des\":\"m\",\"category\":\"jump\",\"url\":\"https://pro.m.jd.com/mall/active/jpeZLX5Lb3gpwH98tAaB8Y1HY99/index.html\"}"))
+                ),
+                newBlock("kitGuard"),
+                newBlock(
+                    "kitTaskLoop",
+                    mapOf(
+                        "taskButtons" to ParamValue.Text("去完成,去浏览,逛一逛,去逛逛"),
+                        "claimButtons" to ParamValue.Text("领取奖励,开心收下,立即领取"),
+                        "maxRounds" to ParamValue.Num(12.0),
+                        "defaultDwellSec" to ParamValue.Num(12.0),
+                        "graceSec" to ParamValue.Num(2.0)
+                    )
+                ),
                 newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
             )
         )

@@ -377,7 +377,9 @@ object Catalog {
             "let $n = ${c.selector(b)}.findOne(2000);\n" +
                 "if ($n) { for (let i = 0; i < $times; i++) $n.$call(); } else { log(\"找不到控件，无法滚动\"); }"
         }
-        def("pressBack", "ui", "按返回键") { _, _ -> "back();" }
+        def("pressBack", "ui", "按返回键") { _, c ->
+            if (c.usesKit) "\$kit.back();" else "back();"
+        }
         def("pressHome", "ui", "回到桌面") { _, _ -> "home();" }
         def("coordClick", "ui", "点击坐标 ({x}, {y})", listOf(num("x", "x", 540.0), num("y", "y", 1200.0))) { b, c ->
             "click(${c.num(b, "x").toLong()}, ${c.num(b, "y").toLong()});"
@@ -394,10 +396,15 @@ object Catalog {
             )
         ) { b, c ->
             val coords = listOf("x1", "y1", "x2", "y2").joinToString(", ") { c.num(b, it).toLong().toString() }
-            "swipe($coords, ${c.num(b, "dur").toLong().let { if (it <= 0) 300 else it }});"
+            val dur = c.num(b, "dur").toLong().let { if (it <= 0) 300 else it }
+            if (c.usesKit) "\$kit.swipePx($coords, $dur);" else "swipe($coords, $dur);"
         }
-        def("swipeUpList", "gesture", "列表上滑一屏") { _, _ ->
-            "swipe(device.width / 2, device.height * 0.78, device.width / 2, device.height * 0.28, 420);"
+        def("swipeUpList", "gesture", "列表上滑一屏") { _, c ->
+            if (c.usesKit) {
+                "\$kit.swipe([0.5, 0.78, 0.5, 0.28], 420);"
+            } else {
+                "swipe(device.width / 2, device.height * 0.78, device.width / 2, device.height * 0.28, 420);"
+            }
         }
         def("edgeBackGesture", "gesture", "左边缘右滑（切回上个应用）") { _, _ ->
             "gesture(320, [2, device.height * 0.5], [device.width * 0.65, device.height * 0.5]);"
@@ -415,12 +422,12 @@ object Catalog {
             )
         ) { b, c ->
             when (c.str(b, "key").ifEmpty { "back" }) {
-                "back" -> "back();"
+                "back" -> if (c.usesKit) "\$kit.back();" else "back();"
                 "home" -> "home();"
                 "recents" -> "recents();"
                 "menu" -> "KeyCode(\"KEYCODE_MENU\");"
                 "notifications" -> "notifications();"
-                else -> "back();"
+                else -> if (c.usesKit) "\$kit.back();" else "back();"
             }
         }
     }
@@ -880,11 +887,12 @@ object Catalog {
             val value = c.quote(c.str(b, "value"))
             val compass = c.str(b, "compass").trim()
             val compassPart = if (compass.isEmpty()) "" else ", compass: ${c.quote(compass)}"
+            val rVar = c.newVar("r")
             listOf(
-                "var _r = \$kit.click({ by: $by, match: $match, value: $value$compassPart, filters: { inScreen: true } });",
-                "if (!_r || !_r.ok) {",
-                "  if (_r && (_r.reason === \"guard\" || _r.reason === \"abort\")) { \$kit.finish(\"failed\"); exit(); }",
-                "  if (_r && _r.reason === \"skip\") { \$kit.log(\"⤼ 跳过需人工任务: \" + $value); }",
+                "var $rVar = \$kit.click({ by: $by, match: $match, value: $value$compassPart, filters: { inScreen: true } });",
+                "if (!$rVar || !$rVar.ok) {",
+                "  if ($rVar && ($rVar.reason === \"guard\" || $rVar.reason === \"abort\")) { \$kit.finish(\"failed\"); exit(); }",
+                "  if ($rVar && $rVar.reason === \"skip\") { \$kit.log(\"⤼ 跳过需人工任务: \" + $value); }",
                 "  else { \$kit.reportLeftover($value); \$kit.stat(\"failed\"); }",
                 "}"
             ).joinToString("\n")
@@ -899,10 +907,115 @@ object Catalog {
         ) { b, c ->
             val minSec = c.num(b, "minDwellSec").toLong().let { if (it <= 0) 12L else it }
             val graceSec = c.num(b, "graceSec").toLong().let { if (it < 0) 2L else it }
+            val cdVar = c.newVar("cd")
             listOf(
-                "var _cd = \$kit.waitCountdown({ fallbackDwellMs: ${minSec * 1000L}, graceMs: ${graceSec * 1000L} });",
+                "var $cdVar = \$kit.waitCountdown({ fallbackDwellMs: ${minSec * 1000L}, graceMs: ${graceSec * 1000L} });",
                 // R-4：返回 null 既可能是「没看到返回按钮」也可能是「护栏拦截」；后者必须停，不能继续导航
-                "if (!_cd) { if (\$kit.overBudget() || \$kit.atRisk()) { \$kit.finish(\"failed\"); exit(); } \$kit.backToBean(); }"
+                "if (!$cdVar) { if (\$kit.overBudget() || \$kit.atRisk()) { \$kit.finish(\"failed\"); exit(); } \$kit.backToBean(); }"
+            ).joinToString("\n")
+        }
+
+        def("kitSwipeUp", "kit", "护栏列表上滑一屏（清缓存）") { _, _ ->
+            "\$kit.swipe([0.5, 0.78, 0.5, 0.28], 420);"
+        }
+
+        def(
+            "kitSwipe", "kit", "护栏滑动 ({x1},{y1}) → ({x2},{y2})",
+            listOf(
+                num("x1", "x1", 540.0), num("y1", "y1", 1600.0),
+                num("x2", "x2", 540.0), num("y2", "y2", 600.0), num("dur", "时长", 420.0)
+            )
+        ) { b, c ->
+            val coords = listOf("x1", "y1", "x2", "y2").joinToString(", ") { c.num(b, it).toLong().toString() }
+            val dur = c.num(b, "dur").toLong().let { if (it <= 0) 420 else it }
+            "\$kit.swipePx($coords, $dur);"
+        }
+
+        def(
+            "kitBack", "kit", "护栏返回并清缓存",
+            listOf(chk("dismissLeave", "自动关闭挽留弹窗", true))
+        ) { b, _ ->
+            if (b.params["dismissLeave"]?.asBool() != false) {
+                "\$kit.back({ dismissLeave: true });"
+            } else {
+                "\$kit.back();"
+            }
+        }
+
+        def(
+            "kitBackToBean", "kit", "护栏返回任务页（最多 {tries} 次）",
+            listOf(num("tries", "最多重试次数", 4.0))
+        ) { b, c ->
+            val tries = c.num(b, "tries").toLong().coerceIn(1L, 10L)
+            "\$kit.backToBean({ tries: $tries });"
+        }
+
+        def(
+            "kitTaskLoop", "kit", "护栏动态任务循环（最多 {maxRounds} 轮）",
+            listOf(
+                text("taskButtons", "任务按钮词（逗号分隔）", "去完成,去浏览,逛一逛,去逛逛"),
+                text("claimButtons", "领奖按钮词（逗号分隔）", "领取奖励,开心收下,立即领取"),
+                num("maxRounds", "最多循环轮数", 12.0),
+                num("defaultDwellSec", "默认停留秒数", 12.0),
+                num("graceSec", "倒计时余量秒数", 2.0)
+            )
+        ) { b, c ->
+            val tasks = c.str(b, "taskButtons")
+                .split(',', '，')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty { listOf("去完成", "去浏览", "逛一逛") }
+            val claims = c.str(b, "claimButtons")
+                .split(',', '，')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty { listOf("领取奖励", "开心收下", "立即领取") }
+            val maxRounds = c.num(b, "maxRounds").toLong().coerceIn(1L, 50L)
+            val dwellMs = c.num(b, "defaultDwellSec").toLong().let { if (it <= 0) 12L else it } * 1000L
+            val graceMs = c.num(b, "graceSec").toLong().let { if (it < 0) 2L else it } * 1000L
+            val taskArr = tasks.joinToString(", ", "[", "]") { c.quote(it) }
+            val claimArr = claims.joinToString(", ", "[", "]") { c.quote(it) }
+            val seenVar = c.newVar("seen")
+            val emptyVar = c.newVar("empty")
+            val roundVar = c.newVar("round")
+            val claimVar = c.newVar("claim")
+            val listVar = c.newVar("tasks")
+            val pickVar = c.newVar("task")
+            val idxVar = c.newVar("ti")
+            val cdVar = c.newVar("cd")
+            listOf(
+                "var $seenVar = {};",
+                "var $emptyVar = 0;",
+                "for (var $roundVar = 0; $roundVar < $maxRounds; $roundVar++) {",
+                "  if (!\$kit.guard()) { \$kit.finish(\"failed\"); exit(); }",
+                "  \$kit.invalidate();",
+                "  var $claimVar = \$kit.findOne({ by: \"desc-or-text\", match: \"contains\", candidates: $claimArr, filters: { inScreen: true } });",
+                "  if ($claimVar) {",
+                "    \$kit.tapNode($claimVar, $claimVar.t || $claimVar.d || \"领奖\");",
+                "    \$kit.stat(\"acted\");",
+                "    $emptyVar = 0;",
+                "    continue;",
+                "  }",
+                "  var $listVar = \$kit.probe({ by: \"desc-or-text\", match: \"contains\", candidates: $taskArr, filters: { inScreen: true }, dwellScan: {} });",
+                "  var $pickVar = null;",
+                "  for (var $idxVar = 0; $idxVar < $listVar.length; $idxVar++) {",
+                "    if (!$seenVar[$listVar[$idxVar].key]) { $pickVar = $listVar[$idxVar]; break; }",
+                "  }",
+                "  if (!$pickVar) {",
+                "    $emptyVar++;",
+                "    if ($emptyVar >= 3) { \$kit.log(\"  · 连续滑屏未发现新任务，结束任务循环\"); break; }",
+                "    \$kit.swipe([0.5, 0.78, 0.5, 0.28], 420);",
+                "    continue;",
+                "  }",
+                "  $emptyVar = 0;",
+                "  $seenVar[$pickVar.key] = true;",
+                "  \$kit.log(\"  ▶ 动态执行任务：\" + $pickVar.label);",
+                "  if (\$kit.tapNode($pickVar.raw, $pickVar.label)) {",
+                "    var $cdVar = \$kit.waitCountdown({ dwellSec: $pickVar.dwellSec, fallbackDwellMs: $dwellMs, graceMs: $graceMs });",
+                "    if (!$cdVar) { if (\$kit.overBudget() || \$kit.atRisk()) { \$kit.finish(\"failed\"); exit(); } \$kit.backToBean(); }",
+                "    \$kit.stat(\"acted\");",
+                "  }",
+                "}"
             ).joinToString("\n")
         }
 

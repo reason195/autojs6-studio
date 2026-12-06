@@ -74,9 +74,9 @@ class StepControlScriptGenTest {
             val fullCode = state.stepPreviewCode
 
             assertTrue(state.stepPreviewOpen, "生成预览应成功打开")
-            assertTrue(flowCode.contains("swipe(device.width / 2, device.height * 0.78, device.width / 2, device.height * 0.28, 420);"), "应包含页面下滑代码:\n$flowCode")
-            assertTrue(flowCode.contains("swipe(540, 768, 540, 1728, 320);"), "应包含页面上滑代码:\n$flowCode")
-            assertTrue(flowCode.contains("back();"), "应包含按返回键代码:\n$flowCode")
+            assertTrue(flowCode.contains("\$kit.swipe([0.5, 0.78, 0.5, 0.28], 420);"), "应包含护栏页面下滑代码:\n$flowCode")
+            assertTrue(flowCode.contains("\$kit.swipePx(540, 768, 540, 1728, 320);"), "应包含护栏页面上滑代码:\n$flowCode")
+            assertTrue(flowCode.contains("\$kit.back({ dismissLeave: true });"), "应包含护栏按返回键代码:\n$flowCode")
             assertTrue(flowCode.contains("home();"), "应包含回到桌面代码:\n$flowCode")
             assertTrue(flowCode.contains("notifications();"), "应包含打开通知栏代码:\n$flowCode")
             assertTrue(flowCode.contains("recents();"), "应包含最近任务代码:\n$flowCode")
@@ -123,6 +123,29 @@ class StepControlScriptGenTest {
 
             state.stepperGenerateAndClose()
             assertTrue(state.stepPreviewFlowCode.contains("sleep(5000);"), "快捷等待 5 秒应生成 sleep(5000);")
+        } finally {
+            state.dispose()
+        }
+    }
+
+    @Test
+    fun tapReturnButtonAfterBrowseTaskAutoUpgradesToKitWaitCountdown() {
+        val state = newState()
+        try {
+            callSetter(state, "setStepTargetPkg", "com.jingdong.app.mall")
+            callSetter(state, "setStepTargetApp", "京东")
+            callSetter(
+                state,
+                "setStepEntries",
+                listOf(
+                    com.autojs6.studio.step.NodeTapStep(id = "s1", by = "text", value = "浏览页面10秒"),
+                    com.autojs6.studio.step.NodeTapStep(id = "s2", by = "text", value = "点击立即返回")
+                )
+            )
+            state.stepperGenerateAndClose()
+            val flowCode = state.stepPreviewFlowCode
+            assertTrue(flowCode.contains("\$kit.waitCountdown({ fallbackDwellMs: 10000, graceMs: 2000 })"), "点击立即返回应自动升级为 10s 倒计时等待:\n$flowCode")
+            assertFalse(flowCode.contains("""value: "点击立即返回""""), "不应再生成无倒计时的死等点击立即返回:\n$flowCode")
         } finally {
             state.dispose()
         }

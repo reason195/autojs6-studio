@@ -37,6 +37,37 @@ object NodeSelectorEngine {
     private val VOLATILE_COUNTER_RE = Regex("""^\d+(?:\s*[s秒%]|:\d+|/\d+)?$""", RegexOption.IGNORE_CASE)
     private const val LONG_TEXT_THRESHOLD = 36
 
+    // 与 AutoJs6 6.8+ CompassParser.kt 严格对齐的四类段规则（段之间直接拼接，不能加多余 ">"）
+    private val COMPASS_UP_SEG = Regex("""^p[p\d]*""")
+    private val COMPASS_CHILDREN_SEG = Regex("""^c-?\d+(?:[>c]?-?\d+)*""")
+    private val COMPASS_SIBLING_SEG = Regex("""^s[<>]?-?\d+""")
+    private val COMPASS_CLICKABLE_SEG = Regex("""^k[k\d]*""")
+
+    /**
+     * 计算抗改版可点击祖先路径 `kN`：
+     * AutoJs6 `CompassParser` 中裸 `"k"` 等价于 `k1`（仅查自身或 1 级父节点），
+     * 当真实可点击容器在 2~6 层之上（如 `p3`）时，裸 `"k"` 会返回 null；
+     * 因此需要留出 +2 层缓冲（如 `p3` → `k5`，未知层数默认 `k4`）。
+     */
+    internal fun clickableCompassForSteps(steps: Int): String =
+        if (steps > 0) "k${(steps + 2).coerceIn(2, 8)}" else "k4"
+
+    /** 严格按 AutoJs6 CompassParser 词法校验罗盘表达式（空串与 "%" 为合法直通）。 */
+    fun isValidCompass(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "%") return true
+        var rest = trimmed
+        while (rest.isNotEmpty()) {
+            val seg = COMPASS_UP_SEG.find(rest)?.value
+                ?: COMPASS_CHILDREN_SEG.find(rest)?.value
+                ?: COMPASS_SIBLING_SEG.find(rest)?.value
+                ?: COMPASS_CLICKABLE_SEG.find(rest)?.value
+                ?: return false
+            rest = rest.substring(seg.length)
+        }
+        return true
+    }
+
     /** 判断文本是否为易变的纯数字/倒计时（如 "15s"、"00:12"），选子锚点时应让位给稳定中文文案。 */
     internal fun isVolatileCounterText(raw: String): Boolean {
         val trimmed = raw.trim()
@@ -165,6 +196,7 @@ object NodeSelectorEngine {
                     val snippetUniq = snippetCnt <= 1
                     val snippetPreview = previewValue(snippet, 12)
                     if (cp.isNotEmpty()) {
+                        val kc = clickableCompassForSteps(target.clickableAncestorSteps)
                         out += SelectorProposal(
                             title = "${containsBy}(\"$snippetPreview\") ↑$cp",
                             strategy = "contains+compass_p",
@@ -178,16 +210,16 @@ object NodeSelectorEngine {
                             description = "截取片段「$snippetPreview」模糊匹配，向上 $cp 级找可点容器"
                         )
                         out += SelectorProposal(
-                            title = "${containsBy}(\"$snippetPreview\") ↑k（抗改版）",
+                            title = "${containsBy}(\"$snippetPreview\") ↑$kc（抗改版）",
                             strategy = "contains+compass_k",
                             by = containsBy,
                             value = snippet,
-                            compass = "k",
-                            code = buildLocateCode(containsBy, snippet, "k"),
-                            pickupCode = buildPickupCode(target, "k"),
+                            compass = kc,
+                            code = buildLocateCode(containsBy, snippet, kc),
+                            pickupCode = buildPickupCode(target, kc),
                             uniqueOnScreen = snippetUniq,
                             score = if (snippetUniq) 94 else 68,
-                            description = "抗改版·自动找可点父层（截取稳定文案片段匹配）"
+                            description = "抗改版·自动找可点父层（$kc，截取稳定文案片段匹配）"
                         )
                     } else {
                         out += SelectorProposal(
@@ -207,6 +239,7 @@ object NodeSelectorEngine {
             }
 
             if (cp.isNotEmpty()) {
+                val kc = clickableCompassForSteps(target.clickableAncestorSteps)
                 out += SelectorProposal(
                     title = "${by}(\"$shortLabel\") ↑$cp",
                     strategy = "self+compass_p",
@@ -219,18 +252,18 @@ object NodeSelectorEngine {
                     score = if (uniq) (if (isLongOrMultiline) 84 else 95) else 68,
                     description = "精确匹配「$shortLabel」并向上 $cp 级找可点容器${if (uniq) "（屏幕唯一）" else "（屏幕有多处）"}"
                 )
-                // AutoJs6 6.8+ UiObject.compass("k")：自动向上寻最近 clickable=true 祖先，抗 H5 层级微调
+                // AutoJs6 6.8+ UiObject.compass("kN")：向上最多 N 级寻最近 clickable=true 祖先，抗 H5 层级微调
                 out += SelectorProposal(
-                    title = "${by}(\"$shortLabel\") ↑k（抗改版）",
+                    title = "${by}(\"$shortLabel\") ↑$kc（抗改版）",
                     strategy = "self+compass_k",
                     by = by,
                     value = raw,
-                    compass = "k",
-                    code = buildLocateCode(by, raw, "k"),
-                    pickupCode = buildPickupCode(target, "k"),
+                    compass = kc,
+                    code = buildLocateCode(by, raw, kc),
+                    pickupCode = buildPickupCode(target, kc),
                     uniqueOnScreen = uniq,
                     score = if (uniq) (if (isLongOrMultiline) 82 else 93) else 66,
-                    description = "抗改版·自动找可点父层（页面微调层级也能点中）"
+                    description = "抗改版·自动找可点父层（$kc，页面微调层级也能点中）"
                 )
             } else {
                 out += SelectorProposal(
@@ -278,7 +311,8 @@ object NodeSelectorEngine {
                         anchor.depth > target.depth && target.depth > 0 -> (anchor.depth - target.depth).coerceIn(1, 12)
                         else -> 0
                     }
-                    val cp = if (steps > 0) "p$steps" else "k"
+                    val kc = clickableCompassForSteps(steps)
+                    val cp = if (steps > 0) "p$steps" else kc
                     val anchorPreview = previewValue(raw, 10)
                     val baseScore = (if (uniq) 94 else 72) - idx * 3
                     out += SelectorProposal(
@@ -291,24 +325,24 @@ object NodeSelectorEngine {
                         pickupCode = buildPickupCode(anchor, cp),
                         uniqueOnScreen = uniq,
                         score = baseScore,
-                        description = if (cp == "k") {
-                            "抗改版·自动找可点父层（借用内部「$anchorPreview」）"
+                        description = if (cp.startsWith("k")) {
+                            "抗改版·自动找可点父层（$cp，借用内部「$anchorPreview」）"
                         } else {
                             "借用内部「$anchorPreview」向上 $cp 级定位当前容器${if (uniq) "（屏幕唯一）" else "（屏幕有多处）"}"
                         }
                     )
-                    if (cp != "k") {
+                    if (!cp.startsWith("k")) {
                         out += SelectorProposal(
-                            title = "子锚点 $by(\"$anchorPreview\") ↑k（抗改版）",
+                            title = "子锚点 $by(\"$anchorPreview\") ↑$kc（抗改版）",
                             strategy = "child_anchor_k",
                             by = by,
                             value = raw,
-                            compass = "k",
-                            code = buildLocateCode(by, raw, "k"),
-                            pickupCode = buildPickupCode(anchor, "k"),
+                            compass = kc,
+                            code = buildLocateCode(by, raw, kc),
+                            pickupCode = buildPickupCode(anchor, kc),
                             uniqueOnScreen = uniq,
                             score = baseScore - 1,
-                            description = "抗改版·自动找可点父层（借用内部「$anchorPreview」，不易随改版失效）"
+                            description = "抗改版·自动找可点父层（$kc，借用内部「$anchorPreview」，不易随改版失效）"
                         )
                     }
                 }
@@ -339,7 +373,8 @@ object NodeSelectorEngine {
                 val delta = target.indexInParent - uniqueSibling.indexInParent
                 if (delta == 0) continue
                 val step = if (delta > 0) "s>$delta" else "s<${-delta}"
-                val fullCompass = if (target.clickable) step else "$step>k"
+                // AutoJs6 CompassParser 段间直接拼接，禁止写成 "s>1>k"（否则抛 CompassSyntaxException）
+                val fullCompass = if (target.clickable) step else "${step}${clickableCompassForSteps(target.clickableAncestorSteps)}"
                 if (!seenSiblingCompass.add(fullCompass)) continue
                 val by = uniqueSibling.selectorBy
                 val raw = uniqueSibling.rawSelectorValue
