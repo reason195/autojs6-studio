@@ -45,6 +45,27 @@ object Templates {
             build = { repeatSwipe() }
         ),
         Template(
+            id = "generalSignWithGuard",
+            title = "通用签到领福利（含防弹窗护栏）",
+            summary = "打开目标应用、先清理遮挡弹窗、执行签到并防止跳到别的 App，改包名和按钮字就能复用。",
+            needsDevice = true,
+            build = { generalSignWithGuardFlow() }
+        ),
+        Template(
+            id = "generalBrowseCountdown",
+            title = "通用浏览倒计时任务（自动返回）",
+            summary = "进页面上滑浏览并自动轮询倒计时归零（多等 2 秒余量防时长不足），全程防风控误点。",
+            needsDevice = true,
+            build = { generalBrowseCountdownFlow() }
+        ),
+        Template(
+            id = "deepLinkActivityTask",
+            title = "深链直达活动页任务",
+            summary = "用深链跳过首页弹窗直达活动页，自动完成签到、去完成与倒计时停留，适合入口常变的活动。",
+            needsDevice = true,
+            build = { deepLinkActivityTaskFlow() }
+        ),
+        Template(
             id = "jdCoupon",
             title = "京东领券中心（完整示例）",
             summary = "进入领券中心、签到、把京豆任务逐个做完。可以先「运行」看效果再上真机。",
@@ -271,6 +292,93 @@ object Templates {
                 newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("天天签到"))),
                 newBlock("kitWaitFor", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("eq"), "value" to ParamValue.Text("立即签到"), "timeoutMs" to ParamValue.Num(8000.0))),
                 newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("eq"), "value" to ParamValue.Text("立即签到"))),
+                newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
+            )
+        )
+
+    private fun generalSignWithGuardFlow(): Project =
+        blank("通用签到领福利").withBody(
+            listOf(
+                newBlock("comment", mapOf("text" to ParamValue.Text("把下面「目标包名」和「签到」按钮文案改成你要使用的 App 即可复用"))),
+                newBlock("autoWait"),
+                newBlock(
+                    "kitBoot",
+                    mapOf(
+                        "pkg" to ParamValue.Text("com.jingdong.app.mall"),
+                        "name" to ParamValue.Text("通用签到领福利"),
+                        "maxRuntimeMs" to ParamValue.Num(600000.0)
+                    )
+                ),
+                newBlock("kitLaunch"),
+                newBlock("kitGuard"),
+                newBlock(
+                    "flowWhenPresent",
+                    mapOf("by" to ParamValue.Text("desc"), "value" to ParamValue.Text("关闭"), "timeout" to ParamValue.Num(800.0))
+                ).copy(
+                    children = mapOf(
+                        "body" to listOf(
+                            newBlock("clickNode", mapOf("by" to ParamValue.Text("desc"), "value" to ParamValue.Text("关闭"), "timeout" to ParamValue.Num(500.0))),
+                            newBlock("sleep", mapOf("ms" to ParamValue.Num(500.0)))
+                        )
+                    )
+                ),
+                newBlock("kitWaitFor", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("签到"), "timeoutMs" to ParamValue.Num(10000.0))),
+                newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("签到"))),
+                newBlock("sleep", mapOf("ms" to ParamValue.Num(1000.0))),
+                newBlock("kitEnsureForeground", mapOf("waitMs" to ParamValue.Num(6000.0))),
+                newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
+            )
+        )
+
+    private fun generalBrowseCountdownFlow(): Project =
+        blank("通用浏览倒计时任务").withBody(
+            listOf(
+                newBlock("comment", mapOf("text" to ParamValue.Text("适合「浏览 N 秒领奖励」任务：自动等待倒计时归零并多等 2 秒再返回"))),
+                newBlock("autoWait"),
+                newBlock(
+                    "kitBoot",
+                    mapOf(
+                        "pkg" to ParamValue.Text("com.jingdong.app.mall"),
+                        "name" to ParamValue.Text("通用浏览倒计时"),
+                        "maxRuntimeMs" to ParamValue.Num(600000.0)
+                    )
+                ),
+                newBlock("kitLaunch"),
+                newBlock("kitGuard"),
+                newBlock("kitWaitFor", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("签到"), "timeoutMs" to ParamValue.Num(10000.0))),
+                newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("签到"))),
+                newBlock("swipeUpList"),
+                newBlock("kitWaitCountdown", mapOf("minDwellSec" to ParamValue.Num(10.0), "graceSec" to ParamValue.Num(2.0))),
+                newBlock("kitEnsureForeground", mapOf("waitMs" to ParamValue.Num(6000.0))),
+                newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
+            )
+        )
+
+    private fun deepLinkActivityTaskFlow(): Project =
+        blank("深链直达活动页任务").withBody(
+            listOf(
+                newBlock("comment", mapOf("text" to ParamValue.Text("把深链地址换成活动页链接，可跳过首页弹窗与改版直达目标页"))),
+                newBlock("autoWait"),
+                newBlock(
+                    "kitBoot",
+                    mapOf(
+                        "pkg" to ParamValue.Text("com.jingdong.app.mall"),
+                        "name" to ParamValue.Text("深链直达活动页"),
+                        "maxRuntimeMs" to ParamValue.Num(900000.0)
+                    )
+                ),
+                newBlock("kitLaunch"),
+                newBlock(
+                    "kitOpenDeepLink",
+                    mapOf("url" to ParamValue.Text("openapp.jdmobile://virtual?params={\"needLogin\":\"0\",\"des\":\"m\",\"category\":\"jump\",\"url\":\"https://pro.m.jd.com/mall/active/jpeZLX5Lb3gpwH98tAaB8Y1HY99/index.html\"}"))
+                ),
+                newBlock("kitGuard"),
+                newBlock("kitWaitFor", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("天天签到"), "timeoutMs" to ParamValue.Num(12000.0))),
+                newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("天天签到"))),
+                newBlock("kitWaitFor", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("去完成"), "timeoutMs" to ParamValue.Num(8000.0))),
+                newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("去完成"))),
+                newBlock("kitWaitCountdown", mapOf("minDwellSec" to ParamValue.Num(10.0), "graceSec" to ParamValue.Num(2.0))),
+                newBlock("kitEnsureForeground", mapOf("waitMs" to ParamValue.Num(6000.0))),
                 newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
             )
         )

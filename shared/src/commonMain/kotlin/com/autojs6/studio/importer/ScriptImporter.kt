@@ -31,77 +31,170 @@ data class ImportResult(
 object ScriptImporter {
 
     private const val BS = "\\"
+    private const val SEL_FN =
+        "(text|desc|id|textContains|textMatches|descContains|descMatches|idMatches|className|classNameMatches)"
 
-    private data class Rule(val regex: Regex, val build: (MatchResult) -> Block?)
+    private data class Rule(val regex: Regex, val build: (MatchResult) -> List<Block>?)
+
+    private fun buildUiClickBlock(
+        by: String,
+        value: String,
+        timeout: Double,
+        compass: String,
+        action: String
+    ): List<Block>? = when (action) {
+        "click" -> listOf(
+            newBlock(
+                "clickNode",
+                buildMap {
+                    put("by", ParamValue.Text(by))
+                    put("value", ParamValue.Text(value))
+                    put("timeout", ParamValue.Num(timeout))
+                    if (compass.isNotBlank()) put("compass", ParamValue.Text(compass))
+                }
+            )
+        )
+        "longClick" -> if (compass.isNotBlank()) null else listOf(
+            newBlock(
+                "longClickNode",
+                mapOf(
+                    "by" to ParamValue.Text(by),
+                    "value" to ParamValue.Text(value),
+                    "timeout" to ParamValue.Num(timeout)
+                )
+            )
+        )
+        else -> null
+    }
 
     private val rules: List<Rule> = listOf(
         Rule(Regex("""^\s*sleep\(\s*([0-9+\-*/\s.]+)\s*\)\s*;?\s*$""")) { m ->
-            evalArithmetic(m.groupValues[1])?.let { newBlock("sleep", mapOf("ms" to ParamValue.Num(it))) }
+            evalArithmetic(m.groupValues[1])?.let { listOf(newBlock("sleep", mapOf("ms" to ParamValue.Num(it)))) }
         },
-        Rule(Regex("""^\s*back\(\s*\)\s*;?\s*$""")) { newBlock("pressBack") },
-        Rule(Regex("""^\s*home\(\s*\)\s*;?\s*$""")) { newBlock("pressHome") },
-        Rule(Regex("""^\s*auto\.waitFor\(\s*\)\s*;?\s*$""")) { newBlock("autoWait") },
-        Rule(Regex("""^\s*console\.show\(\s*\)\s*;?\s*$""")) { newBlock("consoleShow") },
-        Rule(Regex("""^\s*exit\(\s*\)\s*;?\s*$""")) { newBlock("exitScript") },
+        Rule(Regex("""^\s*back\(\s*\)\s*;?\s*$""")) { listOf(newBlock("pressBack")) },
+        Rule(Regex("""^\s*home\(\s*\)\s*;?\s*$""")) { listOf(newBlock("pressHome")) },
+        Rule(Regex("""^\s*recents\(\s*\)\s*;?\s*$""")) {
+            listOf(newBlock("pressKey", mapOf("key" to ParamValue.Text("recents"))))
+        },
+        Rule(Regex("""^\s*notifications\(\s*\)\s*;?\s*$""")) {
+            listOf(newBlock("pressKey", mapOf("key" to ParamValue.Text("notifications"))))
+        },
+        Rule(Regex("""^\s*auto\.waitFor\(\s*\)\s*;?\s*$""")) { listOf(newBlock("autoWait")) },
+        Rule(Regex("""^\s*console\.show\(\s*\)\s*;?\s*$""")) { listOf(newBlock("consoleShow")) },
+        Rule(Regex("""^\s*exit\(\s*\)\s*;?\s*$""")) { listOf(newBlock("exitScript")) },
         Rule(Regex("""^\s*toast\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
-            newBlock("toast", mapOf("text" to ParamValue.Text(m.groupValues[2])))
+            listOf(newBlock("toast", mapOf("text" to ParamValue.Text(m.groupValues[2]))))
         },
         Rule(Regex("""^\s*log\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
-            newBlock("log", mapOf("text" to ParamValue.Text(m.groupValues[2])))
+            listOf(newBlock("log", mapOf("text" to ParamValue.Text(m.groupValues[2]))))
         },
-        Rule(Regex("""^\s*app\.launchPackage\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
-            newBlock("launchPackage", mapOf(
-                "pkg" to ParamValue.Text(m.groupValues[2]),
-                "wait" to ParamValue.Num(0.0)
-            ))
+        Rule(Regex("""^\s*toastLog\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
+            val msg = ParamValue.Text(m.groupValues[2])
+            listOf(
+                newBlock("toast", mapOf("text" to msg)),
+                newBlock("log", mapOf("text" to msg))
+            )
+        },
+        Rule(Regex("""^\s*(?:app\.)?launchPackage\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
+            listOf(
+                newBlock(
+                    "launchPackage",
+                    mapOf(
+                        "pkg" to ParamValue.Text(m.groupValues[2]),
+                        "wait" to ParamValue.Num(0.0)
+                    )
+                )
+            )
         },
         Rule(Regex("""^\s*app\.openUrl\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
-            newBlock("openUrl", mapOf("url" to ParamValue.Text(m.groupValues[2])))
+            listOf(newBlock("openUrl", mapOf("url" to ParamValue.Text(m.groupValues[2]))))
         },
         Rule(Regex("""^\s*app\.kill\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
-            newBlock("killApp", mapOf("pkg" to ParamValue.Text(m.groupValues[2])))
+            listOf(newBlock("killApp", mapOf("pkg" to ParamValue.Text(m.groupValues[2]))))
+        },
+        Rule(Regex("""^\s*setClip\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
+            listOf(newBlock("clipSet", mapOf("text" to ParamValue.Text(m.groupValues[2]))))
         },
         Rule(Regex("""^\s*device\.keepScreenOn\(\s*([0-9+\-*/\s.]+)\s*\)\s*;?\s*$""")) { m ->
-            evalArithmetic(m.groupValues[1])?.let { newBlock("keepScreenOn", mapOf("ms" to ParamValue.Num(it))) }
+            evalArithmetic(m.groupValues[1])?.let { listOf(newBlock("keepScreenOn", mapOf("ms" to ParamValue.Num(it)))) }
         },
         Rule(Regex("""^\s*device\.vibrate\(\s*([0-9+\-*/\s.]+)\s*\)\s*;?\s*$""")) { m ->
-            evalArithmetic(m.groupValues[1])?.let { newBlock("vibrate", mapOf("ms" to ParamValue.Num(it))) }
+            evalArithmetic(m.groupValues[1])?.let { listOf(newBlock("vibrate", mapOf("ms" to ParamValue.Num(it)))) }
         },
-        Rule(Regex("""^\s*text\(\s*(['"`])(.*?)\1\s*\)\s*\.findOne\(\s*(\d+)\s*\)\s*\.click\(\s*\)\s*;?\s*$""")) { m ->
-            newBlock("clickNode", mapOf(
-                "by" to ParamValue.Text("text"),
-                "value" to ParamValue.Text(m.groupValues[2]),
-                "timeout" to ParamValue.Num(m.groupValues[3].toDouble())
-            ))
+        // 链式查找一次 + 可选 compass + 点击/长按：如 textContains("领券").findOnce().compass("p3").click()
+        Rule(Regex("""^\s*$SEL_FN\(\s*(['"`])(.*?)\2\s*\)\s*\.findOnce\(\s*\)\s*(?:\.compass\(\s*(['"`])(.*?)\4\s*\)\s*)?\.(click|longClick)\(\s*\)\s*;?\s*$""")) { m ->
+            buildUiClickBlock(
+                by = m.groupValues[1],
+                value = m.groupValues[3],
+                timeout = 0.0,
+                compass = m.groupValues[5],
+                action = m.groupValues[6]
+            )
         },
-        Rule(Regex("""^\s*desc\(\s*(['"`])(.*?)\1\s*\)\s*\.findOne\(\s*(\d+)\s*\)\s*\.click\(\s*\)\s*;?\s*$""")) { m ->
-            newBlock("clickNode", mapOf(
-                "by" to ParamValue.Text("desc"),
-                "value" to ParamValue.Text(m.groupValues[2]),
-                "timeout" to ParamValue.Num(m.groupValues[3].toDouble())
-            ))
+        // 链式限时查找 + 可选 compass + 点击/长按：如 desc("...").findOne(3000).compass("k").click()
+        Rule(Regex("""^\s*$SEL_FN\(\s*(['"`])(.*?)\2\s*\)\s*\.findOne\(\s*([0-9+\-*/\s().]+)\s*\)\s*(?:\.compass\(\s*(['"`])(.*?)\5\s*\)\s*)?\.(click|longClick)\(\s*\)\s*;?\s*$""")) { m ->
+            evalArithmetic(m.groupValues[4])?.let { timeout ->
+                buildUiClickBlock(
+                    by = m.groupValues[1],
+                    value = m.groupValues[3],
+                    timeout = timeout,
+                    compass = m.groupValues[6],
+                    action = m.groupValues[7]
+                )
+            }
         },
-        Rule(Regex("""^\s*id\(\s*(['"`])(.*?)\1\s*\)\s*\.findOne\(\s*(\d+)\s*\)\s*\.click\(\s*\)\s*;?\s*$""")) { m ->
-            newBlock("clickNode", mapOf(
-                "by" to ParamValue.Text("id"),
-                "value" to ParamValue.Text(m.groupValues[2]),
-                "timeout" to ParamValue.Num(m.groupValues[3].toDouble())
-            ))
+        // 链式输入：仅当 timeout == 3000ms 时映射为 setTextNode，避免改变等待语义
+        Rule(Regex("""^\s*$SEL_FN\(\s*(['"`])(.*?)\2\s*\)\s*\.findOne\(\s*([0-9+\-*/\s().]+)\s*\)\s*\.setText\(\s*(['"`])(.*?)\5\s*\)\s*;?\s*$""")) { m ->
+            val timeout = evalArithmetic(m.groupValues[4])
+            if (timeout != 3000.0) null else listOf(
+                newBlock(
+                    "setTextNode",
+                    mapOf(
+                        "by" to ParamValue.Text(m.groupValues[1]),
+                        "value" to ParamValue.Text(m.groupValues[3]),
+                        "text" to ParamValue.Text(m.groupValues[6])
+                    )
+                )
+            )
+        },
+        // 独立等待控件出现
+        Rule(Regex("""^\s*$SEL_FN\(\s*(['"`])(.*?)\2\s*\)\s*\.findOne\(\s*([0-9+\-*/\s().]+)\s*\)\s*;?\s*$""")) { m ->
+            val timeout = evalArithmetic(m.groupValues[4])
+            if (timeout == null || timeout <= 0.0) null else listOf(
+                newBlock(
+                    "waitText",
+                    mapOf(
+                        "by" to ParamValue.Text(m.groupValues[1]),
+                        "value" to ParamValue.Text(m.groupValues[3]),
+                        "timeout" to ParamValue.Num(timeout)
+                    )
+                )
+            )
         },
         Rule(Regex("""^\s*swipe\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*(?:,\s*([0-9.]+)\s*)?\)\s*;?\s*$""")) { m ->
-            newBlock("swipe", mapOf(
-                "x1" to ParamValue.Num(m.groupValues[1].toDouble()),
-                "y1" to ParamValue.Num(m.groupValues[2].toDouble()),
-                "x2" to ParamValue.Num(m.groupValues[3].toDouble()),
-                "y2" to ParamValue.Num(m.groupValues[4].toDouble()),
-                "dur" to ParamValue.Num(m.groupValues[5].toDoubleOrNull() ?: 400.0)
-            ))
+            listOf(
+                newBlock(
+                    "swipe",
+                    mapOf(
+                        "x1" to ParamValue.Num(m.groupValues[1].toDouble()),
+                        "y1" to ParamValue.Num(m.groupValues[2].toDouble()),
+                        "x2" to ParamValue.Num(m.groupValues[3].toDouble()),
+                        "y2" to ParamValue.Num(m.groupValues[4].toDouble()),
+                        "dur" to ParamValue.Num(m.groupValues[5].toDoubleOrNull() ?: 400.0)
+                    )
+                )
+            )
         },
         Rule(Regex("""^\s*click\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*\)\s*;?\s*$""")) { m ->
-            newBlock("coordClick", mapOf(
-                "x" to ParamValue.Num(m.groupValues[1].toDouble()),
-                "y" to ParamValue.Num(m.groupValues[2].toDouble())
-            ))
+            listOf(
+                newBlock(
+                    "coordClick",
+                    mapOf(
+                        "x" to ParamValue.Num(m.groupValues[1].toDouble()),
+                        "y" to ParamValue.Num(m.groupValues[2].toDouble())
+                    )
+                )
+            )
         }
     )
 
@@ -170,16 +263,98 @@ object ScriptImporter {
         }
     }
 
+    private data class ParsedChunk(
+        val blocks: List<Block>,
+        val mappedBlocks: Int,
+        val rawBlocks: Int
+    )
+
     /** Maps [source] into a project: recognised statements become blocks/modules, the rest is kept raw. */
     fun import(source: String, name: String): ImportResult {
         FlowIrImporter.tryImport(source, name)?.let { return it }
-        parseScriptWithAstOrNull(source, name)?.let { return it }
+        parseScriptWithAstOrNull(source, name)?.let { return enhanceAstResult(it) }
         return importByRegexFallback(source, name)
     }
 
+    /**
+     * AST 导入器未覆盖的实用写法（如 `.findOnce().compass("p3").click()`、`toastLog(...)` 等）
+     * 会被先放入 `rawJs`。这里复用统一的顶层语句扫描器做局部二次还原，绝不拆开未闭合控制流。
+     */
+    private fun enhanceAstResult(result: ImportResult): ImportResult {
+        if (result.rawCount == 0) return result
+
+        var addedMapped = 0
+        var deltaRaw = 0
+
+        fun transformList(list: List<Block>): List<Block> {
+            val out = mutableListOf<Block>()
+            for (b in list) {
+                if (b.type == "rawJs") {
+                    val code = b.params["code"]?.asText().orEmpty()
+                    val parsed = parseStatements(code)
+                    if (parsed.mappedBlocks > 0) {
+                        out += parsed.blocks
+                        addedMapped += parsed.mappedBlocks
+                        deltaRaw += parsed.rawBlocks - 1
+                    } else {
+                        out += b
+                    }
+                } else if (b.children.isEmpty()) {
+                    out += b
+                } else {
+                    val newChildren = b.children.mapValues { (_, kids) -> transformList(kids) }
+                    out += b.copy(children = newChildren)
+                }
+            }
+            return out
+        }
+
+        val newRoot = result.project.root.copy(
+            children = result.project.root.children.mapValues { (_, kids) -> transformList(kids) }
+        )
+        val newModules = result.project.modules.map { mod ->
+            mod.copy(children = mod.children.mapValues { (_, kids) -> transformList(kids) })
+        }
+        if (addedMapped == 0) return result
+
+        val finalMapped = result.mappedCount + addedMapped
+        val finalRaw = (result.rawCount + deltaRaw).coerceAtLeast(0)
+        val notes = buildList {
+            if (result.moduleCount > 0) {
+                add("已拆分 ${result.moduleCount} 个函数为「我的模块」（可在左侧模块区编辑）")
+            }
+            if (finalMapped > 0) {
+                add("$finalMapped 个积木已转为可视化模块，可直接拖拽修改参数")
+            }
+            if (finalRaw > 0) {
+                add("$finalRaw 段复杂语句保留为局部「原生 JavaScript 代码」以保证语义等价")
+            }
+        }
+        return result.copy(
+            project = result.project.copy(root = newRoot, modules = newModules),
+            mappedCount = finalMapped,
+            rawCount = finalRaw,
+            notes = notes
+        )
+    }
+
     internal fun importByRegexFallback(source: String, name: String): ImportResult {
-        val body = mutableListOf<Block>()
+        val parsed = parseStatements(source)
         val notes = mutableListOf<String>()
+        if (parsed.rawBlocks > 0) {
+            notes += "${parsed.rawBlocks} 段代码无法对应到积木，已原样放进「原生 JavaScript 代码」积木（不影响运行）"
+        }
+        if (parsed.mappedBlocks > 0) {
+            notes += "${parsed.mappedBlocks} 条语句已转成积木，可在画布上直接改参数"
+        }
+
+        val project = Samples.emptyProject(name.ifBlank { "导入的脚本" })
+            .copy(root = Project.rootBlock().copy(children = mapOf("body" to parsed.blocks)))
+        return ImportResult(project, parsed.mappedBlocks, parsed.rawBlocks, notes)
+    }
+
+    private fun parseStatements(source: String): ParsedChunk {
+        val body = mutableListOf<Block>()
         var mapped = 0
         var raw = 0
 
@@ -198,7 +373,7 @@ object ScriptImporter {
         }
 
         /** Maps one already-trimmed statement, or returns null when it is not recognised. */
-        fun mapStatement(stmt: String): Block? =
+        fun mapStatement(stmt: String): List<Block>? =
             rules.firstNotNullOfOrNull { rule ->
                 rule.regex.matchEntire(stmt)?.takeIf(::onlyPlainLiterals)?.let { rule.build(it) }
             }
@@ -234,29 +409,19 @@ object ScriptImporter {
                 val startsAtTop = !scanner.insideConstruct
                 scanner.scan(part)
 
-                val block = if (startsAtTop) mapStatement(part.trim()) else null
-                if (block != null) {
+                val blocks = if (startsAtTop) mapStatement(part.trim()) else null
+                if (blocks != null) {
                     // Flush the pending raw chunk *first*: the source had it before this statement.
                     flushRaw()
-                    body += block
-                    mapped++
+                    body += blocks
+                    mapped += blocks.size
                 } else {
                     pendingRaw.append(part).append('\n')
                 }
             }
         }
         flushRaw()
-
-        if (raw > 0) {
-            notes += "$raw 段代码无法对应到积木，已原样放进「原生 JavaScript 代码」积木（不影响运行）"
-        }
-        if (mapped > 0) {
-            notes += "$mapped 条语句已转成积木，可在画布上直接改参数"
-        }
-
-        val project = Samples.emptyProject(name.ifBlank { "导入的脚本" })
-            .copy(root = Project.rootBlock().copy(children = mapOf("body" to body)))
-        return ImportResult(project, mapped, raw, notes)
+        return ParsedChunk(body, mapped, raw)
     }
 
     /**
