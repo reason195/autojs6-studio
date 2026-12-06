@@ -3,18 +3,69 @@ package com.autojs6.studio.diagnose
 import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Block
+import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Project
+import com.autojs6.studio.model.TreeOps
+import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.runtime.RunResult
 
 enum class Level { ERROR, WARN, INFO }
+
+enum class QuickFixKind {
+    PREPEND_AUTO_WAIT,
+    APPEND_KIT_FINISH,
+    PREPEND_KIT_BOOT,
+    MOVE_KIT_BOOT_FIRST,
+    ADD_LOOP_SLEEP,
+    FIX_SLEEP_ZERO,
+    CAP_SLEEP_MAX,
+    FIX_WAIT_TIMEOUT,
+    FIX_KIT_WAIT_TIMEOUT,
+    CAP_WHILE_MAX,
+    FIX_RAWJS_CONST_REASSIGN
+}
+
+data class QuickFix(
+    val kind: QuickFixKind,
+    val label: String,
+    val targetBlockId: String? = null,
+    val detail: String = ""
+)
+
+data class DiagSummary(
+    val total: Int,
+    val errors: Int,
+    val warns: Int,
+    val infos: Int,
+    val fixable: Int
+) {
+    val healthy: Boolean get() = errors == 0 && warns == 0
+    val headline: String get() = when {
+        total == 0 -> "脚本健康 · 暂未发现问题"
+        errors == 0 && warns == 0 -> "基本健康 · $infos 项参考建议"
+        else -> buildString {
+            if (errors > 0) append("$errors 项错误")
+            if (warns > 0) {
+                if (isNotEmpty()) append(" · ")
+                append("$warns 项建议")
+            }
+            if (fixable > 0) append(" · $fixable 项可一键修复")
+        }
+    }
+}
 
 data class Issue(
     val level: Level,
     val title: String,
     val hint: String = "",
     val loc: String = "",
-    val blockId: String? = null
-)
+    val blockId: String? = null,
+    val ruleId: String = "",
+    val plainReason: String = "",
+    val quickFix: QuickFix? = null
+) {
+    val canAutoFix: Boolean get() = quickFix != null
+}
 
 /** Static rules + run-log replay, ported from the web `diagnose.js`. */
 object Diagnose {
@@ -70,25 +121,50 @@ object Diagnose {
         val items = collect(project)
         val pluginStatusMap = deviceInfo?.plugins.orEmpty().associateBy { it.id.lowercase() }
 
-        fun add(level: Level, title: String, hint: String = "", it: Item? = null) {
+        fun add(
+            level: Level,
+            title: String,
+            hint: String = "",
+            it: Item? = null,
+            ruleId: String = "",
+            plainReason: String = "",
+            quickFix: QuickFix? = null
+        ) {
             issues += Issue(
                 level = level,
                 title = title,
                 hint = hint,
                 loc = it?.let { "${it.scope} · 第 ${it.index} 块" } ?: "项目",
-                blockId = it?.b?.id
+                blockId = it?.b?.id,
+                ruleId = ruleId,
+                plainReason = plainReason,
+                quickFix = quickFix
             )
         }
 
         if (project.root.children["body"].isNullOrEmpty()) {
-            add(Level.INFO, "主程序还是空的", "点积木栏里的积木加入画布，或点「示例」载入京东领券中心流程")
+            add(
+                Level.INFO,
+                "主程序还是空的",
+                "点积木栏里的积木加入画布，或点「示例」载入京东领券中心流程",
+                ruleId = "empty_main",
+                plainReason = "画布里还没有任何动作积木，点一下积木栏或载入模板就能开始。"
+            )
         }
 
         val hasAutoWait = items.any { it.b.type == "autoWait" }
         val firstUi = items.firstOrNull { it.b.type in uiTypes }
         val scopeHasFunc = firstUi != null && items.any { it.scope == firstUi.scope && it.b.type == "funcDef" }
         if (firstUi != null && !hasAutoWait && !scopeHasFunc) {
-            add(Level.WARN, "UI 操作前没有 auto.waitFor()", "无障碍服务未就绪时选择器会全部落空；在主程序开头加一块「等待无障碍服务就绪」", firstUi)
+            add(
+                Level.WARN,
+                "UI 操作前没有 auto.waitFor()",
+                "无障碍服务未就绪时选择器会全部落空；在主程序开头加一块「等待无障碍服务就绪」",
+                firstUi,
+                ruleId = "missing_auto_wait",
+                plainReason = "手机无障碍服务还没准备好就开始找按钮，很容易点空或直接失败。",
+                quickFix = QuickFix(QuickFixKind.PREPEND_AUTO_WAIT, "开头补上等待就绪")
+            )
         }
 
         // L11: these params are pasted into the script as JS identifiers (`let <var> = …`,
@@ -124,18 +200,50 @@ object Diagnose {
                     }
                 }
                 "waitText" -> if (n("timeout") <= 0) {
-                    add(Level.WARN, "等待控件未设置超时", "超时为 0 会立即返回，容易误判「控件已出现」", it)
+                    add(
+                        Level.WARN,
+                        "等待控件未设置超时",
+                        "超时为 0 会立即返回，容易误判「控件已出现」",
+                        it,
+                        ruleId = "wait_text_no_timeout",
+                        plainReason = "没有设置最多等多久，按钮还没刷出来就会直接跳过，容易点空。",
+                        quickFix = QuickFix(QuickFixKind.FIX_WAIT_TIMEOUT, "设为 8 秒超时", b.id)
+                    )
                 }
                 "sleep" -> {
                     val ms = n("ms")
-                    if (ms <= 0) add(Level.WARN, "sleep(0) 无实际等待", "改为 300~1500ms，或改用控件等待", it)
-                    else if (ms > 30000) add(Level.WARN, "单次等待超过 30 秒", "长等待会拖慢整条流程，建议拆成「轮询 + 短 sleep」", it)
+                    if (ms <= 0) add(
+                        Level.WARN,
+                        "sleep(0) 无实际等待",
+                        "改为 300~1500ms，或改用控件等待",
+                        it,
+                        ruleId = "sleep_zero",
+                        plainReason = "等待时间填 0 等于完全没停顿，页面还没反应过来就会执行下一步。",
+                        quickFix = QuickFix(QuickFixKind.FIX_SLEEP_ZERO, "改为等待 500ms", b.id)
+                    )
+                    else if (ms > 30000) add(
+                        Level.WARN,
+                        "单次等待超过 30 秒",
+                        "长等待会拖慢整条流程，建议拆成「轮询 + 短 sleep」",
+                        it,
+                        ruleId = "sleep_too_long",
+                        plainReason = "一次硬等超过半分钟会让脚本看起来像卡死，也会拖慢整体效率。",
+                        quickFix = QuickFix(QuickFixKind.CAP_SLEEP_MAX, "缩短为 15 秒", b.id)
+                    )
                     if (ms >= 3000 && hasAncestor("forRange")) {
-                        add(Level.INFO, "循环内有 3 秒以上等待", "总耗时会乘上循环次数，注意超时", it)
+                        add(Level.INFO, "循环内有 3 秒以上等待", "总耗时会乘上循环次数，注意超时", it, ruleId = "loop_long_sleep")
                     }
                 }
                 "whileGuard" -> if (n("max") > 50) {
-                    add(Level.WARN, "循环上限过大", "上限过大会让脚本长时间挂住，建议 ≤ 30", it)
+                    add(
+                        Level.WARN,
+                        "循环上限过大",
+                        "上限过大会让脚本长时间挂住，建议 ≤ 30",
+                        it,
+                        ruleId = "while_max_too_high",
+                        plainReason = "重复次数上限设得太高，一旦条件没满足，脚本会一直空转很久。",
+                        quickFix = QuickFix(QuickFixKind.CAP_WHILE_MAX, "上限调为 30 轮", b.id)
+                    )
                 }
                 "funcCall" -> if (s("name").isBlank()) add(Level.ERROR, "函数名为空", "填上要调用的函数名", it)
                 "moduleCall" -> if (s("module").isBlank()) add(Level.ERROR, "未选择模块", "在参数里选择一个「我的模块」", it)
@@ -173,7 +281,15 @@ object Diagnose {
                         add(Level.ERROR, "护栏控件定位值为空", "空值无法定位目标节点；请填写要匹配的文本 / desc / id", it)
                     }
                     if (b.type == "kitWaitFor" && n("timeoutMs") <= 0) {
-                        add(Level.WARN, "护栏等待超时未设置", "建议设置为 5000~15000 毫秒", it)
+                        add(
+                            Level.WARN,
+                            "护栏等待超时未设置",
+                            "建议设置为 5000~15000 毫秒",
+                            it,
+                            ruleId = "kit_wait_no_timeout",
+                            plainReason = "没设等待时间，画面稍慢一步就会直接判定失败。",
+                            quickFix = QuickFix(QuickFixKind.FIX_KIT_WAIT_TIMEOUT, "设为 10 秒超时", b.id)
+                        )
                     }
                     // N-L9：match="regex" 时检查正则能否编译
                     if (s("match") == "regex" && s("value").isNotBlank()) {
@@ -201,7 +317,10 @@ object Diagnose {
                                     Level.WARN,
                                     "const 变量「$cname」疑似被重新赋值",
                                     "AutoJs6 6.8.0+ Rhino 已遵循标准 ES 规范，对 const 重新赋值会直接抛出 TypeError；请改为 let",
-                                    it
+                                    it,
+                                    ruleId = "rawjs_const_reassign",
+                                    plainReason = "这个变量用 const 定义后又改了值，手机端新版引擎会直接报错中断。",
+                                    quickFix = QuickFix(QuickFixKind.FIX_RAWJS_CONST_REASSIGN, "把 const $cname 改为 let", b.id, cname)
                                 )
                             }
                         }
@@ -255,8 +374,31 @@ object Diagnose {
                 }
             }
 
+            if (b.type in loopTypesWithSleepCheck) {
+                val loopBody = b.children["body"].orEmpty()
+                if (loopBody.isNotEmpty() && !containsWaitBlock(loopBody)) {
+                    add(
+                        Level.WARN,
+                        "循环体内缺少等待间隔",
+                        "连续高速循环容易卡死或被目标应用拦截；建议在循环体末尾加 500ms 安全等待",
+                        it,
+                        ruleId = "loop_missing_sleep",
+                        plainReason = "重复执行动作时如果不喘口气，手机容易发烫卡顿，也容易点太快出错。",
+                        quickFix = QuickFix(QuickFixKind.ADD_LOOP_SLEEP, "补上 500ms 间隔", b.id)
+                    )
+                }
+            }
+
             if (b.type.startsWith("kit") && b.type != "kitBoot" && items.none { x -> x.b.type == "kitBoot" }) {
-                add(Level.ERROR, "缺少「初始化护栏运行时」", "使用护栏积木前，需在脚本开头添加「初始化护栏运行时 (kitBoot)」以创建 \$kit 实例", it)
+                add(
+                    Level.ERROR,
+                    "缺少「初始化护栏运行时」",
+                    "使用护栏积木前，需在脚本开头添加「初始化护栏运行时 (kitBoot)」以创建 \$kit 实例",
+                    it,
+                    ruleId = "missing_kit_boot",
+                    plainReason = "后面用到了护栏积木，但开头还没启动护栏环境，跑起来一定会报错。",
+                    quickFix = QuickFix(QuickFixKind.PREPEND_KIT_BOOT, "开头补上护栏初始化")
+                )
             }
 
             // N-L9：Kit 和 $kit 是运行时保留名，用户不能用这些名字定义变量/函数
@@ -281,7 +423,15 @@ object Diagnose {
 
         if (items.any { it.b.type == "kitBoot" } && items.none { it.b.type == "kitFinish" }) {
             val lastKit = items.lastOrNull { it.b.type.startsWith("kit") }
-            add(Level.WARN, "护栏流程缺少「护栏收尾汇总」", "建议在末尾添加「护栏收尾汇总 (kitFinish)」以输出动作统计与 WARN/SUCCESS 判定", lastKit)
+            add(
+                Level.WARN,
+                "护栏流程缺少「护栏收尾汇总」",
+                "建议在末尾添加「护栏收尾汇总 (kitFinish)」以输出动作统计与 WARN/SUCCESS 判定",
+                lastKit,
+                ruleId = "missing_kit_finish",
+                plainReason = "脚本跑完后没有做收尾汇总，看不到成功/失败统计，也不好判断整体是否成功。",
+                quickFix = QuickFix(QuickFixKind.APPEND_KIT_FINISH, "末尾补上收尾汇总")
+            )
         }
 
         // N-L9：kitBoot 必须在第一个其他 kit 积木之前使用
@@ -290,7 +440,15 @@ object Diagnose {
         val firstOtherKitIdx = mainItems.indexOfFirst { it.b.type.startsWith("kit") && it.b.type != "kitBoot" }
         if (kitBootIdx >= 0 && firstOtherKitIdx >= 0 && firstOtherKitIdx < kitBootIdx) {
             val offender = mainItems[firstOtherKitIdx]
-            add(Level.ERROR, "护栏积木出现在 kitBoot 之前", "kitBoot 必须是第一个护栏积木，否则 \$kit 变量未定义就被使用", offender)
+            add(
+                Level.ERROR,
+                "护栏积木出现在 kitBoot 之前",
+                "kitBoot 必须是第一个护栏积木，否则 \$kit 变量未定义就被使用",
+                offender,
+                ruleId = "kit_boot_order",
+                plainReason = "护栏初始化积木放到了后面，前面的护栏动作找不到它，执行时会报错。",
+                quickFix = QuickFix(QuickFixKind.MOVE_KIT_BOOT_FIRST, "把初始化移到最前", offender.b.id)
+            )
         }
 
         val seenClean = mutableMapOf<String, String>() // cleaned -> original name
@@ -346,6 +504,164 @@ object Diagnose {
             issues += Issue(Level.INFO, "模拟耗时 ${run.virtualMs / 1000} 秒", "真机上会更慢，建议精简等待或改成控件等待", "运行日志")
         }
         return issues
+    }
+
+    private val loopTypesWithSleepCheck = setOf("forRange", "forOf", "whileGuard")
+    private val waitLikeTypes = setOf(
+        "sleep", "waitText", "kitWaitFor", "flowWhenPresent", "flowRepeatUntil", "jdClosePopup", "jdDoTask"
+    )
+
+    private fun containsWaitBlock(list: List<Block>): Boolean {
+        for (b in list) {
+            if (b.type in waitLikeTypes) return true
+            if (b.children.values.any { containsWaitBlock(it) }) return true
+        }
+        return false
+    }
+
+    fun summarize(issues: List<Issue>): DiagSummary = DiagSummary(
+        total = issues.size,
+        errors = issues.count { it.level == Level.ERROR },
+        warns = issues.count { it.level == Level.WARN },
+        infos = issues.count { it.level == Level.INFO },
+        fixable = issues.count { it.canAutoFix }
+    )
+
+    /**
+     * 对单条支持自动修复的诊断问题应用纯函数修复，返回修复后的新 [Project]；
+     * 若不支持修复或已无需修改则返回 null。
+     */
+    fun applyQuickFix(project: Project, issue: Issue): Project? {
+        val fix = issue.quickFix ?: return null
+        val targetId = fix.targetBlockId ?: issue.blockId
+        val next = when (fix.kind) {
+            QuickFixKind.PREPEND_AUTO_WAIT -> {
+                val mainBody = project.root.children["body"].orEmpty()
+                if (mainBody.any { it.type == "autoWait" }) return null
+                updateMainBody(project, listOf(newBlock("autoWait")) + mainBody)
+            }
+            QuickFixKind.PREPEND_KIT_BOOT -> {
+                val mainBody = project.root.children["body"].orEmpty()
+                if (mainBody.any { it.type == "kitBoot" }) return null
+                updateMainBody(project, listOf(newBlock("kitBoot")) + mainBody)
+            }
+            QuickFixKind.APPEND_KIT_FINISH -> {
+                val mainBody = project.root.children["body"].orEmpty()
+                if (mainBody.any { it.type == "kitFinish" }) return null
+                updateMainBody(project, mainBody + newBlock("kitFinish"))
+            }
+            QuickFixKind.MOVE_KIT_BOOT_FIRST -> {
+                val mainBody = project.root.children["body"].orEmpty()
+                val bootBlock = mainBody.firstOrNull { it.type == "kitBoot" } ?: return null
+                val remaining = mainBody.filterNot { it.id == bootBlock.id }
+                val firstKitIdx = remaining.indexOfFirst { it.type.startsWith("kit") && it.type != "kitBoot" }
+                if (firstKitIdx < 0) return null
+                val reordered = remaining.toMutableList().apply { add(firstKitIdx, bootBlock) }
+                updateMainBody(project, reordered)
+            }
+            QuickFixKind.ADD_LOOP_SLEEP -> {
+                val id = targetId ?: return null
+                updateBlockById(project, id) { b ->
+                    val body = b.children["body"].orEmpty()
+                    if (containsWaitBlock(body)) b
+                    else b.copy(
+                        children = b.children + (
+                            "body" to (body + newBlock("sleep", mapOf("ms" to ParamValue.Num(500.0))))
+                            )
+                    )
+                }
+            }
+            QuickFixKind.FIX_SLEEP_ZERO -> {
+                val id = targetId ?: return null
+                updateBlockById(project, id) { b ->
+                    if ((b.params["ms"]?.asNumber() ?: 0.0) > 0.0) b
+                    else b.copy(params = b.params + ("ms" to ParamValue.Num(500.0)))
+                }
+            }
+            QuickFixKind.CAP_SLEEP_MAX -> {
+                val id = targetId ?: return null
+                updateBlockById(project, id) { b ->
+                    if ((b.params["ms"]?.asNumber() ?: 0.0) <= 30000.0) b
+                    else b.copy(params = b.params + ("ms" to ParamValue.Num(15000.0)))
+                }
+            }
+            QuickFixKind.FIX_WAIT_TIMEOUT -> {
+                val id = targetId ?: return null
+                updateBlockById(project, id) { b ->
+                    if ((b.params["timeout"]?.asNumber() ?: 0.0) > 0.0) b
+                    else b.copy(params = b.params + ("timeout" to ParamValue.Num(8000.0)))
+                }
+            }
+            QuickFixKind.FIX_KIT_WAIT_TIMEOUT -> {
+                val id = targetId ?: return null
+                updateBlockById(project, id) { b ->
+                    if ((b.params["timeoutMs"]?.asNumber() ?: 0.0) > 0.0) b
+                    else b.copy(params = b.params + ("timeoutMs" to ParamValue.Num(10000.0)))
+                }
+            }
+            QuickFixKind.CAP_WHILE_MAX -> {
+                val id = targetId ?: return null
+                updateBlockById(project, id) { b ->
+                    if ((b.params["max"]?.asNumber() ?: 0.0) <= 50.0) b
+                    else b.copy(params = b.params + ("max" to ParamValue.Num(30.0)))
+                }
+            }
+            QuickFixKind.FIX_RAWJS_CONST_REASSIGN -> {
+                val id = targetId ?: return null
+                val cname = fix.detail.trim()
+                if (cname.isEmpty()) return null
+                val re = Regex("""(?<![A-Za-z0-9_$])const(\s+${Regex.escape(cname)}\b)""")
+                updateBlockById(project, id) { b ->
+                    val code = b.params["code"]?.asText().orEmpty()
+                    val replaced = re.replace(code, "let$1")
+                    if (replaced == code) b
+                    else b.copy(params = b.params + ("code" to ParamValue.Text(replaced)))
+                }
+            }
+        }
+        return if (next == project) null else next
+    }
+
+    /**
+     * 批量「一键修复全部可自动修复项」纯函数，返回 `(修复后 Project, 实际修复项数)`。
+     * 迭代执行直到没有更多可自动修复的告警，天然保证幂等性。
+     */
+    fun applyAllAutoFixes(project: Project, deviceInfo: DeviceInfo? = null): Pair<Project, Int> {
+        var current = project
+        var fixedCount = 0
+        repeat(24) {
+            val issues = scan(current, deviceInfo)
+            var nextProject: Project? = null
+            for (issue in issues) {
+                if (!issue.canAutoFix) continue
+                val candidate = applyQuickFix(current, issue)
+                if (candidate != null && candidate != current) {
+                    nextProject = candidate
+                    break
+                }
+            }
+            if (nextProject == null) return current to fixedCount
+            current = nextProject
+            fixedCount++
+        }
+        return current to fixedCount
+    }
+
+    private fun updateMainBody(project: Project, nextBody: List<Block>): Project =
+        project.copy(root = project.root.copy(children = project.root.children + ("body" to nextBody)))
+
+    private fun updateBlockById(project: Project, id: String, transform: (Block) -> Block): Project {
+        val rootBody = project.root.children["body"].orEmpty()
+        val nextRootBody = TreeOps.replace(rootBody, id, transform)
+        val nextModules = project.modules.map { m ->
+            val mBody = m.children["body"].orEmpty()
+            val updated = TreeOps.replace(mBody, id, transform)
+            if (updated == mBody) m else m.copy(children = m.children + ("body" to updated))
+        }
+        return project.copy(
+            root = project.root.copy(children = project.root.children + ("body" to nextRootBody)),
+            modules = nextModules
+        )
     }
 
     /** Human-readable block label used in diagnostics and the audit panel. */
