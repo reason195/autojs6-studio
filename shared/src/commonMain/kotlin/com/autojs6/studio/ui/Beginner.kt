@@ -343,7 +343,11 @@ fun TemplateOverlay(state: StudioState) {
                     } else {
                         items(count = filtered.size) { i ->
                             val t = filtered[i]
-                            TemplateCard(t) { state.applyTemplate(t) }
+                            TemplateCard(
+                                template = t,
+                                onPick = { state.applyTemplate(t) },
+                                onEditInStepper = { state.stepperImportFromTemplate(t) }
+                            )
                             Spacer(Modifier.height(8.dp))
                         }
                     }
@@ -361,7 +365,11 @@ fun TemplateOverlay(state: StudioState) {
 }
 
 @Composable
-private fun TemplateCard(template: Template, onPick: () -> Unit) {
+private fun TemplateCard(
+    template: Template,
+    onPick: () -> Unit,
+    onEditInStepper: () -> Unit
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -371,27 +379,33 @@ private fun TemplateCard(template: Template, onPick: () -> Unit) {
     ) {
         Column(
             Modifier.fillMaxWidth().clickable(onClick = onPick).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    template.title,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Palette.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
+            Text(
+                template.title,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.text,
+                maxLines = 2,
+                lineHeight = 19.sp,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Text(template.summary, fontSize = 12.sp, color = Palette.textDim, lineHeight = 18.sp)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (template.needsDevice) {
                     Badge("需要手机", BadgeKind.WARN)
                 } else {
                     Badge("可直接运行", BadgeKind.OK)
                 }
                 Spacer(Modifier.weight(1f))
-                Text("选用", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Palette.accent)
+                SmallButton("进分步编辑") { onEditInStepper() }
+                SmallButton("载入画布", primary = true) { onPick() }
             }
-            Text(template.summary, fontSize = 12.sp, color = Palette.textDim, lineHeight = 18.sp)
         }
     }
 }

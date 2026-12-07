@@ -50,9 +50,15 @@ import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.TemplateActionDef
 import com.autojs6.studio.step.NodeTapStep
+import com.autojs6.studio.step.RepeatedBlockPattern
+import com.autojs6.studio.step.RepeatedStepPattern
+import com.autojs6.studio.step.SavedAnchorOption
 import com.autojs6.studio.step.TemplateStep
+import com.autojs6.studio.step.buildFallbackAnchorOptions
+import com.autojs6.studio.step.projectToStepEntries
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Ids
+import com.autojs6.studio.model.Template
 import com.autojs6.studio.runtime.RunControl
 import com.autojs6.studio.runtime.RunEngine
 import com.autojs6.studio.runtime.SimNode
@@ -213,7 +219,9 @@ import kotlinx.serialization.json.put
         pointY: Int? = null,
         fallbackX: Int? = null,
         fallbackY: Int? = null,
-        compass: String = ""
+        compass: String = "",
+        match: String = "contains",
+        anchorOptions: List<SavedAnchorOption> = emptyList()
     ) {
         if (!isSupportedStepSelector(by)) {
             stepStatus = "OCR 文字没有可确认的坐标，不能作为点击目标；请改用「界面树识别」。"
@@ -267,10 +275,18 @@ import kotlinx.serialization.json.put
                     stepCandidates = prevCandidates
                     return@launchStepper
                 }
-                // 记录这一步（真实点过，所以直接作为脚本的一步，保留原始 value 与 compass 路径）
+                // 记录这一步（真实点过，所以直接作为脚本的一步，保留原始 value、compass 与候选锚点记忆）
+                val rememberedOptions = anchorOptions.ifEmpty {
+                    buildFallbackAnchorOptions(by, match, value, compass)
+                }
                 stepEntries = stepEntries + NodeTapStep(
                     id = com.autojs6.studio.model.Ids.nextWith("step"),
-                    by = by, value = value, pkg = stepTargetPkg, compass = compass
+                    by = by,
+                    value = value,
+                    pkg = stepTargetPkg,
+                    compass = compass,
+                    match = match,
+                    anchorOptions = rememberedOptions
                 )
                 stepLastClickedSelector = by to value
                 stepWaitInProgress = true
@@ -323,7 +339,10 @@ import kotlinx.serialization.json.put
                 stepWaitNeedsRetry = timedOut
                 val locatable = stepLayoutNodes.count { it.locatable }
                 val stillThere = freshCandidates.any { (b, v) -> b == by && v == value }
-                val pointNote = if (pointX != null) "（同名节点按坐标点击；生成脚本仍按文本匹配）" else ""
+                val pointNote = if (pointX != null) {
+                    if (compass.isNotBlank()) "（父容器需寻父，真机按中心坐标触发；生成脚本仍按选择器和 $compass 匹配）"
+                    else "（真机按中心坐标触发；生成脚本仍按选择器匹配）"
+                } else ""
                 stepStatus = when {
                     timedOut -> "等待超时：保留了现有步骤和候选，可重试等待或重新识别。"
                     locatable == 0 ->
@@ -439,28 +458,83 @@ import kotlinx.serialization.json.put
         stepperInsertWaitSeconds(seconds)
     }
 
-    /** 快捷插入「等 N 秒」：供浮窗秒选胶囊与自定义输入框一步直达，无需二级弹窗。 */
-    fun StudioState.stepperInsertWaitSeconds(seconds: Int) {
-        val sec = seconds.coerceIn(1, 600)
-        val entry: StepEntry = StepTemplates.waitSeconds(com.autojs6.studio.model.Ids.nextWith("step"), sec)
-        stepEntries = stepEntries + entry
-        val msg = "✓ 已插入：${entry.label}（共 ${stepEntries.size} 步）"
+    /** 将一条步骤按 [afterIndex] 插入到指定位置之后（越界或 null 则追加到末尾），并清空定点状态。 */
+    internal fun StudioState.insertStepEntry(entry: StepEntry, afterIndex: Int? = stepInsertAfterIndex) {
+        val list = stepEntries.toMutableList()
+        val insertedAt = if (afterIndex != null && afterIndex in 0 until list.size) {
+            list.add(afterIndex + 1, entry)
+            afterIndex + 1
+        } else {
+            list.add(entry)
+            list.lastIndex
+        }
+        stepEntries = list
+        stepInsertAfterIndex = null
+        val posText = if (afterIndex != null && afterIndex in 0 until list.size - 1) {
+            "已在第 ${afterIndex + 1} 步后插入"
+        } else {
+            "已插入"
+        }
+        val msg = "✓ $posText：${entry.label}（第 ${insertedAt + 1} 步 / 共 ${stepEntries.size} 步）"
         stepStatus = msg
         toast(msg)
     }
 
+    /** 快捷插入「等 N 秒」：支持指定 [afterIndex] 插在选中步骤之后。 */
+    fun StudioState.stepperInsertWaitSeconds(seconds: Int, afterIndex: Int? = stepInsertAfterIndex) {
+        val sec = seconds.coerceIn(1, 600)
+        val entry: StepEntry = StepTemplates.waitSeconds(com.autojs6.studio.model.Ids.nextWith("step"), sec)
+        insertStepEntry(entry, afterIndex)
+    }
 
-    internal fun StudioState.insertTemplateEntry(action: TemplateActionDef) {
+    /** 打开「等待 N 秒」自定义秒数弹窗，并记住插入位置 [afterIndex]。 */
+    fun StudioState.stepperOpenWaitDialogAfter(afterIndex: Int) {
+        stepInsertAfterIndex = afterIndex
+        stepPendingWaitAction = StepTemplates.byId("wait")
+        stepperOpenWaitDialog()
+    }
+
+    internal fun StudioState.insertTemplateEntry(action: TemplateActionDef, afterIndex: Int? = stepInsertAfterIndex) {
         val entry: StepEntry = when (action.id) {
             "closeDialogs" -> StepTemplates.closeDialogs(com.autojs6.studio.model.Ids.nextWith("step"))
             "waitCountdown" -> StepTemplates.waitCountdown(com.autojs6.studio.model.Ids.nextWith("step"))
             "ensureForeground" -> StepTemplates.ensureForeground(com.autojs6.studio.model.Ids.nextWith("step"))
             else -> return
         }
-        stepEntries = stepEntries + entry
-        val msg = "✓ 已插入：${entry.label}（共 ${stepEntries.size} 步）"
-        stepStatus = msg
-        toast(msg)
+        insertStepEntry(entry, afterIndex)
+    }
+
+    /** 在指定步骤后（或末尾）插入一条快捷动作（closeDialogs / waitCountdown / ensureForeground）。 */
+    fun StudioState.stepperInsertQuickAction(actionId: String, afterIndex: Int? = stepInsertAfterIndex) {
+        val action = StepTemplates.byId(actionId) ?: return
+        if (action.id == "wait") {
+            stepInsertAfterIndex = afterIndex
+            stepPendingWaitAction = action
+            stepperOpenWaitDialog()
+        } else {
+            insertTemplateEntry(action, afterIndex)
+        }
+    }
+
+    /** 在指定步骤后（或末尾）插入画布中已定义的「我的模块」调用步骤。 */
+    fun StudioState.stepperInsertModule(moduleId: String, afterIndex: Int? = stepInsertAfterIndex) {
+        val mod = repo.current.modules.firstOrNull { it.id == moduleId }
+        if (mod == null) {
+            toast("未找到该模块，请先在画布顶栏点「+ 模块」创建")
+            return
+        }
+        val entry = TemplateStep(
+            id = Ids.nextWith("step"),
+            templateId = "module",
+            label = "模块：${mod.name}",
+            blocks = listOf(
+                newBlock(
+                    "moduleCall",
+                    mapOf("module" to ParamValue.Text(mod.id))
+                )
+            )
+        )
+        insertStepEntry(entry, afterIndex)
     }
 
     /** 构建预览项目；校验失败时保持步骤和当前工程不变。 */
@@ -471,36 +545,44 @@ import kotlinx.serialization.json.put
             stepErrorDialog = msg
             return null
         }
+        val needsKitRuntime = stepEntries.any { entry ->
+            entry is NodeTapStep || entry.toBlocks().any { it.type.startsWith("kit") }
+        }
         val pkg = stepTargetPkg.ifBlank {
             stepEntries.filterIsInstance<NodeTapStep>()
                 .firstNotNullOfOrNull { it.pkg.takeIf { p -> p.isNotBlank() } }
                 .orEmpty()
                 .also { inferred -> if (inferred.isNotBlank()) stepTargetPkg = inferred }
         }
-        if (pkg.isBlank()) {
+        if (pkg.isBlank() && needsKitRuntime) {
             val msg = "先识别一次目标 App，确定脚本要操作的应用。"
             stepStatus = msg
             stepErrorDialog = msg
             return null
         }
-        val label = stepTargetApp.ifBlank { pkg }
+        val label = stepTargetApp.ifBlank { pkg.ifBlank { "分步流程" } }
         val body = mutableListOf<Block>()
         body += newBlock("autoWait")
-        body += newBlock(
-            "kitBoot",
-            mapOf(
-                "pkg" to ParamValue.Text(pkg),
-                "name" to ParamValue.Text("交互 · $label"),
-                "maxRuntimeMs" to ParamValue.Num(600000.0)
+        if (pkg.isNotBlank()) {
+            body += newBlock(
+                "kitBoot",
+                mapOf(
+                    "pkg" to ParamValue.Text(pkg),
+                    "name" to ParamValue.Text("交互 · $label"),
+                    "maxRuntimeMs" to ParamValue.Num(600000.0)
+                )
             )
-        )
-        body += newBlock("kitLaunch")
-        body += newBlock("kitGuard")
-        body += expandStepEntriesWithGuard(stepEntries)
-        body += newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
+            body += newBlock("kitLaunch")
+            body += newBlock("kitGuard")
+            body += expandStepEntriesWithGuard(stepEntries)
+            body += newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
+        } else {
+            stepEntries.forEach { body += it.toBlocks() }
+        }
         return Project(
             name = "交互 · $label",
-            root = Project.rootBlock().copy(children = mapOf("body" to body))
+            root = Project.rootBlock().copy(children = mapOf("body" to body)),
+            modules = repo.current.modules
         )
     }
 
@@ -614,6 +696,80 @@ import kotlinx.serialization.json.put
         reordered.add(target, item)
         stepEntries = reordered
         stepStatus = "已调整步骤顺序。"
+    }
+
+    /** 按步骤稳定 id 上下拖动换位，返回是否实际发生了移动（供拖动排序手势使用）。 */
+    fun StudioState.stepperShiftById(entryId: String, offset: Int): Boolean {
+        val idx = stepEntries.indexOfFirst { it.id == entryId }
+        val target = idx + offset
+        if (idx !in stepEntries.indices || target !in stepEntries.indices) return false
+        val reordered = stepEntries.toMutableList()
+        val item = reordered.removeAt(idx)
+        reordered.add(target, item)
+        stepEntries = reordered
+        stepStatus = "已拖动到第 ${target + 1} 步。"
+        return true
+    }
+
+    /**
+     * 将审查生成页监测到的重复步骤序列提取为一个「我的模块」，
+     * 并把步骤列表中每一处重复片段原地替换为「模块：XXX」调用步骤。
+     */
+    fun StudioState.stepperExtractRepeatedToModule(pattern: RepeatedStepPattern): Boolean {
+        val sorted = pattern.occurrences
+            .filter { it.first >= 0 && it.last < stepEntries.size && !it.isEmpty() }
+            .sortedBy { it.first }
+        if (sorted.size < 2) return false
+        for (i in 1 until sorted.size) {
+            if (sorted[i].first <= sorted[i - 1].last) return false
+        }
+        val firstRange = sorted.first()
+        val sampleEntries = stepEntries.subList(firstRange.first, firstRange.last + 1)
+        val modBlocks = sampleEntries.flatMap { it.toBlocks() }
+        if (modBlocks.isEmpty()) return false
+
+        val mod = repo.addModuleWithBlocks(
+            name = pattern.suggestedModuleName,
+            blocks = modBlocks,
+            desc = "自动从 ${sorted.size} 处重复动作提炼：${pattern.previewSummary}"
+        )
+        val newEntries = mutableListOf<StepEntry>()
+        var cursor = 0
+        for (r in sorted) {
+            while (cursor < r.first) {
+                newEntries += stepEntries[cursor]
+                cursor++
+            }
+            newEntries += TemplateStep(
+                id = Ids.nextWith("step"),
+                templateId = "module",
+                label = "模块：${mod.name}",
+                blocks = listOf(newBlock("moduleCall", mapOf("module" to ParamValue.Text(mod.id))))
+            )
+            cursor = r.last + 1
+        }
+        while (cursor < stepEntries.size) {
+            newEntries += stepEntries[cursor]
+            cursor++
+        }
+        stepEntries = newEntries
+        refreshAll()
+        val msg = "✓ 已生成模块「${mod.name}」并合并 ${sorted.size} 处重复动作（现共 ${stepEntries.size} 步）"
+        stepStatus = msg
+        toast(msg)
+        return true
+    }
+
+    /** 将画布中监测到的重复积木段提取为模块，并把所有重复处替换为调用模块积木（可撤销）。 */
+    fun StudioState.extractCanvasRepeatedToModule(pattern: RepeatedBlockPattern): Boolean {
+        val mod = repo.extractRangesToModule(
+            suggestedName = pattern.suggestedModuleName,
+            ranges = pattern.occurrences,
+            desc = "自动从 ${pattern.occurrences.size} 处重复积木提炼：${pattern.previewSummary}"
+        ) ?: return false
+        commit()
+        toast("✓ 已提取模块「${mod.name}」并合并 ${pattern.occurrences.size} 处重复积木")
+        return true
     }
 
     /** 清空前要求确认，避免误触丢失已搭建流程。 */
@@ -734,35 +890,62 @@ import kotlinx.serialization.json.put
         usePoint: Boolean = false,
         proposal: SelectorProposal? = null
     ) {
+        val allNodes = stepAllBoundsNodes.ifEmpty { stepLayoutNodes }
+        val allProposals = NodeSelectorEngine.propose(node, allNodes)
+        val savedAnchorOptions = proposalsToSavedAnchorOptions(allProposals, node)
         val effectiveProposal = proposal ?: if (!node.locatable) {
-            NodeSelectorEngine.propose(node, stepAllBoundsNodes.ifEmpty { stepLayoutNodes }).firstOrNull()
+            allProposals.firstOrNull()
         } else null
         val resolved = effectiveProposal?.let { resolveStepSelectorFromProposal(it, node) }
         if (resolved != null) {
             val prop = effectiveProposal
             val (by, value, compass) = resolved
             val validBounds = node.hasValidBounds
-            // 子锚点 / 兄弟锚点 / 多处重名方案在真机点击时直击用户选中的节点中心，确保点中当前容器；
-            // 记入脚本的步骤仍严格保留该锚点的 by / value / compass，绝不退化成坐标。
-            val anchorPointsElsewhere = prop.strategy.startsWith("child_anchor") ||
-                prop.strategy == "sibling_compass" ||
-                !prop.uniqueOnScreen
-            val cx = if ((usePoint || anchorPointsElsewhere) && validBounds) node.centerX else null
-            val cy = if ((usePoint || anchorPointsElsewhere) && validBounds) node.centerY else null
+            // 自身不可点（clickable=false）或带 compass 寻父路径、以及子锚点/兄弟锚点/重名方案：
+            // bridge.uiClick(selector) 不会自动执行 compass 寻父，直接点不可点子 TextView 会被目标 App 忽略；
+            // 真机点击时按选中节点中心坐标触控触发，记入脚本的步骤仍严格保留 by / value / compass，绝不退化成坐标。
+            val useLivePoint = shouldUseCoordinateForLiveClick(
+                node = node,
+                usePoint = usePoint,
+                compass = compass,
+                proposal = prop
+            )
+            val cx = if (useLivePoint && validBounds) node.centerX else null
+            val cy = if (useLivePoint && validBounds) node.centerY else null
             val fbX = if (validBounds) node.centerX else null
             val fbY = if (validBounds) node.centerY else null
-            stepperClickNode(by, value, pointX = cx, pointY = cy, fallbackX = fbX, fallbackY = fbY, compass = compass)
+            val mergedOptions = ensureCurrentInAnchorOptions(savedAnchorOptions, by, "contains", value, compass)
+            stepperClickNode(
+                by, value,
+                pointX = cx, pointY = cy,
+                fallbackX = fbX, fallbackY = fbY,
+                compass = compass,
+                anchorOptions = mergedOptions
+            )
             return
         }
         if (node.locatable) {
             val by = node.selectorBy
             val value = node.rawSelectorValue
             val validBounds = node.hasValidBounds
-            val cx = if (usePoint && validBounds) node.centerX else null
-            val cy = if (usePoint && validBounds) node.centerY else null
+            val useLivePoint = shouldUseCoordinateForLiveClick(
+                node = node,
+                usePoint = usePoint,
+                compass = node.compassPath,
+                proposal = null
+            )
+            val cx = if (useLivePoint && validBounds) node.centerX else null
+            val cy = if (useLivePoint && validBounds) node.centerY else null
             val fbX = if (validBounds) node.centerX else null
             val fbY = if (validBounds) node.centerY else null
-            stepperClickNode(by, value, pointX = cx, pointY = cy, fallbackX = fbX, fallbackY = fbY, compass = node.compassPath)
+            val mergedOptions = ensureCurrentInAnchorOptions(savedAnchorOptions, by, "contains", value, node.compassPath)
+            stepperClickNode(
+                by, value,
+                pointX = cx, pointY = cy,
+                fallbackX = fbX, fallbackY = fbY,
+                compass = node.compassPath,
+                anchorOptions = mergedOptions
+            )
             return
         }
         if (!node.hasValidBounds) {
@@ -810,31 +993,60 @@ import kotlinx.serialization.json.put
         }
     }
 
-    /** 打开「插入积木」的积木库选择弹窗（类似三点菜单展开的积木页面）。 */
-    fun StudioState.openStepBlockPicker() { stepBlockPickerOpen = true }
+    /** 打开「插入积木」的积木库选择弹窗（默认追加到末尾）。 */
+    fun StudioState.openStepBlockPicker() {
+        stepInsertAfterIndex = null
+        stepBlockPickerOpen = true
+    }
 
-    fun StudioState.closeStepBlockPicker() { stepBlockPickerOpen = false }
+    /** 打开「插入积木」的积木库选择弹窗，选完后插入到第 [afterIndex] 步之后。 */
+    fun StudioState.openStepBlockPickerAfter(afterIndex: Int) {
+        stepInsertAfterIndex = afterIndex
+        stepBlockPickerOpen = true
+    }
+
+    fun StudioState.closeStepBlockPicker() {
+        stepBlockPickerOpen = false
+        stepInsertAfterIndex = null
+    }
 
     /**
-     * 从积木库选了一个积木：作为一条「自定义步骤」插入到「已录步骤」，然后关闭选择弹窗。
+     * 从积木库选了一个积木：作为一条「自定义步骤」插入到「已录步骤」（若设置了定点位置则插在该步之后），然后关闭选择弹窗。
      * 生成脚本时这条步骤原样展开成该积木（参数用目录默认值，之后可在画布上再改）。
      */
     fun StudioState.stepperInsertBlock(type: String) {
         val def = Catalog.byType(type) ?: return
         val label = Catalog.cleanName(def).ifBlank { type }
-        stepEntries = stepEntries + TemplateStep(
+        val entry = TemplateStep(
             id = Ids.nextWith("step"),
             templateId = "custom",
             label = "积木：$label",
             blocks = listOf(newBlock(type))
         )
         stepBlockPickerOpen = false
-        val msg = "✓ 已插入积木：$label（共 ${stepEntries.size} 步）"
-        stepStatus = msg
-        toast(msg)
+        insertStepEntry(entry)
     }
 
 internal fun isSupportedStepSelector(by: String): Boolean = by == "text" || by == "desc"
+
+/**
+ * 判断分步搭建下发「真机实时点击」时是否应按节点中心坐标触控触发（记入脚本的步骤仍按选择器+compass 保存）：
+ * - 节点自身 `clickable == false` 或需要 `compass` 寻父（如「点击立即返回」父可点 p3）时，
+ *   无障碍 `ui_click(selector)` 不会自动寻父，直接点不可点子 TextView 会被目标 App 忽略；
+ * - 子锚点、兄弟锚点或同屏重名节点同样需按选中节点中心触发。
+ */
+internal fun shouldUseCoordinateForLiveClick(
+    node: LayoutNode,
+    usePoint: Boolean,
+    compass: String,
+    proposal: SelectorProposal?
+): Boolean {
+    if (usePoint || !node.clickable || compass.isNotBlank()) return true
+    if (proposal == null) return false
+    return proposal.strategy.startsWith("child_anchor") ||
+        proposal.strategy == "sibling_compass" ||
+        !proposal.uniqueOnScreen
+}
 
 /**
  * 将推荐锚点方案（[SelectorProposal]）映射为可用于步进记步的 `(by, value, compass)`。
@@ -854,6 +1066,67 @@ internal fun resolveStepSelectorFromProposal(
         } else null
         else -> null
     }
+}
+
+/**
+ * 将 `NodeSelectorEngine.propose(...)` 返回的全部推荐方案转为 [SavedAnchorOption] 记忆列表：
+ * 保留顺序、过滤不可转成点击步骤的方案，并按 `(by, match, value, compass)` 去重。
+ */
+internal fun proposalsToSavedAnchorOptions(
+    proposals: List<SelectorProposal>,
+    fallbackNode: LayoutNode
+): List<SavedAnchorOption> {
+    val seen = LinkedHashSet<String>()
+    val result = mutableListOf<SavedAnchorOption>()
+    for (p in proposals) {
+        val resolved = resolveStepSelectorFromProposal(p, fallbackNode) ?: continue
+        val (by, value, compass) = resolved
+        val match = "contains"
+        val key = "$by|$match|$value|$compass"
+        if (!seen.add(key)) continue
+        result += SavedAnchorOption(
+            title = p.title,
+            strategy = p.strategy,
+            by = by,
+            match = match,
+            value = value,
+            compass = compass,
+            uniqueOnScreen = p.uniqueOnScreen,
+            description = p.description
+        )
+    }
+    return result
+}
+
+/** 确保当前选中的方案也在备选记忆列表里（便于用户切换后再切回原方案）。 */
+internal fun ensureCurrentInAnchorOptions(
+    existing: List<SavedAnchorOption>,
+    by: String,
+    match: String,
+    value: String,
+    compass: String
+): List<SavedAnchorOption> {
+    val normBy = if (by == "desc") "desc" else "text"
+    val normMatch = when (match) {
+        "eq", "regex", "contains" -> match
+        else -> "contains"
+    }
+    val exists = existing.any {
+        it.by == normBy && it.match == normMatch && it.value == value && it.compass == compass
+    }
+    if (exists) return existing
+    val clean = value.trim().ifEmpty { value }
+    val curOption = SavedAnchorOption(
+        title = "已选方案 · 「$clean」" + if (compass.isNotBlank()) "（$compass）" else "",
+        strategy = "selected",
+        by = normBy,
+        match = normMatch,
+        value = value,
+        compass = compass,
+        uniqueOnScreen = true,
+        description = "当时点击记下的定位方案"
+    )
+    return listOf(curOption) + existing
 }
 
 /**
@@ -918,6 +1191,187 @@ fun StudioState.stepperSkipOptionalStage() {
     if (stepWizardStage < 4) {
         stepStatus = "已跳过可选阶段「${listOf("选择 App", "识别页面", "选择节点", "添加动作")[stepWizardStage]}」。"
         stepperNextStage()
+    }
+}
+
+/**
+ * 在「⑤ 审查生成」页原地重选某条点击步骤的锚点方案（记忆功能）：
+ * 替换该步的 by / match / value / compass，但完整保留原 anchorOptions 记忆列表方便反复切换。
+ */
+fun StudioState.stepperSelectStepAnchor(index: Int, option: SavedAnchorOption) {
+    val current = stepEntries.getOrNull(index) as? NodeTapStep ?: return
+    val normBy = if (option.by == "desc") "desc" else "text"
+    val normMatch = when (option.match) {
+        "eq", "regex", "contains" -> option.match
+        else -> "contains"
+    }
+    val mergedOptions = ensureCurrentInAnchorOptions(
+        current.anchorOptions.ifEmpty { buildFallbackAnchorOptions(current.by, current.match, current.value, current.compass) },
+        normBy, normMatch, option.value, option.compass
+    )
+    val updated = current.copy(
+        by = normBy,
+        match = normMatch,
+        value = option.value,
+        compass = option.compass,
+        anchorOptions = mergedOptions
+    )
+    stepEntries = stepEntries.toMutableList().also { it[index] = updated }
+    val msg = "✓ 已将第 ${index + 1} 步换为：${updated.label}"
+    stepStatus = msg
+    toast(msg)
+}
+
+/** 在「⑤ 审查生成」页手动微调某条点击步骤的定位方式、匹配模式、文案或寻父路径。 */
+fun StudioState.stepperUpdateNodeTapStep(
+    index: Int,
+    by: String,
+    match: String,
+    value: String,
+    compass: String
+) {
+    val trimmedVal = value.trim()
+    if (trimmedVal.isEmpty()) {
+        toast("定位文案不能为空")
+        return
+    }
+    val current = stepEntries.getOrNull(index) as? NodeTapStep ?: return
+    val normBy = if (by == "desc") "desc" else "text"
+    val normMatch = when (match) {
+        "eq", "regex", "contains" -> match
+        else -> "contains"
+    }
+    val normCompass = compass.trim()
+    val mergedOptions = ensureCurrentInAnchorOptions(
+        current.anchorOptions.ifEmpty { buildFallbackAnchorOptions(current.by, current.match, current.value, current.compass) },
+        normBy, normMatch, trimmedVal, normCompass
+    )
+    val updated = current.copy(
+        by = normBy,
+        match = normMatch,
+        value = trimmedVal,
+        compass = normCompass,
+        anchorOptions = mergedOptions
+    )
+    stepEntries = stepEntries.toMutableList().also { it[index] = updated }
+    val msg = "✓ 已更新第 ${index + 1} 步：${updated.label}"
+    stepStatus = msg
+    toast(msg)
+}
+
+/**
+ * 将任意 [Project]（画布 / 模板 / 示例 / JS 脚本导入结果）导入到「分步搭建」中进行可视化编辑：
+ * - 还原目标 App 与全部步骤（点击步骤附带可切换锚点方案）；
+ * - 自动定位到阶段 5「⑤ 审查生成」，可直接重选锚点、增删排序，也可切回「③ 选择节点」继续追加。
+ */
+fun StudioState.stepperImportProject(
+    project: Project,
+    sourceLabel: String,
+    enterGuide: Boolean = true
+): Int {
+    val bundle = projectToStepEntries(project, sourceLabel)
+    if (bundle.entries.isEmpty()) {
+        val msg = "「${bundle.sourceName}」中没有可导入的步骤"
+        stepStatus = msg
+        toast(msg)
+        return 0
+    }
+    stepEntries = bundle.entries
+    if (bundle.targetPkg.isNotBlank()) stepTargetPkg = bundle.targetPkg
+    if (bundle.targetApp.isNotBlank()) {
+        stepTargetApp = bundle.targetApp
+    } else if (bundle.targetPkg.isNotBlank() && stepTargetApp.isBlank()) {
+        stepTargetApp = bundle.targetPkg
+    }
+    stepTargetMismatchPkg = ""
+    stepTargetMismatchLabel = ""
+    stepErrorDialog = ""
+    stepWizardStage = 4
+    val tapCount = bundle.entries.count { it is NodeTapStep }
+    val msg = if (tapCount > 0) {
+        "✓ 已从「${bundle.sourceName}」导入 ${bundle.entries.size} 步（含 $tapCount 条可换锚点点击），可直接在下方重选锚点或继续录新步。"
+    } else {
+        "✓ 已从「${bundle.sourceName}」导入 ${bundle.entries.size} 步，可调整顺序、增删动作或继续录新步。"
+    }
+    stepStatus = msg
+    if (enterGuide) {
+        showTemplatePicker = false
+        if (overlay == Overlay.TEMPLATES || overlay == Overlay.GUIDE) overlay = Overlay.NONE
+        if (beginnerMode) changeBeginnerMode(false)
+        pane = Pane.DEVICE
+        mobileSheet = MobileSheet.DEVICE
+        deviceTab = "guide"
+        stepFullscreen = true
+    }
+    toast("已导入「${bundle.sourceName}」到分步搭建（${bundle.entries.size} 步）")
+    return bundle.entries.size
+}
+
+/** 从当前画布工程导入到分步搭建编辑。 */
+fun StudioState.stepperImportFromCurrentCanvas(): Int {
+    val name = repo.current.name.ifBlank { "当前画布" }
+    return stepperImportProject(repo.current, "画布：$name")
+}
+
+/** 从模板库直接导入指定模板到分步搭建编辑。 */
+fun StudioState.stepperImportFromTemplate(template: Template): Int {
+    showTemplatePicker = false
+    return stepperImportProject(template.build(), "模板：${template.title}")
+}
+
+/** 直接把内置实战示例导入到分步搭建编辑。 */
+fun StudioState.stepperImportExample(): Int {
+    showTemplatePicker = false
+    return stepperImportProject(Samples.exampleProject(), "示例：京东领券中心")
+}
+
+/** 直接解析一段 AutoJs6 JS 文本并导入到分步搭建编辑。 */
+fun StudioState.stepperImportFromJsText(
+    jsCode: String,
+    sourceName: String = "导入脚本",
+    enterGuide: Boolean = true
+): Int {
+    if (jsCode.isBlank()) {
+        toast("脚本内容为空，无法导入")
+        return 0
+    }
+    val result = try {
+        com.autojs6.studio.importer.ScriptImporter.import(jsCode, sourceName)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val msg = "解析脚本失败：${e.message ?: e::class.simpleName}"
+        stepStatus = msg
+        toast(msg)
+        return 0
+    }
+    if (result.total == 0) {
+        toast("这个脚本里没有可导入的步骤")
+        return 0
+    }
+    return stepperImportProject(result.project, "脚本：$sourceName", enterGuide = enterGuide)
+}
+
+/** 弹出文件选择器，从本地 `.js` / `.json` 脚本或工程文件直接导入到分步搭建编辑。 */
+fun StudioState.stepperImportFromLocalScript() {
+    scope.launch {
+        val picked = platform.openTextFile(listOf("js", "json", "txt")) ?: return@launch
+        val (fileName, content) = picked
+        val name = fileName.substringBeforeLast('.').ifBlank { "本地脚本" }
+        if (fileName.endsWith(".json", ignoreCase = true)) {
+            val parsed = try {
+                com.autojs6.studio.importer.FlowIrImporter.tryImport(content, name)?.project
+                    ?: lenientJson.decodeFromString(Project.serializer(), content)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("解析工程 JSON 失败：${e.message ?: e::class.simpleName}")
+                return@launch
+            }
+            stepperImportProject(parsed, "工程：$name")
+        } else {
+            stepperImportFromJsText(content, name)
+        }
     }
 }
 

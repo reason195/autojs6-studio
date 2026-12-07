@@ -620,6 +620,9 @@ private fun MoreMenu(state: StudioState) {
                     MenuActionRow("导入 JS 脚本", "自动转为可视化积木", Icons.Filled.Add) {
                         open = false; state.importScript()
                     }
+                    MenuActionRow("导入脚本到分步编辑", "把本地 .js / .json 拆成可换锚点的步骤", Icons.Filled.Edit) {
+                        open = false; state.stepperImportFromLocalScript()
+                    }
                     MenuActionRow("手机端脚本同步", "从手机拉取或推送保存", Icons.Filled.Share) {
                         open = false; state.openDeviceScriptsDialog()
                     }
@@ -663,6 +666,9 @@ private fun MoreMenu(state: StudioState) {
                     MenuGroupTitle("模板与工程文件")
                     MenuActionRow("模板库", "套用现成脚本或示例快速上手", Icons.AutoMirrored.Filled.List) {
                         open = false; state.openTemplates()
+                    }
+                    MenuActionRow("示例进分步编辑", "把京东领券中心示例导入到分步搭建编辑", Icons.Filled.Edit) {
+                        open = false; state.stepperImportExample()
                     }
                     MenuActionRow("快速开始主页", "选模板、真机搭建或空画布", Icons.Filled.Home) {
                         open = false; state.openQuickStart()
@@ -1012,6 +1018,11 @@ private fun CanvasColumn(
                 )
                 Spacer(Modifier.width(8.dp))
             }
+            val hasCanvasBlocks = project.root.children["body"].orEmpty().isNotEmpty()
+            SmallButton("分步编辑", enabled = hasCanvasBlocks) {
+                state.stepperImportFromCurrentCanvas()
+            }
+            Spacer(Modifier.width(6.dp))
             SmallButton("+ 模块") {
                 state.repo.addModule(state.repo.nextModuleName())
                 state.commit()
@@ -1030,7 +1041,8 @@ private fun CanvasColumn(
                 onTemplates = { state.openTemplates() },
                 onShowPalette = onOpenPalette,
                 onShowGuide = { state.showGuide = true },
-                drag = if (wideLayout) state.paletteDrag else null
+                drag = if (wideLayout) state.paletteDrag else null,
+                onExtractRepeated = { state.extractCanvasRepeatedToModule(it) }
             )
         }
     }

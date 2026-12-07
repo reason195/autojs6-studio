@@ -456,14 +456,13 @@ fun LayoutBoundsInspector(
                         }
                     } else {
                         val dockTop = manualDockTop ?: shouldDockNodeCardAtTop(sel, dh)
-                        val maxFrac = computeNodeCardMaxHeightFraction(sel, dh, dockTop)
+                        val maxFrac = computeNodeCardMaxHeightFraction(sel, dh, dockTop).coerceAtLeast(0.44f)
+                        val maxCardH = (this@BoxWithConstraints.maxHeight * maxFrac).coerceAtLeast(220.dp)
                         Box(
                             Modifier
                                 .align(if (dockTop) Alignment.TopCenter else Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .heightIn(max = (this@BoxWithConstraints.maxHeight * maxFrac).coerceAtLeast(136.dp))
                                 .padding(horizontal = 6.dp, vertical = 6.dp)
-                                .verticalScroll(rememberScrollState())
                         ) {
                             SelectedNodeCard(
                                 sel = sel,
@@ -486,7 +485,8 @@ fun LayoutBoundsInspector(
                                 onCopySelector = { onCopySelector(sel) },
                                 onCopyCode = onCopyCode,
                                 onExplainNode = onExplainNode?.let { fn -> { fn(sel) } },
-                                onRefresh = onRefresh
+                                onRefresh = onRefresh,
+                                modifier = Modifier.fillMaxWidth().heightIn(max = maxCardH)
                             )
                         }
                     }
@@ -636,17 +636,28 @@ private fun SelectedNodeCard(
     onCopySelector: () -> Unit,
     onCopyCode: ((String, String) -> Unit)? = null,
     onExplainNode: (() -> Unit)? = null,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val proposals = remember(sel, allNodes) {
         NodeSelectorEngine.propose(sel, allNodes)
     }
     var selectedProposalIndex by remember(sel, proposals) { mutableStateOf(0) }
     val selectedProposal = proposals.getOrNull(selectedProposalIndex) ?: proposals.firstOrNull()
-    StudioCard(
-        accentBorder = P.accent.copy(alpha = 0.5f),
-        contentPadding = PaddingValues(if (compact) 10.dp else 14.dp)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = P.card,
+        border = BorderStroke(1.dp, P.accent.copy(alpha = 0.5f)),
+        shadowElevation = 6.dp
     ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(if (compact) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
+        ) {
         if (hitStack.size > 1) {
             Row(
                 Modifier.fillMaxWidth(),
@@ -805,7 +816,7 @@ private fun SelectedNodeCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    if (proposals.size > 1) "点选推荐锚点（已选将用于记步和复制）：" else "当前定位方案：",
+                    if (proposals.size > 1) "点选推荐锚点（共 ${proposals.size} 个，左右滑动查看全部）：" else "当前定位方案：",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                     color = P.textDim
@@ -814,7 +825,7 @@ private fun SelectedNodeCard(
                     Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     proposals.forEachIndexed { index, proposal ->
@@ -822,24 +833,65 @@ private fun SelectedNodeCard(
                         val borderColor = when {
                             active -> P.accent
                             proposal.uniqueOnScreen -> P.ok.copy(alpha = 0.45f)
-                            else -> P.warn.copy(alpha = 0.45f)
+                            else -> P.borderSoft
+                        }
+                        val displayPrimary = proposal.value.trim().ifBlank { proposal.title }
+                        val strategyBadge = buildString {
+                            when (proposal.strategy) {
+                                "child_anchor_k", "self+compass_k", "contains+compass_k" -> append("抗改版 ↑${proposal.compass.ifBlank { "k4" }}")
+                                "child_anchor" -> append("子锚点 ↑${proposal.compass}")
+                                "sibling_compass" -> append("兄弟 ${proposal.compass}")
+                                "id" -> append(if (proposal.compass.isNotBlank()) "ID ↑${proposal.compass}" else "ID")
+                                "contains", "contains+compass_p" -> append(if (proposal.compass.isNotBlank()) "模糊 ↑${proposal.compass}" else "模糊")
+                                "multi_attr" -> append("组合")
+                                "ocr" -> append("OCR")
+                                "coord" -> append("坐标")
+                                else -> append(if (proposal.compass.isNotBlank()) "↑${proposal.compass}" else proposal.by.ifBlank { "直点" })
+                            }
+                            if (proposal.uniqueOnScreen && proposal.strategy != "coord") append(" · 唯一")
                         }
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (active) P.accent else P.panelAlt,
-                            border = BorderStroke(1.dp, borderColor),
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (active) P.accent.copy(alpha = 0.14f) else P.panelAlt,
+                            border = BorderStroke(if (active) 1.25.dp else 1.dp, borderColor),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { selectedProposalIndex = index }
                         ) {
-                            Text(
-                                text = "${if (active) "✓ " else ""}${proposal.title}",
-                                fontSize = 10.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (active) P.onAccent else P.text,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            Row(
+                                Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    if (active) "✓" else "○",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (active) P.accent else P.textDim
+                                )
+                                Text(
+                                    text = displayPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) P.text else P.text.copy(alpha = 0.9f),
+                                    softWrap = false,
+                                    maxLines = 1
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (active) P.accent else P.codeBg
+                                ) {
+                                    Text(
+                                        text = strategyBadge,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (active) P.onAccent else if (proposal.uniqueOnScreen) P.ok else P.textDim,
+                                        softWrap = false,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -924,6 +976,7 @@ private fun SelectedNodeCard(
                 CompactChipButton("排查命中", enabled = !busy) { onExplainNode() }
             }
             CompactChipButton("刷新", enabled = !busy) { onRefresh() }
+        }
         }
     }
 }

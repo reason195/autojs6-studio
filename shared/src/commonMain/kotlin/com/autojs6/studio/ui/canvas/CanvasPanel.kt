@@ -4,7 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +43,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import com.autojs6.studio.step.RepeatedBlockPattern
+import com.autojs6.studio.step.detectRepeatedBlockPatterns
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -101,7 +105,8 @@ fun CanvasPanel(
     onTemplates: () -> Unit = {},
     onShowPalette: () -> Unit = {},
     onShowGuide: () -> Unit = {},
-    drag: PaletteDragState? = null
+    drag: PaletteDragState? = null,
+    onExtractRepeated: ((RepeatedBlockPattern) -> Unit)? = null
 ) {
     val scope = repo.currentScope
     val module = repo.currentModule()
@@ -129,6 +134,9 @@ fun CanvasPanel(
     } else Modifier
 
     val rootId = repo.scopeRootId()
+    val repeatedBlocks = remember(body) { detectRepeatedBlockPatterns(body) }
+    var dismissedRepeatedSig by remember(rootId) { mutableStateOf<String?>(null) }
+    val activeRepeated = repeatedBlocks.firstOrNull { it.signature != dismissedRepeatedSig }
     if (drag != null) {
         DisposableEffect(drag, rootId) { onDispose { drag.unregisterContainer(rootId, "body") } }
     }
@@ -169,6 +177,43 @@ fun CanvasPanel(
                             placeholder = "如 pkg",
                             modifier = Modifier.width(105.dp)
                         )
+                    }
+                }
+            }
+        }
+        if (activeRepeated != null && onExtractRepeated != null) {
+            item(key = "repeated-blocks-banner") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = P.accent.copy(alpha = 0.09f),
+                    border = BorderStroke(1.dp, P.accent.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "🔁 监测到重复动作（出现 ${activeRepeated.occurrences.size} 次，可精简 ${activeRepeated.savedBlocks} 块积木）",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = P.text
+                        )
+                        Text(
+                            activeRepeated.previewSummary,
+                            fontSize = 10.5.sp,
+                            color = P.textDim,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SmallButton("✨ 生成模块并替换", primary = true) {
+                                onExtractRepeated(activeRepeated)
+                            }
+                            SmallButton("忽略") {
+                                dismissedRepeatedSig = activeRepeated.signature
+                            }
+                        }
                     }
                 }
             }
@@ -255,20 +300,38 @@ private fun BlockCard(
     }
     val accent = Color(Catalog.colorOf(def.cat))
     val selected = selectedId == block.id
+    var isDragging by remember(block.id) { mutableStateOf(false) }
+    var dragOffsetY by remember(block.id) { mutableStateOf(0f) }
 
     val cardShape = RoundedCornerShape(currentStudioStyle.shapeLg)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .zIndex(if (isDragging) 10f else 0f)
+            .graphicsLayer {
+                translationY = dragOffsetY
+                if (isDragging) {
+                    scaleX = 1.015f
+                    scaleY = 1.015f
+                }
+            }
             .then(if (drag != null) Modifier.onGloballyPositioned {
                 drag.registerCard(DropCard(block.id, parentId, slot, index, it.boundsInRoot()))
             } else Modifier),
         shape = cardShape,
         color = P.card,
-        shadowElevation = if (selected) 4.dp else 1.dp,
+        shadowElevation = when {
+            isDragging -> 10.dp
+            selected -> 4.dp
+            else -> 1.dp
+        },
         border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) accent else P.borderSoft
+            width = if (isDragging || selected) 2.dp else 1.dp,
+            color = when {
+                isDragging -> P.accent
+                selected -> accent
+                else -> P.borderSoft
+            }
         )
     ) {
         Column(
@@ -314,43 +377,76 @@ private fun BlockCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
-                // 长按拖拽排序手柄（低调克制，不喧宾夺主）
+                // 按住即可直接上下拖动排序（无需干等长按，手势即时跟手反馈）
                 val dragDensity = LocalDensity.current
-                val stepPx = with(dragDensity) { 40.dp.toPx() }
+                val stepPx = with(dragDensity) { 46.dp.toPx() }
                 Box(
                     Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (selected) P.panelAlt else Color.Transparent)
+                        .size(width = 36.dp, height = 34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            when {
+                                isDragging -> P.accent.copy(alpha = 0.22f)
+                                selected -> P.panelAlt
+                                else -> P.codeBg.copy(alpha = 0.55f)
+                            }
+                        )
                         .pointerInput(block.id, stepPx) {
                             var accY = 0f
                             var shifted = false
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { accY = 0f; shifted = false },
-                                onDragEnd = { if (shifted) onCommit(); accY = 0f; shifted = false },
-                                onDragCancel = { if (shifted) onCommit(); accY = 0f; shifted = false },
-                                onDrag = { change, dragAmount ->
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    isDragging = true
+                                    dragOffsetY = 0f
+                                    accY = 0f
+                                    shifted = false
+                                },
+                                onDragEnd = {
+                                    isDragging = false
+                                    dragOffsetY = 0f
+                                    if (shifted) onCommit()
+                                    accY = 0f
+                                    shifted = false
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                    dragOffsetY = 0f
+                                    if (shifted) onCommit()
+                                    accY = 0f
+                                    shifted = false
+                                },
+                                onVerticalDrag = { change, dragAmount ->
                                     change.consume()
-                                    accY += dragAmount.y
-                                    if (accY >= stepPx) {
+                                    accY += dragAmount
+                                    dragOffsetY = accY.coerceIn(-stepPx * 0.7f, stepPx * 0.7f)
+                                    while (accY >= stepPx) {
                                         if (!shifted) repo.snapshot("调整顺序")
                                         if (repo.shiftBlock(block.id, 1, snapshot = false, saveNow = false)) {
                                             shifted = true
+                                            accY -= stepPx
+                                            dragOffsetY = accY.coerceIn(-stepPx * 0.7f, stepPx * 0.7f)
+                                        } else {
+                                            accY = stepPx * 0.4f
+                                            break
                                         }
-                                        accY -= stepPx
-                                    } else if (accY <= -stepPx) {
+                                    }
+                                    while (accY <= -stepPx) {
                                         if (!shifted) repo.snapshot("调整顺序")
                                         if (repo.shiftBlock(block.id, -1, snapshot = false, saveNow = false)) {
                                             shifted = true
+                                            accY += stepPx
+                                            dragOffsetY = accY.coerceIn(-stepPx * 0.7f, stepPx * 0.7f)
+                                        } else {
+                                            accY = -stepPx * 0.4f
+                                            break
                                         }
-                                        accY += stepPx
                                     }
                                 }
                             )
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    DragDotsGlyph(color = P.textDim.copy(alpha = if (selected) 0.85f else 0.45f))
+                    DragDotsGlyph(color = if (isDragging) P.accent else P.textDim.copy(alpha = if (selected) 0.9f else 0.6f))
                 }
             }
 

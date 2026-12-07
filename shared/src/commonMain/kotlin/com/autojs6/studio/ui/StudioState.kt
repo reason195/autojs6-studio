@@ -536,6 +536,9 @@ class StudioState(
     /** 「插入积木」：积木库选择弹窗是否打开。 */
     var stepBlockPickerOpen by mutableStateOf(false)
         internal set
+    /** 审查页定点插入位置：非空时把新插入的动作/积木/模块插在 stepEntries[idx] 之后，null 则追加到末尾。 */
+    var stepInsertAfterIndex by mutableStateOf<Int?>(null)
+        internal set
     /** 抓取到的界面树（layouts）文本，供排查/给 AI 用。 */
     var stepLayoutsText by mutableStateOf("")
         internal set

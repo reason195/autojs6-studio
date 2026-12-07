@@ -35,6 +35,9 @@ object NodeSelectorEngine {
     private val WIDGET_PREFIX_RE = Regex("""^android\.widget\.""")
     private val WHITESPACE_RUN_RE = Regex("""\s+""")
     private val VOLATILE_COUNTER_RE = Regex("""^\d+(?:\s*[s秒%]|:\d+|/\d+)?$""", RegexOption.IGNORE_CASE)
+    private val CJK_CHAR_RE = Regex("""[\u4E00-\u9FFF]""")
+    private val OPAQUE_HASH_RE = Regex("""^(?:[0-9a-fA-F]{8,}|[0-9]{6,}|[A-Za-z0-9_-]{14,}|https?://\S+|data:\S+)$""")
+    private val TECHNICAL_ID_RE = Regex("""^[A-Za-z]+[_-][A-Za-z0-9_-]+$""")
     private const val LONG_TEXT_THRESHOLD = 36
 
     // 与 AutoJs6 6.8+ CompassParser.kt 严格对齐的四类段规则（段之间直接拼接，不能加多余 ">"）
@@ -72,6 +75,25 @@ object NodeSelectorEngine {
     internal fun isVolatileCounterText(raw: String): Boolean {
         val trimmed = raw.trim()
         return trimmed.isNotEmpty() && VOLATILE_COUNTER_RE.matches(trimmed)
+    }
+
+    /** 判断文本是否包含中文可读字符。 */
+    internal fun hasReadableCjk(raw: String): Boolean = CJK_CHAR_RE.containsMatchIn(raw)
+
+    /**
+     * 判断文本是否为无语义的哈希串/随机编号/URL/技术标识（如 "400890251b7c9e..."、"skuId_1002"），
+     * 选子锚点时必须大幅降权，避免霸占「每日来京东特价」「去看看」等人话中文锚点的前排位置。
+     */
+    internal fun isOpaqueHashOrToken(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || hasReadableCjk(trimmed)) return false
+        if (OPAQUE_HASH_RE.matches(trimmed)) return true
+        if (TECHNICAL_ID_RE.matches(trimmed) && trimmed.any { it.isDigit() }) return true
+        // 不含空格且同时混杂数字与字母且长度 >= 8 的无语义串（如 "400890251b..."）
+        if (!trimmed.contains(' ') && trimmed.length >= 8 && trimmed.any { it.isDigit() } && trimmed.any { it.isLetter() }) {
+            return true
+        }
+        return false
     }
 
     /** 对齐 AutoJs6 `NodeSelectorSnippets.simplifyClassName`：去掉 `android.widget.` 前缀。 */
@@ -291,21 +313,25 @@ object NodeSelectorEngine {
             }
             innerLocatables
                 .sortedWith(
-                    compareByDescending<LayoutNode> {
-                        val c = if (it.selectorBy == "text") (textCounts[it.rawSelectorValue] ?: 0) else (descCounts[it.rawSelectorValue] ?: 0)
-                        if (c <= 1) 1 else 0
-                    }
+                    compareBy<LayoutNode> { if (isOpaqueHashOrToken(it.rawSelectorValue)) 1 else 0 }
+                        .thenByDescending { if (hasReadableCjk(it.rawSelectorValue)) 1 else 0 }
                         .thenBy { if (isVolatileCounterText(it.rawSelectorValue)) 1 else 0 }
+                        .thenByDescending {
+                            val c = if (it.selectorBy == "text") (textCounts[it.rawSelectorValue] ?: 0) else (descCounts[it.rawSelectorValue] ?: 0)
+                            if (c <= 1) 1 else 0
+                        }
                         .thenBy { if (it.clickableAncestorSteps > 0) it.clickableAncestorSteps else 99 }
                         .thenByDescending { if (it.id.isNotBlank()) 1 else 0 }
                         .thenBy { it.rawSelectorValue.length }
                 )
                 .distinctBy { it.selectorBy to it.rawSelectorValue }
-                .take(3)
+                .take(4)
                 .forEachIndexed { idx, anchor ->
                     val by = anchor.selectorBy
                     val raw = anchor.rawSelectorValue
                     val uniq = (if (by == "text") textCounts[raw] else descCounts[raw])?.let { it <= 1 } ?: true
+                    val isHash = isOpaqueHashOrToken(raw)
+                    val isCounter = isVolatileCounterText(raw)
                     val steps = when {
                         anchor.clickableAncestorSteps > 0 -> anchor.clickableAncestorSteps
                         anchor.depth > target.depth && target.depth > 0 -> (anchor.depth - target.depth).coerceIn(1, 12)
@@ -313,8 +339,10 @@ object NodeSelectorEngine {
                     }
                     val kc = clickableCompassForSteps(steps)
                     val cp = if (steps > 0) "p$steps" else kc
-                    val anchorPreview = previewValue(raw, 10)
-                    val baseScore = (if (uniq) 94 else 72) - idx * 3
+                    val anchorPreview = previewValue(raw, 24)
+                    val readableBonus = if (hasReadableCjk(raw)) 6 else 0
+                    val noisePenalty = (if (isHash) 35 else 0) + (if (isCounter) 18 else 0)
+                    val baseScore = (if (uniq) 94 else 78) + readableBonus - noisePenalty - idx * 3
                     out += SelectorProposal(
                         title = "子锚点 $by(\"$anchorPreview\") ↑$cp",
                         strategy = "child_anchor",
@@ -331,7 +359,7 @@ object NodeSelectorEngine {
                             "借用内部「$anchorPreview」向上 $cp 级定位当前容器${if (uniq) "（屏幕唯一）" else "（屏幕有多处）"}"
                         }
                     )
-                    if (!cp.startsWith("k")) {
+                    if (!cp.startsWith("k") && !isHash) {
                         out += SelectorProposal(
                             title = "子锚点 $by(\"$anchorPreview\") ↑$kc（抗改版）",
                             strategy = "child_anchor_k",
@@ -450,7 +478,7 @@ object NodeSelectorEngine {
         return out
             .distinctBy { listOf(it.by, it.value, it.compass, it.strategy) }
             .sortedByDescending { it.score }
-            .take(6)
+            .take(8)
     }
 
     /**

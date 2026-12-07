@@ -1025,13 +1025,14 @@ class McpClient(
         val w = if (size.usable) size.width else 1080
         val h = if (size.usable) size.height else 2400
         val x = w / 2
-        // 内容区 32%~72%：避开顶部标签栏和底部手势条/导航栏。
-        val top = (h * 0.32).toInt()
-        val bottom = (h * 0.72).toInt()
+        // 内容区 42%~64%（22% 屏高）配合 620ms 稳速滑动：避开顶栏底栏且抑制 Android Fling 惯性飞滚，
+        // 每次点击下滑稳稳滚动约 1.5~2 张任务卡片，不会一下甩过头错过任务。
+        val top = (h * 0.42).toInt()
+        val bottom = (h * 0.64).toInt()
         return if (scrollDown) {
-            uiSwipe(x, bottom, x, top, durationMs = 320, timeoutMs = timeoutMs)
+            uiSwipe(x, bottom, x, top, durationMs = 620, timeoutMs = timeoutMs)
         } else {
-            uiSwipe(x, top, x, bottom, durationMs = 320, timeoutMs = timeoutMs)
+            uiSwipe(x, top, x, bottom, durationMs = 620, timeoutMs = timeoutMs)
         }
     }
 

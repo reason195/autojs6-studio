@@ -49,7 +49,8 @@ class FloatingControlService : Service() {
     private lateinit var wm: WindowManager
     private var root: FrameLayout? = null
     private var expandedPanel: LinearLayout? = null
-    private var collapsedBall: TextView? = null
+    private var collapsedBall: FrameLayout? = null
+    private var collapsedDot: View? = null
     private var statusView: TextView? = null
     private var recordChip: TextView? = null
     private var params: WindowManager.LayoutParams? = null
@@ -131,6 +132,7 @@ class FloatingControlService : Service() {
         root = null
         expandedPanel = null
         collapsedBall = null
+        collapsedDot = null
         statusView = null
         recordChip = null
         if (isCurrent) {
@@ -213,7 +215,22 @@ class FloatingControlService : Service() {
             }
         }
 
-        val collapseBtn = headerIcon("—") { toggleCollapsed() }
+        val collapseBtn = TextView(this).apply {
+            text = "● 缩点"
+            setTextColor(0xFFE8EDF6.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(7).toFloat()
+                setColor(0x28FFFFFF)
+            }
+            setPadding(dp(7), 0, dp(7), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(24)).apply {
+                marginStart = dp(4)
+            }
+            isClickable = true
+            setOnClickListener { toggleCollapsed() }
+        }
         val closeBtn = headerIcon("✕", danger = true) { stopSelf() }
 
         header.addView(badge)
@@ -273,23 +290,22 @@ class FloatingControlService : Service() {
         panel.addView(navRow)
         panel.addView(actionRow)
 
-        // 2) 折叠态悬浮球：48dp 圆形胶囊，拖动贴边，轻点展开
-        val ball = TextView(this).apply {
-            text = "A6"
-            setTextColor(0xFFFFF4E6.toInt())
-            setTypeface(null, Typeface.BOLD)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.CENTER
-            background = buildBallBackground()
-            elevation = dp(8).toFloat()
-            layoutParams = FrameLayout.LayoutParams(dp(48), dp(48))
+        // 2) 折叠态极简圆点：20dp 贴边半透明发光小圆点（外层 36dp 易点热区），拖动贴边、轻点展开
+        val dot = View(this).apply {
+            background = buildDotBackground()
+            elevation = dp(4).toFloat()
+            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+        }
+        val ball = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(36), dp(36))
             visibility = View.GONE
+            addView(dot)
         }
 
         container.addView(panel)
         container.addView(ball)
 
-        // 拖动绑定：展开态按住顶栏或空白区域拖动；折叠态拖动悬浮球且松手贴边，轻点展开
+        // 拖动绑定：展开态按住顶栏或空白区域拖动；折叠态拖动小圆点且松手贴边，轻点展开
         attachDrag(header, container, lp, snapToEdge = false)
         attachDrag(panel, container, lp, snapToEdge = false)
         attachDrag(ball, container, lp, snapToEdge = true, onTap = { toggleCollapsed() })
@@ -300,23 +316,24 @@ class FloatingControlService : Service() {
         root = container
         expandedPanel = panel
         collapsedBall = ball
+        collapsedDot = dot
         params = lp
         refreshRecordChip()
         watchStatus()
         running = true
     }
 
-    private fun buildBallBackground(): GradientDrawable = GradientDrawable().apply {
+    private fun buildDotBackground(): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
-        setColor(0xF5191C24.toInt())
-        setStroke(dp(2), if (recordToScript) 0xFF52C48A.toInt() else 0xFFE09F5A.toInt())
+        setColor(if (recordToScript) 0xCC34C77B.toInt() else 0xCCE09F5A.toInt())
+        setStroke(dp(2), 0xE6FFFFFF.toInt())
     }
 
     private fun toggleCollapsed() {
         collapsed = !collapsed
         expandedPanel?.visibility = if (collapsed) View.GONE else View.VISIBLE
         collapsedBall?.visibility = if (collapsed) View.VISIBLE else View.GONE
-        collapsedBall?.background = buildBallBackground()
+        collapsedDot?.background = buildDotBackground()
         val lp = params ?: return
         val v = root ?: return
         clampPosition(lp, snapToEdge = collapsed)
@@ -332,7 +349,7 @@ class FloatingControlService : Service() {
             setColor(if (recordToScript) 0x3334B578 else 0x26FFFFFF)
             if (recordToScript) setStroke(dp(1), 0x8052C48A.toInt())
         }
-        collapsedBall?.background = buildBallBackground()
+        collapsedDot?.background = buildDotBackground()
     }
 
     private fun bringStudioToFront() {
@@ -403,12 +420,12 @@ class FloatingControlService : Service() {
         return dp(268).coerceAtMost(available)
     }
 
-    /** 限制悬浮窗停留在屏幕安全区内；折叠为球时松手自动吸附左/右边。 */
+    /** 限制悬浮窗停留在屏幕安全区内；缩成小圆点时松手紧贴左/右边。 */
     private fun clampPosition(lp: WindowManager.LayoutParams, snapToEdge: Boolean) {
         val dm = resources.displayMetrics
-        val margin = dp(8)
-        val estWidth = if (collapsed) dp(48) else (expandedPanel?.width?.takeIf { it > 0 } ?: panelTargetWidthPx())
-        val estHeight = if (collapsed) dp(48) else (expandedPanel?.height?.takeIf { it > 0 } ?: dp(122))
+        val margin = if (collapsed) dp(2) else dp(8)
+        val estWidth = if (collapsed) dp(36) else (expandedPanel?.width?.takeIf { it > 0 } ?: panelTargetWidthPx())
+        val estHeight = if (collapsed) dp(36) else (expandedPanel?.height?.takeIf { it > 0 } ?: dp(122))
         val maxX = (dm.widthPixels - estWidth - margin).coerceAtLeast(margin)
         val minY = dp(24)
         val maxY = (dm.heightPixels - estHeight - dp(36)).coerceAtLeast(minY)

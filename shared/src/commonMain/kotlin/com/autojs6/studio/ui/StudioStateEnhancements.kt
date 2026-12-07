@@ -427,6 +427,38 @@ fun StudioState.importDeviceScript(path: String) {
     }
 }
 
+/** 从手机拉取 `.js` 脚本并直接导入到「分步搭建」进行可视化步骤编辑与锚点重选。 */
+fun StudioState.importDeviceScriptToStepper(path: String) {
+    if (deviceScriptsLoading) return
+    val targetNorm = normUrl(bridgeUrl)
+    applyBridgeConfig()
+    deviceScriptsLoading = true
+    deviceScriptsStatus = "正在拉取「$path」导入到分步搭建…"
+    deviceScriptsJob = scope.launch {
+        try {
+            val content = withContext(Dispatchers.Default) { bridge.filesRead(path) }
+            if (content.isNullOrBlank()) {
+                deviceScriptsStatus = "脚本「$path」为空或读取失败"
+                return@launch
+            }
+            val name = path.substringAfterLast('/').substringAfterLast('\\')
+                .substringBeforeLast('.').ifBlank { "device_script" }
+            val result = withContext(Dispatchers.Default) { ScriptImporter.import(content, name) }
+            if (!deviceScriptsDialogOpen || normUrl(bridgeUrl) != targetNorm) return@launch
+            devicePushPath = path
+            deviceScriptsDialogOpen = false
+            stepperImportProject(result.project, "手机脚本：$name")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (normUrl(bridgeUrl) != targetNorm) return@launch
+            deviceScriptsStatus = "导入到分步搭建失败：${safeErrorMessage(e)}"
+        } finally {
+            deviceScriptsLoading = false
+        }
+    }
+}
+
 fun StudioState.runDeviceScript(path: String) {
     if (deviceScriptsLoading) return
     val targetNorm = normUrl(bridgeUrl)

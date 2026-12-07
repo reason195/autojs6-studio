@@ -986,11 +986,12 @@ class P2FixesTest {
             assertTrue(int(down, "y1") > int(down, "y2"), "下滑应从下往上滑")
             // 上滑：反过来
             assertTrue(int(up, "y1") < int(up, "y2"), "上滑应从上往下滑")
-            // 横向坐标固定在屏幕中线，纵向落在内容区，不会碰到顶部标签栏
+            // 横向坐标固定在屏幕中线，纵向落在内容区 42%~64%（防甩过头），慢速 620ms 稳停
             assertEquals(540, int(down, "x1"))
             assertEquals(540, int(down, "x2"))
-            assertEquals((2400 * 0.32).toInt(), int(down, "y2"))
-            assertEquals((2400 * 0.72).toInt(), int(down, "y1"))
+            assertEquals((2400 * 0.42).toInt(), int(down, "y2"))
+            assertEquals((2400 * 0.64).toInt(), int(down, "y1"))
+            assertEquals(620, int(down, "durationMs"))
         } finally {
             http.close()
             server.stop(0)

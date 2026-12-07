@@ -510,6 +510,91 @@ class ProjectRepo(private val storage: ProjectStorage) {
         save()
     }
 
+    /** 创建一个带初始积木的模块，不切换当前编辑作用域（供分步搭建/重复提取使用）。 */
+    fun addModuleWithBlocks(
+        name: String,
+        blocks: List<Block>,
+        desc: String = ""
+    ): StudioModule {
+        snapshot("生成重复动作模块")
+        val uniqueName = uniqueModuleName(name)
+        val cloned = blocks.map { cloneBlockWithFreshIds(it) }
+        val m = StudioModule(
+            id = Ids.nextWith("mod"),
+            name = uniqueName,
+            desc = desc,
+            children = mapOf("body" to cloned)
+        )
+        _projectState = current.copy(modules = current.modules + m)
+        save()
+        return m
+    }
+
+    /**
+     * 把当前作用域（主程序或当前模块）中多段不重叠的重复积木范围提取成新模块，
+     * 并将每一段原地替换为一条 `moduleCall` 积木（支持一次撤销全部还原）。
+     */
+    fun extractRangesToModule(
+        suggestedName: String,
+        ranges: List<IntRange>,
+        desc: String = ""
+    ): StudioModule? {
+        val body = scopeBodyInternal()
+        val sorted = ranges.filter { it.first >= 0 && it.last < body.size && !it.isEmpty() }
+            .sortedBy { it.first }
+        if (sorted.size < 2) return null
+        // 防重叠校验
+        for (i in 1 until sorted.size) {
+            if (sorted[i].first <= sorted[i - 1].last) return null
+        }
+        val sampleRange = sorted.first()
+        val templateBlocks = body.subList(sampleRange.first, sampleRange.last + 1)
+            .map { cloneBlockWithFreshIds(it) }
+        snapshot("提取重复动作模块")
+        val mod = StudioModule(
+            id = Ids.nextWith("mod"),
+            name = uniqueModuleName(suggestedName),
+            desc = desc,
+            children = mapOf("body" to templateBlocks)
+        )
+        val newBody = mutableListOf<Block>()
+        var cursor = 0
+        for (r in sorted) {
+            while (cursor < r.first) {
+                newBody += body[cursor]
+                cursor++
+            }
+            newBody += newBlock(
+                "moduleCall",
+                mapOf("module" to com.autojs6.studio.model.ParamValue.Text(mod.id))
+            )
+            cursor = r.last + 1
+        }
+        while (cursor < body.size) {
+            newBody += body[cursor]
+            cursor++
+        }
+        _projectState = current.copy(modules = current.modules + mod)
+        updateScopeBody(newBody)
+        _selectedState = null
+        save()
+        return mod
+    }
+
+    private fun uniqueModuleName(base: String): String {
+        val clean = base.trim().ifBlank { nextModuleName() }
+        val used = current.modules.map { it.name }.toSet()
+        if (clean !in used) return clean
+        var n = 2
+        while ("${clean}_$n" in used) n++
+        return "${clean}_$n"
+    }
+
+    private fun cloneBlockWithFreshIds(block: Block): Block = block.copy(
+        id = Ids.next(),
+        children = block.children.mapValues { (_, list) -> list.map { cloneBlockWithFreshIds(it) } }
+    )
+
     fun updateModule(id: String, name: String? = null, args: String? = null, desc: String? = null) {
         _projectState = current.copy(
             modules = current.modules.map {

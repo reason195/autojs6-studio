@@ -2115,6 +2115,9 @@ fun DeviceScriptsDialog(state: StudioState) {
                                     SmallButton("转积木", primary = true, enabled = !state.deviceScriptsLoading) {
                                         state.importDeviceScript(item.path)
                                     }
+                                    SmallButton("分步编辑", enabled = !state.deviceScriptsLoading) {
+                                        state.importDeviceScriptToStepper(item.path)
+                                    }
                                     SmallButton("运行", enabled = !state.deviceScriptsLoading) {
                                         state.runDeviceScript(item.path)
                                     }

@@ -136,12 +136,12 @@ private class McpAgentDeviceDriver(
         val w = screenWidth.coerceAtLeast(720)
         val h = screenHeight.coerceAtLeast(1280)
         val (x1, y1, x2, y2) = when (direction.lowercase()) {
-            "down" -> listOf(w / 2, (h * 0.28).toInt(), w / 2, (h * 0.74).toInt())
+            "down" -> listOf(w / 2, (h * 0.42).toInt(), w / 2, (h * 0.64).toInt())
             "left" -> listOf((w * 0.82).toInt(), h / 2, (w * 0.18).toInt(), h / 2)
             "right" -> listOf((w * 0.18).toInt(), h / 2, (w * 0.82).toInt(), h / 2)
-            else -> listOf(w / 2, (h * 0.74).toInt(), w / 2, (h * 0.28).toInt())
+            else -> listOf(w / 2, (h * 0.64).toInt(), w / 2, (h * 0.42).toInt())
         }
-        val res = withContext(Dispatchers.Default) { state.bridge.uiSwipe(x1, y1, x2, y2, durationMs = 450) }
+        val res = withContext(Dispatchers.Default) { state.bridge.uiSwipe(x1, y1, x2, y2, durationMs = 620) }
         return "已滑动($direction)：${res.text.take(60)}"
     }
 
