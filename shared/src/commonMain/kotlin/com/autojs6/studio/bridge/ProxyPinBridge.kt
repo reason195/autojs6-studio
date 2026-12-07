@@ -73,29 +73,7 @@ class ProxyPinBridge(
         }
     }
 
-    suspend fun listTools(
-        timeoutMs: Long = 15_000,
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
-    ): JsonElement {
-        if (transport == McpTransport.LOCAL_BRIDGE) {
-            val resp = gateway.call(
-                CallMcpGatewayOptions(
-                    serverId = McpServerId.PROXYPIN,
-                    transport = transport,
-                    endpointUrl = configuredUrl,
-                    method = "tools/list",
-                    authToken = configuredToken,
-                    allowLocal = configuredAllowLocal,
-                    timeoutMs = timeoutMs,
-                    devMode = devMode
-                )
-            )
-            if (!resp.ok) {
-                throw BridgeException(resp.errorMessage ?: "ProxyPin tools/list 失败", resp.errorKind?.id ?: "RPC_ERROR")
-            }
-            return resp.data
-        }
+    suspend fun listTools(timeoutMs: Long = 15_000): JsonElement {
         ensureResolvedSafe()
         return mcp.listTools(timeoutMs)
     }
@@ -104,20 +82,15 @@ class ProxyPinBridge(
      * 读取 ProxyPin 运行状态。状态用于解释抓包为空的原因，不携带抓包正文，
      * 但仍通过统一网关以复用 URL/DNS 校验、鉴权与响应错误映射。
      */
-    suspend fun getProxyStatus(
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
-    ): McpGatewayResponse = gateway.call(
+    suspend fun getProxyStatus(): McpGatewayResponse = gateway.call(
         CallMcpGatewayOptions(
             serverId = McpServerId.PROXYPIN,
-            transport = transport,
             endpointUrl = configuredUrl,
             method = "tools/call",
             toolName = "get_proxy_status",
             args = buildJsonObject { },
             allowLocal = configuredAllowLocal,
-            authToken = configuredToken,
-            devMode = devMode
+            authToken = configuredToken
         )
     )
 
@@ -134,9 +107,7 @@ class ProxyPinBridge(
         limit: Int = 20,
         offset: Int = 0,
         sinceMs: Long? = null,
-        historyId: Long? = null,
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
+        historyId: Long? = null
     ): McpGatewayResponse {
         val safeLimit = limit.coerceIn(1, 100)
         val modernArgs = buildJsonObject {
@@ -152,14 +123,12 @@ class ProxyPinBridge(
         val modern = gateway.call(
             CallMcpGatewayOptions(
                 serverId = McpServerId.PROXYPIN,
-                transport = transport,
                 endpointUrl = configuredUrl,
                 method = "tools/call",
                 toolName = "list_flows",
                 args = modernArgs,
                 allowLocal = configuredAllowLocal,
                 authToken = configuredToken,
-                devMode = devMode,
                 redactionOptions = PAYLOAD_REDACTION
             )
         )
@@ -174,14 +143,12 @@ class ProxyPinBridge(
         return gateway.call(
             CallMcpGatewayOptions(
                 serverId = McpServerId.PROXYPIN,
-                transport = transport,
                 endpointUrl = configuredUrl,
                 method = "tools/call",
                 toolName = "list_http_flows",
                 args = legacyArgs,
                 allowLocal = configuredAllowLocal,
                 authToken = configuredToken,
-                devMode = devMode,
                 redactionOptions = PAYLOAD_REDACTION
             )
         )
@@ -190,13 +157,10 @@ class ProxyPinBridge(
     /** 读取单条抓包详情；[historyId] 非空时从历史会话读取。 */
     suspend fun getFlowDetail(
         flowId: String,
-        historyId: Long? = null,
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
+        historyId: Long? = null
     ): McpGatewayResponse {
         fun opts(idKey: String) = CallMcpGatewayOptions(
             serverId = McpServerId.PROXYPIN,
-            transport = transport,
             endpointUrl = configuredUrl,
             method = "tools/call",
             toolName = "get_flow_detail",
@@ -208,7 +172,6 @@ class ProxyPinBridge(
             },
             allowLocal = configuredAllowLocal,
             authToken = configuredToken,
-            devMode = devMode,
             redactionOptions = PAYLOAD_REDACTION
         )
         val first = gateway.call(opts("id"))
@@ -219,20 +182,15 @@ class ProxyPinBridge(
     }
 
     /** 读取已保存的 ProxyPin 抓包历史会话列表（`list_histories`）。 */
-    suspend fun listHistories(
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
-    ): McpGatewayResponse = gateway.call(
+    suspend fun listHistories(): McpGatewayResponse = gateway.call(
         CallMcpGatewayOptions(
             serverId = McpServerId.PROXYPIN,
-            transport = transport,
             endpointUrl = configuredUrl,
             method = "tools/call",
             toolName = "list_histories",
             args = buildJsonObject { },
             allowLocal = configuredAllowLocal,
             authToken = configuredToken,
-            devMode = devMode,
             redactionOptions = PAYLOAD_REDACTION
         )
     )
@@ -245,9 +203,7 @@ class ProxyPinBridge(
         keyword: String,
         side: String = "both",
         limit: Int = 20,
-        historyId: Long? = null,
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
+        historyId: Long? = null
     ): McpGatewayResponse {
         val safeSide = side.lowercase().takeIf { it in setOf("both", "request", "response") } ?: "both"
         val args = buildJsonObject {
@@ -259,47 +215,12 @@ class ProxyPinBridge(
         return gateway.call(
             CallMcpGatewayOptions(
                 serverId = McpServerId.PROXYPIN,
-                transport = transport,
                 endpointUrl = configuredUrl,
                 method = "tools/call",
                 toolName = "search_flows",
                 args = args,
                 allowLocal = configuredAllowLocal,
                 authToken = configuredToken,
-                devMode = devMode,
-                redactionOptions = PAYLOAD_REDACTION
-            )
-        )
-    }
-
-    /** 分页读取大请求/响应正文（ProxyPin `get_flow_body`，单次上限 64KB）。 */
-    suspend fun getFlowBody(
-        flowId: String,
-        side: String = "response",
-        offset: Int = 0,
-        limit: Int = 32_768,
-        historyId: Long? = null,
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
-    ): McpGatewayResponse {
-        val safeSide = if (side.equals("request", true)) "request" else "response"
-        return gateway.call(
-            CallMcpGatewayOptions(
-                serverId = McpServerId.PROXYPIN,
-                transport = transport,
-                endpointUrl = configuredUrl,
-                method = "tools/call",
-                toolName = "get_flow_body",
-                args = buildJsonObject {
-                    put("id", flowId)
-                    put("side", safeSide)
-                    put("offset", offset.coerceAtLeast(0))
-                    put("limit", limit.coerceIn(1, 65_536))
-                    if (historyId != null) put("history_id", historyId)
-                },
-                allowLocal = configuredAllowLocal,
-                authToken = configuredToken,
-                devMode = devMode,
                 redactionOptions = PAYLOAD_REDACTION
             )
         )
@@ -308,13 +229,10 @@ class ProxyPinBridge(
     /** 导出单条抓包为可执行 cURL（ProxyPin `export_flow_curl`，强制开启脱敏）。 */
     suspend fun exportFlowCurl(
         flowId: String,
-        historyId: Long? = null,
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
+        historyId: Long? = null
     ): McpGatewayResponse = gateway.call(
         CallMcpGatewayOptions(
             serverId = McpServerId.PROXYPIN,
-            transport = transport,
             endpointUrl = configuredUrl,
             method = "tools/call",
             toolName = "export_flow_curl",
@@ -325,7 +243,6 @@ class ProxyPinBridge(
             },
             allowLocal = configuredAllowLocal,
             authToken = configuredToken,
-            devMode = devMode,
             redactionOptions = PAYLOAD_REDACTION
         )
     )
@@ -333,13 +250,10 @@ class ProxyPinBridge(
     /** 在 ProxyPin 侧重放单条已抓请求以验证接口可用性（`replay_flow`）。 */
     suspend fun replayFlow(
         flowId: String,
-        historyId: Long? = null,
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
+        historyId: Long? = null
     ): McpGatewayResponse = gateway.call(
         CallMcpGatewayOptions(
             serverId = McpServerId.PROXYPIN,
-            transport = transport,
             endpointUrl = configuredUrl,
             method = "tools/call",
             toolName = "replay_flow",
@@ -349,52 +263,20 @@ class ProxyPinBridge(
             },
             allowLocal = configuredAllowLocal,
             authToken = configuredToken,
-            devMode = devMode,
             redactionOptions = PAYLOAD_REDACTION
         )
     )
 
     /** 读取 HTTPS 解密开关与黑白名单（`get_ssl_proxying_list`），用于诊断为何抓不到 HTTPS 正文。 */
-    suspend fun getSslProxyingList(
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
-    ): McpGatewayResponse = gateway.call(
+    suspend fun getSslProxyingList(): McpGatewayResponse = gateway.call(
         CallMcpGatewayOptions(
             serverId = McpServerId.PROXYPIN,
-            transport = transport,
             endpointUrl = configuredUrl,
             method = "tools/call",
             toolName = "get_ssl_proxying_list",
             args = buildJsonObject { },
             allowLocal = configuredAllowLocal,
-            authToken = configuredToken,
-            devMode = devMode
-        )
-    )
-
-    /** 读取单条 WebSocket 流的帧消息（`get_flow_messages`）。 */
-    suspend fun getFlowMessages(
-        flowId: String,
-        offset: Int = 0,
-        limit: Int = 50,
-        transport: McpTransport = McpTransport.HTTP_JSONRPC,
-        devMode: Boolean = false
-    ): McpGatewayResponse = gateway.call(
-        CallMcpGatewayOptions(
-            serverId = McpServerId.PROXYPIN,
-            transport = transport,
-            endpointUrl = configuredUrl,
-            method = "tools/call",
-            toolName = "get_flow_messages",
-            args = buildJsonObject {
-                put("id", flowId)
-                put("offset", offset.coerceAtLeast(0))
-                put("limit", limit.coerceIn(1, 200))
-            },
-            allowLocal = configuredAllowLocal,
-            authToken = configuredToken,
-            devMode = devMode,
-            redactionOptions = PAYLOAD_REDACTION
+            authToken = configuredToken
         )
     )
 

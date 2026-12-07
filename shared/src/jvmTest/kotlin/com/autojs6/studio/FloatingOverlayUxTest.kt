@@ -19,11 +19,7 @@ class FloatingOverlayUxTest {
     }
 
     @Test
-    fun `template filter categories partition and match device flag`() {
-        val simReady = TemplateFilter.filter(Templates.all, "", TemplateCategory.SIM_READY)
-        assertTrue(simReady.isNotEmpty())
-        assertTrue(simReady.all { !it.needsDevice })
-
+    fun `template filter categories partition basics and jd tasks cleanly`() {
         val basics = TemplateFilter.filter(Templates.all, "", TemplateCategory.BASICS)
         val jdTasks = TemplateFilter.filter(Templates.all, "", TemplateCategory.JD_TASKS)
         assertTrue(basics.isNotEmpty())
@@ -41,9 +37,9 @@ class FloatingOverlayUxTest {
         val byId = TemplateFilter.filter(Templates.all, "OPENANDTAP", TemplateCategory.ALL)
         assertEquals(listOf("openAndTap"), byId.map { it.id })
 
-        val combined = TemplateFilter.filter(Templates.all, "领券", TemplateCategory.SIM_READY)
+        val combined = TemplateFilter.filter(Templates.all, "领券", TemplateCategory.JD_TASKS)
         assertTrue(combined.isNotEmpty())
-        assertTrue(combined.all { !it.needsDevice })
+        assertTrue(combined.all { it.id.startsWith("jd") })
 
         val empty = TemplateFilter.filter(Templates.all, "不存在的关键词_xyz", TemplateCategory.ALL)
         assertTrue(empty.isEmpty())
@@ -66,7 +62,6 @@ class FloatingOverlayUxTest {
             "变量名为空",
             "网络请求没有异常保护",
             "模块名为空",
-            "还没有测试用例",
             "运行抛出异常",
             "运行超时被自动停止"
         )
@@ -91,7 +86,8 @@ class FloatingOverlayUxTest {
         assertEquals("跑到一半出错了", BeginnerCopy.runStatus("异常"))
         assertEquals("在真机上跑完了", BeginnerCopy.runStatus("真机 · 完成"))
         assertEquals("真机没连上，先检查连接", BeginnerCopy.runStatus("真机不可用"))
-        assertTrue(BeginnerCopy.runStatus("完成 · 模拟 12s").contains("12s"))
+        assertEquals("跑完了", BeginnerCopy.runStatus("完成"))
+        assertEquals("脚本自己结束了", BeginnerCopy.runStatus("已退出"))
 
         val timeoutLog = BeginnerCopy.logLine("等待控件超时：text(\"确定\")")
         assertTrue(timeoutLog.contains("检查字是不是写错了"))

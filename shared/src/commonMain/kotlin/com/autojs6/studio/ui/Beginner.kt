@@ -106,10 +106,10 @@ fun GuideOverlay(state: StudioState) {
             }
         ),
         GuideStep(
-            title = "点顶栏「运行」先看效果",
+            title = "连上真机后点顶栏「运行」",
             body = listOf(
-                "顶栏的「▶ 运行」会在内置模拟手机里试跑一遍，不会影响你真实的手机。",
-                "跑完就能看到每一步做了什么，确认没问题后再连真机执行。"
+                "在「真机 → 连接」连上 AutoJs6 后，点顶栏的「▶ 运行」即可直接下发到真机执行。",
+                "运行页会实时显示手机控制台日志，发现报错还能一键发给 AI 诊断修复。"
             ),
             tryLabel = "我知道了"
         ),
@@ -211,7 +211,6 @@ fun GuideOverlay(state: StudioState) {
 
 internal enum class TemplateCategory(val label: String) {
     ALL("全部"),
-    SIM_READY("免手机试跑"),
     BASICS("基础入门"),
     JD_TASKS("京东任务")
 }
@@ -219,7 +218,6 @@ internal enum class TemplateCategory(val label: String) {
 internal object TemplateFilter {
     fun matchesCategory(template: Template, category: TemplateCategory): Boolean = when (category) {
         TemplateCategory.ALL -> true
-        TemplateCategory.SIM_READY -> !template.needsDevice
         TemplateCategory.BASICS -> !template.id.startsWith("jd")
         TemplateCategory.JD_TASKS -> template.id.startsWith("jd")
     }
@@ -241,7 +239,7 @@ internal object TemplateFilter {
     }
 }
 
-/** Pick a ready-made script; each card states exactly what it does and whether it needs a phone. */
+/** Pick a ready-made script to load onto the canvas and run on a connected device. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TemplateOverlay(state: StudioState) {
@@ -276,7 +274,7 @@ fun TemplateOverlay(state: StudioState) {
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("选一个现成的脚本", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                        Text("选好后直接试跑；想改成自己的，改积木上的文字就行", fontSize = 11.5.sp, color = Palette.textDim)
+                        Text("载入后连上真机 AutoJs6 即可运行；想改成自己的，改积木上的文字就行", fontSize = 11.5.sp, color = Palette.textDim)
                     }
                     Box(
                         Modifier
@@ -355,7 +353,7 @@ fun TemplateOverlay(state: StudioState) {
 
                 Divider()
                 Text(
-                    "标「可直接运行」的模板在模拟手机里就能试跑；标「需要手机」的需先连接真机。",
+                    "载入模板后，连上真机 AutoJs6 并按实际页面微调按钮文字即可运行。",
                     fontSize = 10.5.sp, color = Palette.textDim,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                 )
@@ -397,11 +395,6 @@ private fun TemplateCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (template.needsDevice) {
-                    Badge("需要手机", BadgeKind.WARN)
-                } else {
-                    Badge("可直接运行", BadgeKind.OK)
-                }
                 Spacer(Modifier.weight(1f))
                 SmallButton("进分步编辑") { onEditInStepper() }
                 SmallButton("载入画布", primary = true) { onPick() }
@@ -431,7 +424,7 @@ fun EmptyCanvasGuide(
         Text("从这里开始，任选一种：", fontSize = 12.sp, color = Palette.textDim)
         Spacer(Modifier.height(18.dp))
 
-        NextStepCard("① 用现成模板（最快）", "已经写好的脚本，点开就能跑，再按需改文字") {
+        NextStepCard("① 用现成模板（最快）", "已经写好的脚本骨架，载入后按真机页面微调文字即可运行") {
             onTemplates()
         }
         Spacer(Modifier.height(10.dp))
@@ -521,7 +514,7 @@ fun QuickStart(state: StudioState) {
                     Badge("真机已连接 · $deviceLabel", BadgeKind.OK)
                 } else {
                     Text(
-                        "尚未连接真机？可以先选模板在内置模拟器里体验",
+                        "请先连接手机端 AutoJs6，即可拾取真实控件并一键下发运行",
                         fontSize = 12.sp,
                         color = Palette.textDim
                     )
@@ -536,8 +529,8 @@ fun QuickStart(state: StudioState) {
                     QuickStartCard(
                         icon = Icons.AutoMirrored.Filled.List,
                         title = "从现成模板开始",
-                        tag = "最快 · 免手机",
-                        hint = "内置多个现成脚本，打开即可在模拟手机试跑，按需微调文字即可使用。",
+                        tag = "最快上手",
+                        hint = "内置多个现成护栏脚本骨架，载入后按真机页面微调文字即可运行。",
                         actionLabel = "打开模板库",
                         primary = true,
                         accent = Palette.accent,

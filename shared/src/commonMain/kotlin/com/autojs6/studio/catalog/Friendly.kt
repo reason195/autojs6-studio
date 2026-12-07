@@ -24,7 +24,6 @@ object Friendly {
         FriendlyCategory("app", "打开 App / 网页", "启动应用、打开链接", true),
         FriendlyCategory("ui", "点击和输入", "在屏幕上点按钮、填内容", true),
         FriendlyCategory("gesture", "滑动和按键", "滑动屏幕、按返回键", true),
-        FriendlyCategory("jd", "京东领券示例", "照着这个改就能用", true),
         FriendlyCategory("kit", "护栏安全脚本", "自带防风控停手与防误判机制", false),
         FriendlyCategory("vision", "看图 / 认字", "截图、找图、识别文字", false),
         FriendlyCategory("data", "文件 / 网络", "存数据、发请求", false),
@@ -143,16 +142,6 @@ object Friendly {
         "timerLap" to "输出从开始到现在用了多久（高级）",
         "dumpUi" to "把当前屏幕上有哪些控件列出来，用来排查点不到的原因",
 
-        // 京东示例
-        "jdEnter" to "【示例】打开京东领券中心页面",
-        "jdSign" to "【示例】点签到按钮，并确认签到成功",
-        "jdOpenPanel" to "【示例】打开「更多任务」的浮层",
-        "jdTaskLoop" to "【示例】把京豆任务一个个点开",
-        "jdDoTask" to "【示例】完成一个任务后返回",
-        "jdCrossApp" to "【示例】跳到别的 App 后马上切回京东",
-        "jdClosePopup" to "【示例】关掉任务完成后弹出的空窗口",
-        "jdFinishGuard" to "【示例】确认没有更多任务了才收工",
-
         // 模块
         "moduleCall" to "执行你自己打包好的那段操作",
 
@@ -209,6 +198,11 @@ object Friendly {
         "panguSpace" to mapOf(
             "var" to "把排版后的结果存到哪个变量里",
             "text" to "需要自动加空格的原文本"
+        ),
+        "shellCmd" to mapOf(
+            "var" to "命令输出存到哪个变量",
+            "cmd" to "要执行的 Shell 命令",
+            "root" to "是否以 Root 权限执行（普通未 Root 手机请勿勾选）"
         ),
         "toast" to mapOf("text" to "要提示的那句话"),
         "log" to mapOf("text" to "要记下来的内容"),

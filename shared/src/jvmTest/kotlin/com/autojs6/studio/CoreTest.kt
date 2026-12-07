@@ -5,9 +5,9 @@ import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.model.MemoryProjectStorage
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Samples
+import com.autojs6.studio.model.Templates
 import com.autojs6.studio.model.TreeOps
 import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.runtime.Runner
 import com.autojs6.studio.store.ProjectRepo
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -25,6 +25,7 @@ class CodeGenTest {
 
         val repo = ProjectRepo(MemoryProjectStorage())
         repo.load()
+        repo.setProjectDirect(Templates.byId("generalSignWithGuard")!!.build())
         val marked = CodeGen.code(repo.current, markers = true)
         assertTrue(marked.lines().any { it.matches(Regex("""//@b_[a-z0-9_]+""")) })
     }
@@ -146,62 +147,16 @@ class StoreTest {
         val storage = MemoryProjectStorage()
         val repo = ProjectRepo(storage)
         repo.load()
+        repo.setProjectDirect(Templates.byId("generalSignWithGuard")!!.build())
+        repo.addModule("示例子流程")
+        repo.addBlock("log")
         val before = repo.current
         repo.save()
         val repo2 = ProjectRepo(storage)
         repo2.load()
         assertEquals(TreeOps.count(before.root.children["body"]!!), TreeOps.count(repo2.current.root.children["body"]!!))
         assertEquals(before.modules.size, repo2.current.modules.size)
-        assertEquals(before.tests.size, repo2.current.tests.size)
-    }
-}
-
-class RuntimeTest {
-
-    @Test
-    fun `sample project walks the whole coupon flow`() {
-        val p = Samples.exampleProject()
-        val r = Runner.run(p)
-        assertEquals("finished", r.status, "error: ${r.error}")
-        val text = r.logs.joinToString("\n") { it.msg }
-        assertContains(text, "已点击签到")
-        assertContains(text, "本轮处理任务: 3")
-        assertContains(text, "收工")
-    }
-
-    @Test
-    fun `sample tests all pass`() {
-        val results = Runner.runTests(Samples.exampleProject())
-        assertEquals(3, results.size)
-        results.forEach { assertTrue(it.ok, "${it.name}: ${it.error}") }
-    }
-
-    @Test
-    fun `empty task list finishes after scanning`() {
-        val p = Samples.exampleProject()
-        val r = Runner.run(p)
-        assertEquals("finished", r.status)
-    }
-
-    @Test
-    fun `assertion failures surface as test errors`() {
-        val p = Samples.emptyProject("t").copy(
-            tests = listOf(
-                com.autojs6.studio.model.TestCase("x", "必然失败", "assert(false, 'boom');")
-            )
-        )
-        val r = Runner.runTests(p).single()
-        assertTrue(!r.ok)
-        assertContains(r.error, "断言失败")
-    }
-
-    @Test
-    fun `exit marks the run as exited`() {
-        val p = Samples.emptyProject("t").copy(
-            root = Samples.emptyProject().root.copy(
-                children = mapOf("body" to listOf(newBlock("exitScript")))
-            )
-        )
-        assertEquals("exited", Runner.run(p).status)
+        assertTrue(TreeOps.count(repo2.current.root.children["body"]!!) > 0)
+        assertEquals(1, repo2.current.modules.size)
     }
 }

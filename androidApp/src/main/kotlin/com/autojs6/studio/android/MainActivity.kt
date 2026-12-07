@@ -167,11 +167,13 @@ class MainActivity : ComponentActivity() {
         if (FloatingControlService.running) {
             studioState.markFloatingBarRunning(true, "悬浮条已开启：切到别的 App 也能控制目标设备")
         }
-        // 保活只在一处管：随 autoBusy 统一启停。忙碌总由前台操作触发，此时启动前台服务不受后台限制。
+        // 保活只在一处管：随真实运行态（分步搭建/AI控机/真机脚本运行）统一启停。忙碌总由前台操作触发，此时启动前台服务不受后台限制。
         lifecycleScope.launch {
-            snapshotFlow { studioState.autoBusy }.distinctUntilChanged().collect { busy ->
-                if (busy) KeepAliveService.start(this@MainActivity) else KeepAliveService.stop(this@MainActivity)
-            }
+            snapshotFlow { studioState.stepBusy || studioState.aiAgentRunning || studioState.running }
+                .distinctUntilChanged()
+                .collect { busy ->
+                    if (busy) KeepAliveService.start(this@MainActivity) else KeepAliveService.stop(this@MainActivity)
+                }
         }
         // 只在首次创建时申请通知权限，避免转屏等重建时反复弹窗
         if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 &&

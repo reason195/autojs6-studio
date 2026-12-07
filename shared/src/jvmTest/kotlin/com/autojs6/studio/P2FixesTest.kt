@@ -23,9 +23,6 @@ import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.StudioModule
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.platform.Platform
-import com.autojs6.studio.runtime.Aj6KitRuntime
-import com.autojs6.studio.runtime.RhinoRunEngine
-import com.autojs6.studio.runtime.SimRuntime
 import com.autojs6.studio.security.Redaction
 import com.autojs6.studio.security.UrlSecurity
 import com.autojs6.studio.ui.BeginnerCopy
@@ -292,47 +289,6 @@ class P2FixesTest {
     }
 
     @Test
-    fun simulatorFileSystemAndStorageAreBounded() {
-        val simFiles = SimRuntime()
-        val files = try {
-            simFiles.execute(
-                """
-                var s = 'x';
-                for (var i = 0; i < 20; i++) s = s + s;   // 1M chars
-                for (var j = 0; j < 20; j++) files.write('/sdcard/f' + j + '.txt', s);
-                """.trimIndent()
-            )
-        } finally {
-            simFiles.close()
-        }
-        assertEquals("error", files.first, files.toString())
-        assertContains(files.second.orEmpty(), "上限")
-
-        val simStorage = SimRuntime()
-        val storage = try {
-            simStorage.execute(
-                """
-                var st = storages.create('t');
-                for (var i = 0; i < 10001; i++) st.put('k' + i, i);
-                """.trimIndent()
-            )
-        } finally {
-            simStorage.close()
-        }
-        assertEquals("error", storage.first, storage.toString())
-        assertContains(storage.second.orEmpty(), "上限")
-
-        // Normal use is untouched.
-        val simOk = SimRuntime()
-        val ok = try {
-            simOk.execute("files.write('/sdcard/a.txt', 'hi'); files.append('/sdcard/a.txt', '!');")
-        } finally {
-            simOk.close()
-        }
-        assertNotEquals("error", ok.first, ok.toString())
-    }
-
-    @Test
     fun funcNameAndCommentsCannotEscapeIntoCode() {
         val proj = Samples.emptyProject("p */ evil(); /*").copy(
             modules = listOf(StudioModule(id = "m1", name = "m", desc = "d */ evil2(); /*"))
@@ -451,10 +407,6 @@ class P2FixesTest {
             "gesture(320, [2, device.height * 0.5], [device.width * 0.65, device.height * 0.5]);",
             CodeGen.blockCode(newBlock("edgeBackGesture"), empty)
         )
-        assertContains(
-            CodeGen.blockCode(newBlock("jdCrossApp"), empty),
-            "gesture(320, [2, device.height * 0.5], [device.width * 0.65, device.height * 0.5]);"
-        )
         assertEquals("back();", CodeGen.blockCode(newBlock("pressKey", mapOf("key" to ParamValue.Text("back"))), empty))
         assertEquals("home();", CodeGen.blockCode(newBlock("pressKey", mapOf("key" to ParamValue.Text("home"))), empty))
         assertEquals("recents();", CodeGen.blockCode(newBlock("pressKey", mapOf("key" to ParamValue.Text("recents"))), empty))
@@ -470,40 +422,6 @@ class P2FixesTest {
         val tplSrc = "let s = `line1\nsleep(100);\nline3`;"
         val tplImp = ScriptImporter.import(tplSrc, "tpl")
         assertEquals(0, tplImp.mappedCount, "模板字符串内的 sleep 不应被提取为独立积木")
-    }
-
-    @Test
-    fun simulatorTruthyNegativeSleepAndStorageCharCap() {
-        val sim1 = SimRuntime()
-        try {
-            val rUndef = sim1.execute("assert(undefined, 'undef');")
-            assertEquals("error", rUndef.first, "assert(undefined) 必须失败")
-            val rNan = sim1.execute("assert(NaN, 'nan');")
-            assertEquals("error", rNan.first, "assert(NaN) 必须失败")
-            val rSleep = sim1.execute("sleep(100); sleep(-5000);")
-            assertEquals("finished", rSleep.first, rSleep.toString())
-            assertEquals(100L, sim1.state.clock, "负数 sleep 不得倒扣虚拟时钟")
-            val rFindOnce = sim1.execute("assert(text('首页').findOnce() != null, 'findOnce');")
-            assertEquals("finished", rFindOnce.first, rFindOnce.toString())
-        } finally {
-            sim1.close()
-        }
-
-        val simCap = SimRuntime()
-        try {
-            val rCap = simCap.execute(
-                """
-                var s = 'a';
-                for (var i = 0; i < 20; i++) s = s + s;   // 1M chars
-                var st = storages.create('big');
-                for (var j = 0; j < 20; j++) st.put('k' + j, s);
-                """.trimIndent()
-            )
-            assertEquals("error", rCap.first, rCap.toString())
-            assertContains(rCap.second.orEmpty(), "上限")
-        } finally {
-            simCap.close()
-        }
     }
 
     @Test
@@ -570,27 +488,28 @@ class P2FixesTest {
         val title = BeginnerCopy.issueTitle("模块「测试」是空的")
         assertEquals("有一个模块是空的，调用它什么也不会发生", title)
 
-        val sim = SimRuntime()
-        try {
-            val script = Aj6KitRuntime.SOURCE + "\n" + """
-                var k = Kit.boot({
-                    id: 't', name: 't', pkg: 'com.jingdong.app.mall',
-                    policy: { riskyActivityRe: 'PayActivity' }
-                });
-                // 1. OCR 结果仅提供 label（与 SimRuntime / AutoJs6 一致）也能被 ocrFind 命中
-                var hit = k.ocrFind('首页');
-                assert(hit != null && hit.t === '首页', 'ocrFind 应支持 label 字段');
+        val script = """
+            ocr.detect = function () {
+                return [{
+                    label: '首页', confidence: 0.96,
+                    bounds: { left: 20, top: 40, right: 180, bottom: 100 }
+                }];
+            };
+            var k = Kit.boot({
+                id: 't', name: 't', pkg: 'com.jingdong.app.mall',
+                policy: { riskyActivityRe: 'PayActivity' }
+            });
+            // 1. OCR 结果仅提供 label（与 AutoJs6 一致）也能被 ocrFind 命中
+            var hit = k.ocrFind('首页');
+            assert(hit != null && hit.t === '首页', 'ocrFind 应支持 label 字段');
 
-                // 2. 危险页连续 4 次 back 仍未退出时 guard() 必须返回 false
-                currentActivity = function () { return 'com.jingdong.app.mall.PayActivity'; };
-                back = function () { return true; };
-                assert(k.guard() === false, '无法退出危险页时 guard() 必须返回 false');
-            """.trimIndent()
-            val (status, err) = sim.execute(script)
-            assertEquals("finished", status, "Aj6Kit 测试失败: $err")
-        } finally {
-            sim.close()
-        }
+            // 2. 危险页连续 4 次 back 仍未退出时 guard() 必须返回 false
+            currentActivity = function () { return 'com.jingdong.app.mall.PayActivity'; };
+            back = function () { return true; };
+            assert(k.guard() === false, '无法退出危险页时 guard() 必须返回 false');
+        """.trimIndent()
+        val res = JsSyntaxTestHelper.runKitWithStubs(script, prependKitSource = true)
+        assertEquals("finished", res.status, "Aj6Kit 测试失败: ${res.error}")
     }
 
     /**
@@ -602,29 +521,24 @@ class P2FixesTest {
      */
     @Test
     fun ocrBoundsAreImageRelativeAndBandOffsetIsApplied() {
-        val sim = SimRuntime()
-        try {
-            val script = Aj6KitRuntime.SOURCE + "\n" + """
-                var k = Kit.boot({ id: 't', name: 't', pkg: 'com.jingdong.app.mall' });
-                images.clip = function () { return { width: 1080, height: 300 }; };
-                ocr.detect = function () {
-                    return [{
-                        label: '去签到', text: '去签到', confidence: 0.98,
-                        bounds: { left: 40, top: 30, right: 240, bottom: 90 }
-                    }];
-                };
-                var hit = k.ocrFind('去签到', [500, 800]);
-                assert(hit != null, '应命中 OCR 行');
-                assert(hit.left === 40 && hit.right === 240, 'x 不应被 band 偏移: ' + JSON.stringify(hit));
-                assert(hit.top === 530 && hit.bottom === 590, 'y 应加回 band 起点 500: ' + JSON.stringify(hit));
-                assert(hit.cy === 560, 'cy 应为屏幕坐标中心: ' + hit.cy);
-                assert(hit.w === 200 && hit.h === 60, '宽高应来自 bounds: ' + hit.w + 'x' + hit.h);
-            """.trimIndent()
-            val (status, err) = sim.execute(script)
-            assertEquals("finished", status, "OCR 坐标 schema 测试失败: $err")
-        } finally {
-            sim.close()
-        }
+        val script = """
+            var k = Kit.boot({ id: 't', name: 't', pkg: 'com.jingdong.app.mall' });
+            images.clip = function () { return { width: 1080, height: 300 }; };
+            ocr.detect = function () {
+                return [{
+                    label: '去签到', text: '去签到', confidence: 0.98,
+                    bounds: { left: 40, top: 30, right: 240, bottom: 90 }
+                }];
+            };
+            var hit = k.ocrFind('去签到', [500, 800]);
+            assert(hit != null, '应命中 OCR 行');
+            assert(hit.left === 40 && hit.right === 240, 'x 不应被 band 偏移: ' + JSON.stringify(hit));
+            assert(hit.top === 530 && hit.bottom === 590, 'y 应加回 band 起点 500: ' + JSON.stringify(hit));
+            assert(hit.cy === 560, 'cy 应为屏幕坐标中心: ' + hit.cy);
+            assert(hit.w === 200 && hit.h === 60, '宽高应来自 bounds: ' + hit.w + 'x' + hit.h);
+        """.trimIndent()
+        val res = JsSyntaxTestHelper.runKitWithStubs(script, prependKitSource = true)
+        assertEquals("finished", res.status, "OCR 坐标 schema 测试失败: ${res.error}")
     }
 
     private class MemPlatform : Platform {
@@ -646,7 +560,7 @@ class P2FixesTest {
     fun bridgeAndAiConfigsPersistAcrossRestartAndProjectSwitch() {
         val platform = MemPlatform()
         val storage = MemoryProjectStorage()
-        val s1 = StudioState(platform, storage, CIO, RhinoRunEngine)
+        val s1 = StudioState(platform, storage, CIO)
         try {
             s1.init()
             assertTrue(s1.rememberToken, "首次运行应默认开启记住令牌")
@@ -692,7 +606,7 @@ class P2FixesTest {
         }
 
         // 模拟杀进程重启：重建 StudioState 全部字段应完整恢复
-        val s2 = StudioState(platform, storage, CIO, RhinoRunEngine)
+        val s2 = StudioState(platform, storage, CIO)
         try {
             s2.init()
             assertEquals("http://192.168.1.66:9637/mcp", s2.bridgeUrl)
@@ -728,7 +642,7 @@ class P2FixesTest {
             }
         """.trimIndent()
         val storage = MemoryProjectStorage()
-        val state = StudioState(platform, storage, CIO, RhinoRunEngine)
+        val state = StudioState(platform, storage, CIO)
         try {
             state.init()
             assertEquals("http://192.168.1.17:9127/mcp", state.proxyPinUrl)
@@ -752,7 +666,7 @@ class P2FixesTest {
     fun proxyPinTokensFollowDeviceSwitches() {
         val platform = MemPlatform()
         val storage = MemoryProjectStorage()
-        val state = StudioState(platform, storage, CIO, RhinoRunEngine)
+        val state = StudioState(platform, storage, CIO)
         try {
             state.init()
             val firstUrl = state.proxyPinUrl
@@ -788,7 +702,7 @@ class P2FixesTest {
     fun presetProxyPinTokenSurvivesRestart() {
         val platform = MemPlatform()
         val storage = MemoryProjectStorage()
-        val first = StudioState(platform, storage, CIO, RhinoRunEngine)
+        val first = StudioState(platform, storage, CIO)
         val url: String
         val token: String
         try {
@@ -802,7 +716,7 @@ class P2FixesTest {
         }
 
         // 第二次启动 AI 配置里没有 proxyPinToken 时，必须从按 URL 保存的令牌表兜底
-        val second = StudioState(platform, storage, CIO, RhinoRunEngine)
+        val second = StudioState(platform, storage, CIO)
         try {
             second.init()
             assertEquals(url, second.proxyPinUrl)

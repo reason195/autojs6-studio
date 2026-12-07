@@ -30,7 +30,7 @@ class FloatingBarStateTest {
     }
 
     private fun state(): StudioState =
-        StudioState(LocalTestPlatform(), com.autojs6.studio.model.MemoryProjectStorage(), CIO, com.autojs6.studio.runtime.RhinoRunEngine)
+        StudioState(LocalTestPlatform(), com.autojs6.studio.model.MemoryProjectStorage(), CIO)
             .also { it.init() }
 
     @Test

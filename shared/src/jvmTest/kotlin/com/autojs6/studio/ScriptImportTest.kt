@@ -2,7 +2,6 @@ package com.autojs6.studio
 
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.importer.ScriptImporter
-import com.autojs6.studio.runtime.Runner
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -129,18 +128,10 @@ class ScriptImportTest {
     }
 
     @Test
-    fun `imported project runs in the simulator`() {
+    fun `imported project parses cleanly with Rhino`() {
         val src = fixture("jrTask.js") ?: return
         val r = ScriptImporter.import(src, "jrTask")
-        val run = Runner.run(r.project)
-        println("IMPORT run status=${run.status} err=${run.error}")
-        assertTrue(
-            run.status == "finished" || run.status == "exited" || run.status == "error",
-            "unexpected status"
-        )
-        if (run.status == "error") {
-            println("IMPORT run error: ${run.error}")
-        }
+        JsSyntaxTestHelper.assertParses(CodeGen.code(r.project, markers = false), "jrTask_imported.js")
     }
 }
 
@@ -160,8 +151,9 @@ class BrokenProjectLoadTest {
         assertTrue(warning != null && warning.contains("备份"), "warning=$warning")
         assertEquals(1, storage.backups.size)
         assertEquals("{not json", storage.backups.single())
-        // Still usable: the sample project is loaded so the app is not stuck.
-        assertTrue(repo.current.root.children["body"]!!.isNotEmpty())
+        // Still usable: an empty fallback project is loaded so the app is not stuck.
+        assertEquals("root", repo.current.root.id)
+        assertTrue(repo.current.name.isNotBlank())
     }
 
     @Test

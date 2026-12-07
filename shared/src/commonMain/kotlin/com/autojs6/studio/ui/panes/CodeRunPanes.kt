@@ -200,14 +200,14 @@ internal fun formatLogsForCopy(logs: List<LogEntry>): String =
 @Composable
 fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean = false) {
     val deviceReady = state.deviceStatusLevel == "ok" || state.deviceInfo != null
-    var logFilter by remember(state.sendToDevice) { mutableStateOf(RunLogFilter.ALL) }
-    val activeLogs = if (state.sendToDevice) state.deviceLog else state.runLogs
+    var logFilter by remember { mutableStateOf(RunLogFilter.ALL) }
+    val activeLogs = state.deviceLog
     val problemCount = remember(activeLogs) { activeLogs.count(::isProblemLog) }
     val visibleLogs = remember(activeLogs, logFilter) { filterRunLogs(activeLogs, logFilter) }
     val hasProblem = problemCount > 0
 
     Column(modifier) {
-        // 顶部清爽状态与运行目标切换
+        // 顶部真机运行状态栏
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -221,17 +221,9 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                     if (beginner) BeginnerCopy.runStatus(state.runStatus) else state.runStatus,
                     badgeKindOf(state.runStatusLevel)
                 )
-                if (state.running && state.sendToDevice) {
+                if (state.running) {
                     Text(
-                        "正在与真机通信…",
-                        fontSize = 11.sp,
-                        color = P.textDim,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else if (!state.sendToDevice) {
-                    Text(
-                        "沙盒模拟 · 不操作真机",
+                        "正在真机执行并同步日志…",
                         fontSize = 11.sp,
                         color = P.textDim,
                         maxLines = 1,
@@ -248,9 +240,17 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                } else {
+                    Text(
+                        "未连接真机",
+                        fontSize = 11.sp,
+                        color = P.warn,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Spacer(Modifier.weight(1f))
-                if (state.sendToDevice && !deviceReady) {
+                if (!deviceReady) {
                     Text(
                         "去连接真机 →",
                         fontSize = 11.sp,
@@ -263,20 +263,9 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                     )
                 }
             }
-
-            SectionTabs(
-                tabs = listOf(
-                    "sim" to "内置模拟手机",
-                    "device" to if (deviceReady) "发送到真机" else "发送到真机（未连）"
-                ),
-                selected = if (state.sendToDevice) "device" else "sim",
-                onSelect = { state.sendToDevice = (it == "device") }
-            )
         }
 
-        if (!state.sendToDevice) {
-            SimPhone(state)
-        } else if (!deviceReady) {
+        if (!deviceReady) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                 StudioCard(
                     accentBorder = P.warn.copy(alpha = 0.45f),
@@ -289,14 +278,13 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                         color = P.text
                     )
                     Text(
-                        "先在「真机 → 连接」填好 AutoJs6 地址并连上手机，就能把脚本直接发到真机执行。",
+                        "先在「真机 → 连接」填好 AutoJs6 地址并连上手机，再点顶栏「▶ 运行」即可直接发到真机执行并查看实时日志。",
                         fontSize = 11.5.sp,
                         color = P.textDim,
                         lineHeight = 17.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SmallButton("去连接真机", primary = true) { state.openDeviceConnection() }
-                        SmallButton("先用模拟手机") { state.sendToDevice = false }
                     }
                 }
             }
@@ -313,7 +301,7 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    if (state.sendToDevice) "真机日志" else "运行日志",
+                    "真机日志",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = P.textDim
@@ -410,10 +398,8 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
             emptyHintText = when {
                 logFilter == RunLogFilter.PROBLEMS && activeLogs.isNotEmpty() ->
                     "当前没有错误或警告日志，运行一切正常。"
-                state.sendToDevice ->
-                    "暂无真机日志，点顶栏「▶ 运行」后将实时显示手机端执行输出。"
                 else ->
-                    "暂无运行日志，点顶栏「▶ 运行」即可在模拟手机中试跑并查看每步输出。"
+                    "暂无真机日志，连上真机后点顶栏「▶ 运行」将实时显示手机端执行输出。"
             }
         )
     }
@@ -454,103 +440,6 @@ private fun LogFilterPill(
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 3.dp)
     )
-}
-
-@Composable
-private fun SimPhone(state: StudioState) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Surface(
-            modifier = Modifier.widthIn(max = 310.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = P.panelAlt,
-            border = BorderStroke(1.dp, P.border),
-            shadowElevation = 1.dp
-        ) {
-            Column(Modifier.padding(8.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        state.simView?.packageName ?: "模拟手机",
-                        fontSize = 10.sp,
-                        color = P.textDim,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text("09:41", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = P.textDim)
-                }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(236.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(P.card)
-                        .border(1.dp, P.borderSoft, RoundedCornerShape(12.dp))
-                        .padding(10.dp)
-                ) {
-                    if (state.simNodes.isEmpty()) {
-                        Box(Modifier.weight(1f).fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    "内置模拟手机就绪",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = P.text
-                                )
-                                Text(
-                                    "点顶栏「▶ 运行」即可在沙盒中模拟点击与流程，不会操作真机。",
-                                    fontSize = 11.sp,
-                                    color = P.textDim,
-                                    lineHeight = 16.sp
-                                )
-                            }
-                        }
-                    } else {
-                        state.simNodes.forEach { node ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp)
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (node.clickable) P.accent.copy(alpha = 0.08f) else Color.Transparent)
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    node.text.ifEmpty { "✕" },
-                                    fontSize = 12.sp,
-                                    fontWeight = if (node.clickable) FontWeight.Medium else FontWeight.Normal,
-                                    color = if (node.clickable) P.accent else P.textDim
-                                )
-                                if (node.desc.isNotEmpty()) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(node.desc, fontSize = 10.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                    state.simBubble?.let {
-                        Text(
-                            it,
-                            fontSize = 10.5.sp,
-                            color = P.text,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(P.warn.copy(alpha = 0.14f))
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

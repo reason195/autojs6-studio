@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,8 +21,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -200,121 +197,6 @@ fun SearchField(
                     .clickable { onValueChange("") }
                     .padding(1.dp)
             )
-        }
-    }
-}
-
-/** 紧凑下拉选择框。 */
-@Composable
-fun DropdownField(
-    value: String,
-    onSelect: (String) -> Unit,
-    items: List<String>,
-    modifier: Modifier = Modifier,
-    placeholder: String = "选择…",
-    labelOf: (String) -> String = { it },
-    searchable: Boolean = false,
-    searchPlaceholder: String = "搜索…",
-    groupOf: ((String) -> String?)? = null,
-    groupLabelOf: (String) -> String = { it }
-) {
-    var expanded by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    val visible = if (!searchable) items else {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) items else items.filter { labelOf(it).lowercase().contains(q) || it.lowercase().contains(q) }
-    }
-    val current = items.firstOrNull { it == value }
-    val shape = RoundedCornerShape(8.dp)
-    Box(modifier) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(P.codeBg)
-                .border(1.dp, P.border, shape)
-                .clickable { if (items.isNotEmpty()) expanded = true }
-                .padding(horizontal = 9.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                if (current != null) labelOf(current)
-                else if (value.isNotEmpty()) labelOf(value)
-                else placeholder,
-                fontSize = 12.sp,
-                color = if (current != null || value.isNotEmpty()) P.text else P.textDim.copy(alpha = 0.7f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = null,
-                tint = P.textDim,
-                modifier = Modifier.size(16.dp)
-            )
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false; query = "" }
-        ) {
-            Column(Modifier.widthIn(min = 200.dp)) {
-                if (searchable) {
-                    InlineField(
-                        query,
-                        { query = it },
-                        placeholder = searchPlaceholder,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-                if (visible.isEmpty()) {
-                    DropdownMenuItem(
-                        text = { Text("无匹配项", fontSize = 12.sp, color = P.textDim) },
-                        onClick = {}
-                    )
-                } else {
-                    val grouped = LinkedHashMap<String, MutableList<String>>()
-                    if (groupOf == null) {
-                        grouped[""] = visible.toMutableList()
-                    } else {
-                        visible.forEach { item ->
-                            grouped.getOrPut(groupOf(item) ?: "") { mutableListOf() }.add(item)
-                        }
-                    }
-                    grouped.forEach { (g, members) ->
-                        if (g.isNotEmpty()) {
-                            Text(
-                                groupLabelOf(g),
-                                fontSize = 10.sp,
-                                color = P.textDim.copy(alpha = 0.8f),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                            )
-                        }
-                        members.forEach { item ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        labelOf(item),
-                                        fontSize = 12.sp,
-                                        color = if (item == value) P.accent else P.text,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                onClick = {
-                                    expanded = false
-                                    query = ""
-                                    onSelect(item)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }

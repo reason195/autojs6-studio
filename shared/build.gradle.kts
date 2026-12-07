@@ -15,7 +15,7 @@ kotlin {
     jvm()
 
     sourceSets {
-        // Everything that can use the JVM-only Rhino engine (Android + desktop).
+        // Shared JVM/Android source set (e.g. Rhino AST parser in JsAstImporter, AtomicFiles, DNS check).
         val commonMain by getting
         val jvmAndroidMain by creating { dependsOn(commonMain) }
         val androidMain by getting { dependsOn(jvmAndroidMain) }

@@ -7,7 +7,6 @@ import com.autojs6.studio.model.ProjectStorage
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.Scope
 import com.autojs6.studio.model.StudioModule
-import com.autojs6.studio.model.TestCase
 import com.autojs6.studio.model.TreeOps
 import com.autojs6.studio.model.newBlock
 import androidx.compose.runtime.getValue
@@ -47,6 +46,9 @@ class ProjectRepo(private val storage: ProjectStorage) {
     /** Transient message for the host UI, if any. */
     val toastMessage: String? get() = _toastState
 
+    /** Optional sink wired by StudioState so repository-level warnings are surfaced in UI toasts. */
+    var onToast: ((String) -> Unit)? = null
+
     private val undoStack = ArrayDeque<Pair<String, String>>()
     private val maxUndo = 60
 
@@ -79,21 +81,21 @@ class ProjectRepo(private val storage: ProjectStorage) {
         } catch (e: Exception) {
             // The file is there but unreadable (locked, permission, I/O error). Treating that as
             // "no project" used to load the sample and overwrite the user's work on the next edit.
-            _projectState = Samples.exampleProject()
+            _projectState = Samples.emptyProject()
             saveBlockedReason = "项目文件读取失败（${e.message ?: e}），为防止覆盖，本次不会自动保存。请检查文件后重启。"
             return saveBlockedReason
         }
         saveBlockedReason = null
         if (raw.isNullOrBlank()) {
-            _projectState = Samples.exampleProject()
+            _projectState = Samples.emptyProject()
             return null
         }
         val parsed = try {
             json.decodeFromString(Project.serializer(), raw)
         } catch (e: Exception) {
-            _projectState = Samples.exampleProject()
+            _projectState = Samples.emptyProject()
             val backup = runCatching { storage.backupBroken(raw) }.getOrNull()
-            saveBlockedReason = "项目文件 JSON 无法解析，已载入示例项目；为防止覆盖原文件，自动保存已暂停。"
+            saveBlockedReason = "项目文件 JSON 无法解析，已载入空白项目；为防止覆盖原文件，自动保存已暂停。"
             return if (backup != null) {
                 "$saveBlockedReason 原内容备份在 $backup"
             } else {
@@ -101,9 +103,9 @@ class ProjectRepo(private val storage: ProjectStorage) {
             }
         }
         if (parsed.root.type.isEmpty()) {
-            // 结构不完整（例如被截断/旧版本写坏）与"解析失败"同样危险：静默回退到示例项目后，
+            // 结构不完整（例如被截断/旧版本写坏）与"解析失败"同样危险：静默回退到空白项目后，
             // 下一次编辑就会覆盖用户文件。这里同样备份原内容并进入只读保护态。
-            _projectState = Samples.exampleProject()
+            _projectState = Samples.emptyProject()
             val backup = runCatching { storage.backupBroken(raw) }.getOrNull()
             saveBlockedReason = "项目文件结构不完整（root.type 为空），为防止覆盖已暂停自动保存。"
             return if (backup != null) {
@@ -177,7 +179,10 @@ class ProjectRepo(private val storage: ProjectStorage) {
         }
     }
 
-    fun toast(msg: String) { _toastState = msg }
+    fun toast(msg: String) {
+        _toastState = msg
+        onToast?.invoke(msg)
+    }
 
     fun clearToast() { _toastState = null }
 
@@ -475,21 +480,6 @@ class ProjectRepo(private val storage: ProjectStorage) {
         save()
     }
 
-    /**
-     * Inserts several blocks right before the [kitFinish] guard of the current scope,
-     * so steps appended to an auto-generated flow land inside the kit run instead of
-     * after its finish block. Falls back to appending at the end when no kitFinish exists.
-     */
-    fun insertBlocksBeforeKitFinish(blocks: List<Block>) {
-        if (blocks.isEmpty()) return
-        val body = scopeBodyInternal().toMutableList()
-        val idx = body.indexOfLast { it.type == "kitFinish" }
-        if (idx >= 0) body.addAll(idx, blocks) else body += blocks
-        updateScopeBody(body)
-        _selectedState = blocks.last().id
-        save()
-    }
-
     /** Suggests a name that is not already taken, so repeated clicks never create duplicates. */
     fun nextModuleName(): String {
         val used = current.modules.map { it.name }.toSet()
@@ -612,40 +602,6 @@ class ProjectRepo(private val storage: ProjectStorage) {
         snapshot("删除模块")
         _projectState = current.copy(modules = current.modules.filterNot { it.id == id })
         _scopeState = Scope.Root
-        save()
-    }
-
-    // ---- tests --------------------------------------------------------------
-    fun addTest() {
-        snapshot("新增测试")
-        val n = current.tests.size + 1
-        val t = TestCase(
-            id = Ids.nextWith("t"),
-            name = "用例 $n",
-            code = "// 断言示例：\n\$setScreen('jd.coupon');\nassert(text('天天领豆').exists(), '应存在签到按钮');"
-        )
-        _projectState = current.copy(tests = current.tests + t)
-        save()
-    }
-
-    fun updateTest(id: String, name: String? = null, code: String? = null) {
-        val fieldKey = when {
-            name != null && code != null -> "both"
-            name != null -> "name"
-            else -> "code"
-        }
-        val field = "test:$id" to fieldKey
-        if (field != lastEditedField) snapshot("编辑测试用例")
-        lastEditedField = field
-        _projectState = current.copy(
-            tests = current.tests.map { if (it.id == id) it.copy(name = name ?: it.name, code = code ?: it.code) else it }
-        )
-        save()
-    }
-
-    fun removeTest(id: String) {
-        snapshot("删除测试")
-        _projectState = current.copy(tests = current.tests.filterNot { it.id == id })
         save()
     }
 

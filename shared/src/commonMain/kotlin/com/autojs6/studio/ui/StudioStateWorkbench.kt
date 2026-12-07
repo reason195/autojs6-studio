@@ -9,8 +9,6 @@ import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmModelInfo
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.ai.LlmRefineInput
-import com.autojs6.studio.ai.LlmRefineOutput
 import com.autojs6.studio.audit.AuditController
 import com.autojs6.studio.audit.AuditRow
 import com.autojs6.studio.bridge.BridgeException
@@ -19,7 +17,6 @@ import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.bridge.ProxyPinBridge
 import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.security.Redaction
@@ -50,12 +47,6 @@ import com.autojs6.studio.step.TemplateStep
 import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.TemplateActionDef
 import com.autojs6.studio.step.NodeTapStep
-import com.autojs6.studio.runtime.RunControl
-import com.autojs6.studio.runtime.RunEngine
-import com.autojs6.studio.runtime.SimNode
-import com.autojs6.studio.runtime.SimSink
-import com.autojs6.studio.runtime.SimStateView
-import com.autojs6.studio.runtime.TestResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.CoroutineScope
@@ -327,39 +318,6 @@ import kotlinx.serialization.json.put
         floatingBarStatus = note
     }
 
-    /** AI 深链直达：用 am start 拉起深链/URL 到目标 App，一步到位。 */
-    fun StudioState.stepperDeepLink(url: String) {
-        val link = url.trim()
-        if (link.isEmpty()) { stepStatus = "先填要直达的深链或网址（如 s.click.taobao.com/xxx）"; return }
-        if (stepBusy) return
-        launchStepper {
-            stepBusy = true
-            stepStatus = "正在通过深链直达页面…"
-            try {
-                applyBridgeConfig()
-                // 用 shell 拉起：am start 带 ACTION_VIEW + data URI，兼容任何 App 注册的深链。
-                val cmd = "am start -a android.intent.action.VIEW -d \"$link\""
-                val out = withContext(Dispatchers.Default) { bridge.shellExec(cmd) }
-                kotlinx.coroutines.delay(1800)
-                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
-                val pkg = win.packageName
-                if (pkg.isNotBlank() && pkg != "com.autojs6.studio") {
-                    stepTargetPkg = pkg
-                    stepTargetApp = try { bridge.listApps() } catch (e2: kotlinx.coroutines.CancellationException) { throw e2 } catch (e2: Exception) { emptyList() }
-                        .firstOrNull { it.first == pkg }?.second?.ifBlank { pkg }.orEmpty()
-                }
-                stepStatus = "深链已拉起（当前 ${stepTargetApp.ifBlank { pkg.ifBlank { "未知" } }}），识别页面中…"
-                stepperRecognizeNow()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                stepStatus = "深链直达失败：${e.message}"
-            } finally {
-                stepBusy = false
-            }
-        }
-    }
-
     /** 无障碍不可用时用 OCR 兜底识别：截屏 → AutoJs6 OCR 工具 → 文字按钮候选。 */
     fun StudioState.stepperOcrRecognize() {
         if (stepBusy) return
@@ -605,14 +563,9 @@ import kotlinx.serialization.json.put
             stepDeepLinkBusy = true
             stepDeepLinkStatus = "正在从 ProxyPin 提取深链与活动页…"
             try {
-                val effectiveTransport = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
-                    McpTransport.HTTP_JSONRPC
-                } else mcpTransport
-                if (effectiveTransport == McpTransport.HTTP_JSONRPC) {
-                    proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
-                }
+                proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
                 val resp = withContext(Dispatchers.Default) {
-                    proxyPin.listHttpFlows(domain = proxyPinDomainFilter, limit = 120, transport = effectiveTransport, devMode = devMode)
+                    proxyPin.listHttpFlows(domain = proxyPinDomainFilter, limit = 120)
                 }
                 if (!resp.ok) {
                     stepDeepLinks = emptyList()
@@ -766,12 +719,10 @@ import kotlinx.serialization.json.put
                         mcpGateway.call(
                             CallMcpGatewayOptions(
                                 serverId = McpServerId.AUTOJS6,
-                                transport = effectiveMcpTransport,
                                 method = "tools/list",
                                 endpointUrl = bridgeUrl,
                                 allowLocal = true,
                                 authToken = bridgeToken,
-                                devMode = devMode,
                                 args = buildJsonObject { if (!cur.isNullOrBlank()) put("cursor", cur) }
                             )
                         )
@@ -810,12 +761,10 @@ import kotlinx.serialization.json.put
                         val pr = mcpGateway.call(
                             CallMcpGatewayOptions(
                                 serverId = McpServerId.PROXYPIN,
-                                transport = effectiveMcpTransport,
                                 method = "tools/list",
                                 endpointUrl = proxyPinUrl,
                                 allowLocal = true,
                                 authToken = proxyPinToken,
-                                devMode = devMode,
                                 args = buildJsonObject { if (!pc.isNullOrBlank()) put("cursor", pc) }
                             )
                         )
@@ -875,14 +824,12 @@ import kotlinx.serialization.json.put
                     mcpGateway.call(
                         CallMcpGatewayOptions(
                             serverId = if (deviceToolServer == "proxypin") McpServerId.PROXYPIN else McpServerId.AUTOJS6,
-                            transport = effectiveMcpTransport,
                             method = "tools/call",
                             toolName = tool,
                             args = argsObj,
                             endpointUrl = if (deviceToolServer == "proxypin") proxyPinUrl else bridgeUrl,
                             allowLocal = true,
-                            authToken = if (deviceToolServer == "proxypin") proxyPinToken else bridgeToken,
-                            devMode = devMode
+                            authToken = if (deviceToolServer == "proxypin") proxyPinToken else bridgeToken
                         )
                     )
                 }
@@ -1070,14 +1017,12 @@ import kotlinx.serialization.json.put
                     mcpGateway.call(
                         CallMcpGatewayOptions(
                             serverId = if (deviceToolServer == "proxypin") McpServerId.PROXYPIN else McpServerId.AUTOJS6,
-                            transport = effectiveMcpTransport,
                             method = "tools/call",
                             toolName = tool,
                             args = argsObj,
                             endpointUrl = if (deviceToolServer == "proxypin") proxyPinUrl else bridgeUrl,
                             allowLocal = true,
-                            authToken = if (deviceToolServer == "proxypin") proxyPinToken else bridgeToken,
-                            devMode = devMode
+                            authToken = if (deviceToolServer == "proxypin") proxyPinToken else bridgeToken
                         )
                     )
                 }
@@ -1093,158 +1038,32 @@ import kotlinx.serialization.json.put
         }
     }
 
-    /** 读取已安装应用列表，供「选 App 自动打开并采集」使用（不需要打开 App 再切换）。 */
+    /** 读取已安装应用列表，供分步搭建「选目标 App」使用。 */
     fun StudioState.loadInstalledApps() {
         if (appsLoading) return
         scope.launch {
             appsLoading = true
-            autoStatus = "正在读取已装应用…"
+            stepStatus = "正在读取已装应用…"
             try {
                 applyBridgeConfig()
                 installedApps = withContext(Dispatchers.Default) {
                     kotlinx.coroutines.withTimeout(20_000) { bridge.listApps() }
                 }.sortedBy { it.second.lowercase() }
-                autoStatus = if (installedApps.isEmpty()) {
-                    "没读到应用列表：确认 AutoJs6 MCP 的 app_list 工具可用（工具组已开），或改用「① 识别」"
+                if (installedApps.isEmpty()) {
+                    val msg = "没读到应用列表：请确认 AutoJs6 MCP 的 app_list 工具可用（工具组已开）"
+                    stepStatus = msg
+                    toast(msg)
                 } else {
-                    "读到 ${installedApps.size} 个应用，点一个就自动打开并采集"
+                    stepStatus = "已读取 ${installedApps.size} 个应用，点击即可启动并识别"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                autoStatus = "读取应用列表失败：${e.message}（可改用「① 识别」）"
+                val msg = "读取应用列表失败：${safeErrorMessage(e)}"
+                stepStatus = msg
+                toast(msg)
             } finally {
                 appsLoading = false
-            }
-        }
-    }
-
-    /** 选中一个已安装应用：自动启动它、等页面出来、采集控件，仍不需要用户切 App 或输包名。 */
-    fun StudioState.launchAppAndCapture(pkg: String, label: String) {
-        if (autoBusy) return
-        scope.launch {
-            autoBusy = true
-            autoStatus = "正在打开 ${label.ifBlank { pkg }} 并采集页面…"
-            platformRef.startKeepAlive()
-            try {
-                applyBridgeConfig()
-                withContext(Dispatchers.Default) { bridge.launchApp(pkg) }
-                kotlinx.coroutines.delay(2500)
-                val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
-                autoPkg = pkg
-                autoPkgLabel = label.ifBlank { win.packageName }
-                val dump = withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
-                autoCands = extractAutoCandidates(dump)
-                autoCandidates = autoCands.map { it.value }
-                autoStatus = if (autoCands.isEmpty()) {
-                    "已打开 ${autoPkgLabel}，但没找到可点按钮；可等页面加载后点「① 识别」"
-                } else {
-                    "已打开并识别 ${autoPkgLabel}；可点：${autoCandidates.take(6).joinToString("、")}"
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                autoStatus = "打开并采集失败：${e.message}"
-            } finally {
-                autoBusy = false
-                platformRef.stopKeepAlive()
-            }
-        }
-    }
-
-    /** 自动读 ProxyPin 抓包，列出域名与接口，供一键选用（不需要手输域名）。 */
-    /** 一键自检：确认 AutoJs6 连接、设备信息，结果直接用人话显示在卡片上。 */
-    fun StudioState.autoSelfCheck() {
-        if (autoBusy) return
-        scope.launch {
-            autoBusy = true
-            autoStatus = "正在检查 AutoJs6 连接…"
-            try {
-                applyBridgeConfig()
-                val ms = bridge.ping()
-                val info = bridge.deviceInfo()
-                deviceInfo = info
-                deviceStatusText = "真机：${info.label}"
-                deviceStatusLevel = "ok"
-                autoStatus = "✅ 已连接 ${info.label}（${ms}ms，Android ${info.androidRelease}）"
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                autoStatus = "❌ 未连接：" + describeBridgeFailure(e).replace("\n", " ")
-                deviceStatusLevel = "err"
-            } finally {
-                autoBusy = false
-            }
-        }
-    }
-
-    /** 自动扫本机回环端口，找出 AutoJs6（9637/8765）与 ProxyPin（9127/9000）地址，省去手填。 */
-    fun StudioState.autoDiscoverLocalServices() {
-        if (autoBusy) return
-        scope.launch {
-            autoBusy = true
-            autoStatus = "正在找本机的 AutoJs6 / ProxyPin 服务…"
-            try {
-                val autoCandidates = listOf(
-                    "http://127.0.0.1:9637/mcp",
-                    "http://127.0.0.1:8765/mcp",
-                    "http://127.0.0.1:9127/mcp"
-                )
-                var autoUrl: String? = null
-                for (u in autoCandidates) {
-                    val tok = bridge.authMap()[normUrl(u)]?.removePrefix("Bearer ").orEmpty()
-                    val r = mcpGateway.call(
-                        CallMcpGatewayOptions(
-                            serverId = McpServerId.AUTOJS6,
-                            method = "tools/list",
-                            endpointUrl = u,
-                            allowLocal = true,
-                            authToken = tok,
-                            timeoutMs = 2500
-                        )
-                    )
-                    val msg = r.errorMessage.orEmpty()
-                    if (r.ok || msg.contains("UNAUTHORIZED") || msg.contains("PAIRING")) { autoUrl = u; break }
-                }
-                val proxyCandidates = listOf(
-                    "http://127.0.0.1:9127/mcp",
-                    "http://127.0.0.1:9000/mcp",
-                    "http://127.0.0.1:8765/mcp"
-                )
-                var proxyUrl: String? = null
-                for (u in proxyCandidates) {
-                    val r = proxyPin.gateway.call(
-                        CallMcpGatewayOptions(
-                            serverId = McpServerId.PROXYPIN,
-                            method = "tools/list",
-                            endpointUrl = u,
-                            allowLocal = true,
-                            authToken = proxyPinToken,
-                            timeoutMs = 2500
-                        )
-                    )
-                    val msg = r.errorMessage.orEmpty()
-                    if (r.ok || msg.contains("UNAUTHORIZED") || msg.contains("PAIRING")) { proxyUrl = u; break }
-                }
-                if (autoUrl != null) {
-                    updateBridgeUrl(autoUrl)
-                    bridgeToken = bridge.authMap()[normUrl(autoUrl)]?.removePrefix("Bearer ").orEmpty()
-                }
-                if (proxyUrl != null) updateProxyPinUrl(proxyUrl)
-                autoStatus = buildString {
-                    append(if (autoUrl != null) "AutoJs6：$autoUrl" else "没找到 AutoJs6 MCP（9637）")
-                    append("；")
-                    append(if (proxyUrl != null) "ProxyPin：$proxyUrl" else "没找到 ProxyPin（9127/9000）")
-                    if ((autoUrl != null && bridgeToken.isBlank()) || (proxyUrl != null && proxyPinToken.isBlank())) {
-                        append("。有服务但没有令牌：从对应 App 的 MCP 设置里复制一次令牌即可")
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                autoStatus = "扫描失败：${e.message}"
-            } finally {
-                autoBusy = false
             }
         }
     }
@@ -1258,7 +1077,6 @@ import kotlinx.serialization.json.put
         trafficParamOriginal = emptyMap()
         trafficPayloadRaw = "{}"
         lastTrafficReport = null
-        lastTrafficIsSynthetic = false
     }
 
     fun StudioState.autoAnalyzeProxyPin() {
@@ -1267,19 +1085,12 @@ import kotlinx.serialization.json.put
             aiBusy = true
             trafficStatus = "正在读取 ProxyPin 抓包…"
             try {
-                val effectiveTransport = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
-                    McpTransport.HTTP_JSONRPC
-                } else mcpTransport
-                if (effectiveTransport == McpTransport.HTTP_JSONRPC) {
-                    proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
-                }
+                proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
                 val resp = withContext(Dispatchers.Default) {
                     proxyPin.listHttpFlows(
                         domain = proxyPinDomainFilter,
                         limit = 50,
-                        historyId = selectedProxyPinHistoryId,
-                        transport = effectiveTransport,
-                        devMode = devMode
+                        historyId = selectedProxyPinHistoryId
                     )
                 }
                 if (!resp.ok) {
@@ -1288,7 +1099,6 @@ import kotlinx.serialization.json.put
                     return@launch
                 }
                 lastTrafficReport = resp.redactionReport
-                lastTrafficIsSynthetic = resp.isSynthetic
                 val flows = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
                 val tf = parseTrafficFlowsArray(flows)
                 val doms = LinkedHashSet<String>()
@@ -1311,9 +1121,9 @@ import kotlinx.serialization.json.put
                 var droppedRedactedFields = false
                 tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.let { first ->
                     if (first.flowId.isNotBlank()) {
-                        val detail = runCatching {
+                        val detail = runSuspendCatching {
                             withContext(Dispatchers.Default) {
-                                proxyPin.getFlowDetail(first.flowId, transport = effectiveTransport, devMode = devMode)
+                                proxyPin.getFlowDetail(first.flowId)
                             }
                         }.getOrNull()
                         val rawPayload = if (detail?.ok == true) ProxyPinFlow.requestBody(detail.data) else null
@@ -1367,12 +1177,7 @@ import kotlinx.serialization.json.put
             aiBusy = true
             trafficStatus = "正在按抓包生成请求积木…"
             try {
-                val effectiveTransport = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
-                    McpTransport.HTTP_JSONRPC
-                } else mcpTransport
-                if (effectiveTransport == McpTransport.HTTP_JSONRPC) {
-                    proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
-                }
+                proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
                 var payload = "{}"
                 var bodyDropped = false
                 val m = f.method.uppercase()
@@ -1381,9 +1186,9 @@ import kotlinx.serialization.json.put
                     // 这样数字/布尔/嵌套字段不会被字符串化的参数表丢掉。
                     var base = trafficPayloadRaw
                     if (base == "{}" && f.flowId.isNotBlank()) {
-                        val detail = runCatching {
+                        val detail = runSuspendCatching {
                             withContext(Dispatchers.Default) {
-                                proxyPin.getFlowDetail(f.flowId, transport = effectiveTransport, devMode = devMode)
+                                proxyPin.getFlowDetail(f.flowId)
                             }
                         }.getOrNull()
                         if (detail?.ok != true) {
@@ -1601,11 +1406,6 @@ import kotlinx.serialization.json.put
         platform.readTextFile(StudioState.AI_CONFIG_PATH)?.let { raw ->
             runCatching {
                 val obj = Json.parseToJsonElement(raw) as? JsonObject ?: return@runCatching
-                (obj["mcpTransport"] as? JsonPrimitive)?.contentOrNull?.let { trId ->
-                    McpTransport.entries.firstOrNull { it.id == trId || it.name == trId }?.let { tr ->
-                        if (tr == McpTransport.HTTP_JSONRPC || devMode) mcpTransport = tr
-                    }
-                }
                 (obj["proxyPinUrl"] as? JsonPrimitive)?.contentOrNull?.let { if (it.isNotBlank()) proxyPinUrl = it }
                 (obj["proxyPinDomainFilter"] as? JsonPrimitive)?.contentOrNull?.let { proxyPinDomainFilter = it }
                 (obj["llmProvider"] as? JsonPrimitive)?.contentOrNull?.let { pid ->
@@ -1680,7 +1480,6 @@ import kotlinx.serialization.json.put
     internal fun StudioState.persistAiConfig() {
         val obj = buildJsonObject {
             put("version", 1)
-            put("mcpTransport", mcpTransport.id)
             put("proxyPinUrl", proxyPinUrl)
             put("proxyPinDomainFilter", proxyPinDomainFilter)
             put("llmProvider", llmProvider.id)
@@ -1709,11 +1508,6 @@ import kotlinx.serialization.json.put
             if (llmConfig.openAiApiKey.isNotEmpty()) put("openAiApiKey", llmConfig.openAiApiKey)
         }
         platform.writeTextFile(StudioState.AI_TOKENS_PATH, obj.toString())
-    }
-
-    fun StudioState.updateMcpTransport(tr: McpTransport) {
-        mcpTransport = tr
-        persistAiConfig()
     }
 
     fun StudioState.updateProxyPinUrl(url: String) {

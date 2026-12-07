@@ -4,7 +4,6 @@ import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.model.MemoryProjectStorage
 import com.autojs6.studio.platform.HeadlessPlatform
-import com.autojs6.studio.runtime.RhinoRunEngine
 import com.autojs6.studio.ui.STEP_ACTION_DEDUP_BLOCK_TYPES
 import com.autojs6.studio.ui.STEP_ACTION_SCAFFOLD_BLOCK_TYPES
 import com.autojs6.studio.ui.StudioState
@@ -28,7 +27,7 @@ import kotlin.test.assertTrue
 class StepControlScriptGenTest {
 
     private fun newState(): StudioState {
-        val s = StudioState(HeadlessPlatform, MemoryProjectStorage(), CIO, RhinoRunEngine)
+        val s = StudioState(HeadlessPlatform, MemoryProjectStorage(), CIO)
         s.init()
         return s
     }

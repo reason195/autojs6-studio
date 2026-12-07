@@ -37,9 +37,11 @@ data class AiWorkflowRequest(
     val deepLinks: List<String> = emptyList(),
     val trafficEndpoints: List<String> = emptyList(),
     val currentBlocksSummary: String = "",
+    val projectModulesSummary: String = "",
+    val diagnosticsSummary: String = "",
     val lastErrorLog: String = "",
     val provider: LlmProviderId = LlmProviderId.AUTO,
-    val timeoutMs: Long = 35_000L
+    val timeoutMs: Long = 120_000L
 )
 
 /** 单个可视化积木步骤蓝图（支持嵌套 children，完全白名单化，不产出裸 JS）。 */
@@ -50,15 +52,16 @@ data class AiStepSpec(
     val children: List<AiStepSpec> = emptyList()
 )
 
-/** 大模型或离线规则引擎产出的零代码流程蓝图。 */
+/** 大模型产出的零代码流程蓝图。 */
 data class AiWorkflowPlan(
     val projectName: String,
     val summary: String,
     val steps: List<AiStepSpec>,
     val tips: List<String> = emptyList(),
-    val modelUsed: String = LlmClient.DETERMINISTIC_MODEL_ID,
-    val providerUsed: LlmProviderId = LlmProviderId.DETERMINISTIC_RULES,
-    val routingNote: String = ""
+    val modelUsed: String = "",
+    val providerUsed: LlmProviderId = LlmProviderId.AUTO,
+    val routingNote: String = "",
+    val fallbackFromError: String = ""
 )
 
 data class AiWorkflowBuildResult(
@@ -72,8 +75,7 @@ data class AiWorkflowBuildResult(
 /**
  * 零代码 AI 积木脚本规划与护栏编译器：
  *  - 将真机控件树（含 compass 路径）、ProxyPin 深链/接口和报错日志压缩为高密度脱敏 Prompt；
- *  - 将大模型输出的结构化 JSON 蓝图严格按 Catalog 白名单编译为安全积木树，并过 BlockPatch 护栏校验；
- *  - 未配置外部模型或调用失败时，自动由离线确定性规划器生成多步骤可运行积木工程（不再只插单一积木）。
+ *  - 将大模型输出的结构化 JSON 蓝图严格按 Catalog 白名单编译为安全积木树，并过 BlockPatch 护栏校验。
  */
 object AiWorkflowBuilder {
 
@@ -114,25 +116,12 @@ object AiWorkflowBuilder {
         "flowRepeatUntil",
         "ocrSelect",
         "httpGet",
-        "httpPostJson"
-    )
-
-    private val APP_HINTS: List<Triple<Regex, String, String>> = listOf(
-        Triple(Regex("京东|京豆|特价|9\\.9|秒杀|jd", RegexOption.IGNORE_CASE), "com.jingdong.app.mall", "京东"),
-        Triple(Regex("淘宝|淘金币|天猫|taobao", RegexOption.IGNORE_CASE), "com.taobao.taobao", "淘宝"),
-        Triple(Regex("支付宝|蚂蚁|芭芭农场|alipay", RegexOption.IGNORE_CASE), "com.eg.android.AlipayGphone", "支付宝"),
-        Triple(Regex("拼多多|多多|pdd", RegexOption.IGNORE_CASE), "com.xunmeng.pinduoduo", "拼多多"),
-        Triple(Regex("微信|wechat", RegexOption.IGNORE_CASE), "com.tencent.mm", "微信"),
-        Triple(Regex("抖音|douyin", RegexOption.IGNORE_CASE), "com.ss.android.ugc.aweme", "抖音"),
-        Triple(Regex("美团|meituan", RegexOption.IGNORE_CASE), "com.sankuai.meituan", "美团"),
-        Triple(Regex("小红书|xiaohongshu", RegexOption.IGNORE_CASE), "com.xingin.xhs", "小红书")
+        "httpPostJson",
+        "moduleCall"
     )
 
     private val lenientJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
-    private val ACTION_HINT_RE = Regex("(签到|领取|领豆|去完成|逛|浏览|打卡|抽奖|立即|点击|打开|开始|福利|补贴|红包|sign)", RegexOption.IGNORE_CASE)
     private val QUOTED_PHRASE_RE = Regex("""[「『"']([^「」『』"']{1,24})[」』"']""")
-    private val SECONDS_RE = Regex("""(\d{1,3})\s*(?:秒|s\b)""", RegexOption.IGNORE_CASE)
-    private val LOOP_TIMES_RE = Regex("""(?:循环|重复|执行|做)\s*(\d{1,2})\s*(?:次|轮|遍)""")
 
     /** 把真机节点压缩成高信息密度、可直接给大模型参考的紧凑文本（已限制条数并保留 compass 路径）。 */
     fun summarizeScreenNodes(nodes: List<LayoutNode>, limit: Int = 45): String {
@@ -163,9 +152,10 @@ object AiWorkflowBuilder {
         }
     }
 
-    /** 把当前工程的积木压缩为给大模型阅读的简短目录（免去发送冗长 JSON）。 */
-    fun summarizeProjectBlocks(project: Project, maxLines: Int = 40): String {
+    /** 把当前工程的主流程积木压缩为给大模型阅读的编号目录（保留完整关键参数，避免修复时丢失选择器/URL/模块引用）。 */
+    fun summarizeProjectBlocks(project: Project, maxLines: Int = 80): String {
         val lines = mutableListOf<String>()
+        var topIndex = 0
         fun walk(list: List<Block>, indent: Int) {
             for (b in list) {
                 if (lines.size >= maxLines) return
@@ -173,14 +163,47 @@ object AiWorkflowBuilder {
                 val name = def?.let { Catalog.cleanName(it) } ?: b.type
                 val pSummary = b.params.entries
                     .filter { (_, v) -> v.asText().isNotBlank() }
-                    .take(4)
-                    .joinToString(", ") { (k, v) -> "$k=${v.asText().take(30)}" }
-                lines += "${"  ".repeat(indent)}- ${b.type}($name): $pSummary"
+                    .joinToString(", ") { (k, v) -> "$k=${v.asText().take(120)}" }
+                val prefix = if (indent == 0) {
+                    topIndex++
+                    "$topIndex."
+                } else {
+                    "${"  ".repeat(indent)}-"
+                }
+                lines += "$prefix ${b.type}($name): $pSummary"
                 b.children.values.forEach { walk(it, indent + 1) }
             }
         }
         walk(project.root.children["body"].orEmpty(), 0)
         return if (lines.isEmpty()) "（当前画布为空）" else lines.joinToString("\n")
+    }
+
+    /** 汇总当前工程已提炼的可复用模块（供大模型在修复模式中保留 moduleCall 引用）。 */
+    fun summarizeProjectModules(project: Project, maxModules: Int = 16): String {
+        if (project.modules.isEmpty()) return ""
+        return project.modules.take(maxModules).joinToString("\n") { mod ->
+            val body = mod.children["body"].orEmpty()
+            val preview = body.take(8).joinToString(" -> ") { b ->
+                val v = b.params["value"]?.asText()?.take(24)
+                    ?: b.params["url"]?.asText()?.take(24)
+                    ?: b.params["pkg"]?.asText()?.take(24)
+                    ?: ""
+                if (v.isNotBlank()) "${b.type}($v)" else b.type
+            }
+            val more = if (body.size > 8) " …(共${body.size}步)" else ""
+            "- module id=${mod.id}, name=${mod.name}: [$preview$more]"
+        }
+    }
+
+    /** 汇总静态诊断发现的问题（缺失护栏、空选择器、无效参数等）。 */
+    fun summarizeDiagnostics(project: Project, maxIssues: Int = 15): String {
+        val issues = Diagnose.scan(project)
+        if (issues.isEmpty()) return ""
+        return issues.take(maxIssues).joinToString("\n") { issue ->
+            val blockTag = issue.blockId?.let { " [block=$it]" }.orEmpty()
+            val detail = issue.hint.ifBlank { issue.plainReason }
+            "- [${issue.level.name}]$blockTag ${issue.title}: $detail"
+        }
     }
 
     /** 从大模型 JSON 文本解析出 [AiWorkflowPlan]。 */
@@ -190,11 +213,7 @@ object AiWorkflowBuilder {
         model: String,
         routingNote: String
     ): AiWorkflowPlan {
-        val cleaned = rawText.trim()
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
+        val cleaned = LlmClient.extractJsonObjectText(rawText)
         val leaked = Redaction.assertNoPlaintextSecrets(cleaned)
         require(leaked.isEmpty()) { "模型输出包含疑似明文密钥：${leaked.joinToString(", ")}" }
 
@@ -239,213 +258,16 @@ object AiWorkflowBuilder {
         }
     }
 
-    /** 离线确定性零代码规划器：无外网/无 API Key 时，结合中文意图 + 真机控件 + ProxyPin 深链生成整套可运行积木。 */
-    fun buildDeterministicPlan(req: AiWorkflowRequest): AiWorkflowPlan {
-        val goal = req.prompt.trim().ifBlank { "自动完成当前页面核心任务" }
-        val inferredApp = inferApp(goal, req.appPackage, req.appName)
-        val pkg = inferredApp.first
-        val appName = inferredApp.second
-
-        val steps = mutableListOf<AiStepSpec>()
-        val tips = mutableListOf<String>()
-        val isFull = req.mode == AiGenMode.CREATE_FULL
-
-        if (isFull) {
-            steps += AiStepSpec(
-                type = "autoWait",
-                title = "等待无障碍服务就绪"
-            )
-            steps += AiStepSpec(
-                type = "kitBoot",
-                title = "开启安全护栏（最长运行 10 分钟，防误点下单/支付）",
-                params = mapOf(
-                    "name" to JsonPrimitive(sanitizeProjectName("${appName}自动任务")),
-                    "pkg" to JsonPrimitive(pkg),
-                    "maxRuntimeMs" to JsonPrimitive(600_000)
-                )
-            )
-            val firstDeepLink = req.deepLinks.firstOrNull { it.isNotBlank() }
-            if (firstDeepLink != null && (goal.contains("深链") || goal.contains("直达") || goal.contains("活动") || req.deepLinks.isNotEmpty())) {
-                steps += AiStepSpec(
-                    type = "openUrl",
-                    title = "通过抓包深链直达活动页",
-                    params = mapOf("url" to JsonPrimitive(firstDeepLink))
-                )
-                steps += AiStepSpec(
-                    type = "sleep",
-                    title = "等待活动页加载 2.5 秒",
-                    params = mapOf("ms" to JsonPrimitive(2500))
-                )
-            } else if (pkg.isNotBlank()) {
-                steps += AiStepSpec(
-                    type = "kitLaunch",
-                    title = "启动并切回 $appName",
-                    params = mapOf("pkg" to JsonPrimitive(pkg))
-                )
-            }
-            steps += AiStepSpec(
-                type = "kitGuard",
-                title = "巡检并关闭弹窗/广告护栏"
-            )
-        }
-
-        // 从用户描述的引号短语或真机真实控件里挑选目标动作按钮
-        val matchedNodes = pickMatchingScreenNodes(goal, req.screenNodes)
-        val quotedTerms = QUOTED_PHRASE_RE.findAll(goal).map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.distinct().toList()
-        val loopCount = LOOP_TIMES_RE.find(goal)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 20)
-            ?: if (goal.contains("循环") || goal.contains("全部") || goal.contains("逐个") || goal.contains("做任务")) 3 else 1
-        val waitSec = SECONDS_RE.find(goal)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 120)
-            ?: if (goal.contains("浏览") || goal.contains("逛") || goal.contains("倒计时")) 15 else 3
-
-        val actionSteps = mutableListOf<AiStepSpec>()
-        if (matchedNodes.isNotEmpty()) {
-            matchedNodes.take(3).forEach { node ->
-                val by = node.selectorBy.ifBlank { "text" }
-                val raw = node.rawSelectorValue
-                val cp = node.compassPath
-                val cpNote = if (cp.isNotBlank()) "（向上寻父 $cp）" else ""
-                actionSteps += AiStepSpec(
-                    type = "kitWaitFor",
-                    title = "等待「${node.label}」出现",
-                    params = mapOf(
-                        "by" to JsonPrimitive(by),
-                        "match" to JsonPrimitive("contains"),
-                        "value" to JsonPrimitive(raw),
-                        "timeoutMs" to JsonPrimitive(10_000)
-                    )
-                )
-                actionSteps += AiStepSpec(
-                    type = "kitClick",
-                    title = "安全点击「${node.label}」$cpNote",
-                    params = buildMap {
-                        put("by", JsonPrimitive(by))
-                        put("match", JsonPrimitive("contains"))
-                        put("value", JsonPrimitive(raw))
-                        if (cp.isNotBlank()) put("compass", JsonPrimitive(cp))
-                    }
-                )
-            }
-            tips += "已结合真机当前画面真实控件生成定位（含 compass 寻父路径），无需手写选择器。"
-        } else if (quotedTerms.isNotEmpty()) {
-            quotedTerms.take(4).forEach { term ->
-                actionSteps += AiStepSpec(
-                    type = "kitWaitFor",
-                    title = "等待「$term」出现",
-                    params = mapOf(
-                        "by" to JsonPrimitive("text"),
-                        "match" to JsonPrimitive("contains"),
-                        "value" to JsonPrimitive(term),
-                        "timeoutMs" to JsonPrimitive(10_000)
-                    )
-                )
-                actionSteps += AiStepSpec(
-                    type = "kitClick",
-                    title = "安全点击「$term」",
-                    params = mapOf(
-                        "by" to JsonPrimitive("text"),
-                        "match" to JsonPrimitive("contains"),
-                        "value" to JsonPrimitive(term)
-                    )
-                )
-            }
-        } else {
-            val defaultBtn = when {
-                goal.contains("签到") -> "签到"
-                goal.contains("领豆") || goal.contains("京豆") -> "领京豆"
-                goal.contains("领券") -> "领取"
-                else -> "去完成"
-            }
-            actionSteps += AiStepSpec(
-                type = "kitWaitFor",
-                title = "等待「$defaultBtn」出现",
-                params = mapOf(
-                    "by" to JsonPrimitive("text"),
-                    "match" to JsonPrimitive("contains"),
-                    "value" to JsonPrimitive(defaultBtn),
-                    "timeoutMs" to JsonPrimitive(10_000)
-                )
-            )
-            actionSteps += AiStepSpec(
-                type = "kitClick",
-                title = "安全点击「$defaultBtn」",
-                params = mapOf(
-                    "by" to JsonPrimitive("text"),
-                    "match" to JsonPrimitive("contains"),
-                    "value" to JsonPrimitive(defaultBtn)
-                )
-            )
-            tips += "未连接真机控件树时使用了通用按钮词「$defaultBtn」，建议连接真机勾选「读取当前画面」重新生成或用拾取器点选。"
-        }
-
-        if (goal.contains("滑动") || goal.contains("下滑") || goal.contains("逛") || goal.contains("浏览")) {
-            actionSteps += AiStepSpec(
-                type = "kitSwipeUp",
-                title = "护栏下滑浏览列表并清缓存"
-            )
-        }
-        if (goal.contains("倒计时") || goal.contains("浏览") || goal.contains("逛")) {
-            actionSteps += AiStepSpec(
-                type = "kitWaitCountdown",
-                title = "等待倒计时归零（保底 ${waitSec}s）后自动返回",
-                params = mapOf(
-                    "minDwellSec" to JsonPrimitive(waitSec),
-                    "graceSec" to JsonPrimitive(2)
-                )
-            )
-        } else {
-            actionSteps += AiStepSpec(
-                type = "sleep",
-                title = "等待 ${waitSec} 秒稳定页面",
-                params = mapOf("ms" to JsonPrimitive(waitSec * 1000))
-            )
-            if (goal.contains("返回")) {
-                actionSteps += AiStepSpec(type = "kitBack", title = "护栏返回上一页并清缓存")
-            }
-        }
-        actionSteps += AiStepSpec(type = "kitGuard", title = "每轮后检查弹窗并防跳出")
-
-        if (loopCount > 1) {
-            steps += AiStepSpec(
-                type = "forRange",
-                title = "重复执行 $loopCount 轮任务",
-                params = mapOf("var" to JsonPrimitive("round"), "times" to JsonPrimitive(loopCount)),
-                children = actionSteps
-            )
-        } else {
-            steps += actionSteps
-        }
-
-        if (isFull) {
-            steps += AiStepSpec(
-                type = "kitFinish",
-                title = "汇总执行结果并安全结束",
-                params = mapOf("result" to JsonPrimitive("auto"))
-            )
-        }
-
-        if (req.mode == AiGenMode.FIX_CURRENT && req.lastErrorLog.isNotBlank()) {
-            tips += "已针对最近报错补充弹窗护栏与等待步骤；配置云端/本地大模型后可获得更细粒度的自动修复建议。"
-        }
-
-        return AiWorkflowPlan(
-            projectName = sanitizeProjectName("${appName}自动脚本"),
-            summary = "已按「${goal.take(36)}」生成 ${steps.size} 步安全护栏流程（目标：$appName）。",
-            steps = steps,
-            tips = tips,
-            modelUsed = LlmClient.DETERMINISTIC_MODEL_ID,
-            providerUsed = LlmProviderId.DETERMINISTIC_RULES,
-            routingNote = "使用离线确定性规则规划器生成完整积木流程"
-        )
-    }
-
     /** 将 [AiWorkflowPlan] 编译为通过安全护栏的 [Project]。 */
     fun compileToProject(
         plan: AiWorkflowPlan,
         baseProject: Project,
-        mode: AiGenMode
+        mode: AiGenMode,
+        failedLogHint: String = ""
     ): AiWorkflowBuildResult {
         val warnings = mutableListOf<String>()
-        val compiledBlocks = plan.steps.mapNotNull { convertStepToBlock(it, warnings, depth = 0) }
+        val validModuleIds = baseProject.modules.map { it.id }.toSet()
+        val compiledBlocks = plan.steps.mapNotNull { convertStepToBlock(it, warnings, depth = 0, validModuleIds = validModuleIds) }
         if (compiledBlocks.isEmpty()) {
             return AiWorkflowBuildResult(
                 accepted = false,
@@ -466,12 +288,85 @@ object AiWorkflowBuilder {
         if (mode == AiGenMode.CREATE_FULL && plan.projectName.isNotBlank()) {
             ops += BlockPatchOp.RenameProject(sanitizeProjectName(plan.projectName))
         }
-        // 在追加/修复模式下，若当前工程末尾已有 kitFinish，插入到 kitFinish 之前
+
         val rootBody = targetBase.root.children["body"].orEmpty()
-        val finishIdx = if (mode != AiGenMode.CREATE_FULL) rootBody.indexOfLast { it.type == "kitFinish" } else -1
-        compiledBlocks.forEachIndexed { idx, block ->
-            val insertAt = if (finishIdx >= 0) finishIdx + idx else -1
-            ops += BlockPatchOp.AddBlock(block = block, parentId = targetBase.root.id, slot = "body", index = insertAt)
+        var finalAddedCount = compiledBlocks.size
+
+        if (mode == AiGenMode.FIX_CURRENT && rootBody.isNotEmpty()) {
+            val isFullReplacement = compiledBlocks.any { it.type in setOf("autoWait", "kitBoot", "kitFinish") }
+            if (isFullReplacement) {
+                // 完整修复流程：保留原有 modules / tests / bridge，替换主流程并保底保留原有护栏积木
+                val finalBlocks = compiledBlocks.toMutableList()
+                val oldAutoWait = rootBody.firstOrNull { it.type == "autoWait" }
+                val oldBoot = rootBody.firstOrNull { it.type == "kitBoot" }
+                val oldGuard = rootBody.firstOrNull { it.type == "kitGuard" }
+                val oldFinish = rootBody.lastOrNull { it.type == "kitFinish" }
+                if (oldBoot != null && finalBlocks.none { it.type == "kitBoot" }) {
+                    val insertIdx = if (finalBlocks.firstOrNull()?.type == "autoWait") 1 else 0
+                    finalBlocks.add(insertIdx, newBlock("kitBoot", oldBoot.params))
+                }
+                if (oldAutoWait != null && finalBlocks.none { it.type == "autoWait" }) {
+                    finalBlocks.add(0, newBlock("autoWait"))
+                }
+                if (oldGuard != null && finalBlocks.none { it.type == "kitGuard" }) {
+                    val bootIdx = finalBlocks.indexOfFirst { it.type == "kitBoot" }
+                    val insertIdx = (bootIdx + 1).coerceAtLeast(0).coerceAtMost(finalBlocks.size)
+                    finalBlocks.add(insertIdx, newBlock("kitGuard"))
+                }
+                if (oldFinish != null && finalBlocks.none { it.type == "kitFinish" }) {
+                    finalBlocks.add(newBlock("kitFinish", oldFinish.params))
+                }
+                rootBody.forEach { oldBlock ->
+                    ops += BlockPatchOp.RemoveBlock(oldBlock.id)
+                }
+                finalBlocks.forEach { block ->
+                    ops += BlockPatchOp.AddBlock(block = block, parentId = targetBase.root.id, slot = "body", index = -1)
+                }
+                finalAddedCount = finalBlocks.size
+            } else {
+                // 局部修复补丁：优先原地替换日志中报错指向的失败节点，再插入补丁（若未定位到则在 kitFinish 前插入）
+                val badTerms = QUOTED_PHRASE_RE.findAll(failedLogHint)
+                    .map { it.groupValues[1].trim() }
+                    .filter { it.length >= 2 }
+                    .toSet()
+                val guardTypes = setOf("autoWait", "kitBoot", "kitGuard", "kitFinish")
+                val badIndexes = if (badTerms.isNotEmpty()) {
+                    rootBody.mapIndexedNotNull { idx, b ->
+                        if (b.type in guardTypes) null
+                        else {
+                            val v = b.params["value"]?.asText().orEmpty()
+                            if (v.isNotBlank() && badTerms.any { term -> v.contains(term) || term.contains(v) }) idx else null
+                        }
+                    }
+                } else emptyList()
+
+                if (badIndexes.isNotEmpty()) {
+                    val insertBase = badIndexes.first()
+                    badIndexes.reversed().forEach { idx ->
+                        ops += BlockPatchOp.RemoveBlock(rootBody[idx].id)
+                    }
+                    compiledBlocks.forEachIndexed { offset, block ->
+                        ops += BlockPatchOp.AddBlock(
+                            block = block,
+                            parentId = targetBase.root.id,
+                            slot = "body",
+                            index = insertBase + offset
+                        )
+                    }
+                } else {
+                    val finishIdx = rootBody.indexOfLast { it.type == "kitFinish" }
+                    compiledBlocks.forEachIndexed { idx, block ->
+                        val insertAt = if (finishIdx >= 0) finishIdx + idx else -1
+                        ops += BlockPatchOp.AddBlock(block = block, parentId = targetBase.root.id, slot = "body", index = insertAt)
+                    }
+                }
+            }
+        } else {
+            val finishIdx = if (mode != AiGenMode.CREATE_FULL) rootBody.indexOfLast { it.type == "kitFinish" } else -1
+            compiledBlocks.forEachIndexed { idx, block ->
+                val insertAt = if (finishIdx >= 0) finishIdx + idx else -1
+                ops += BlockPatchOp.AddBlock(block = block, parentId = targetBase.root.id, slot = "body", index = insertAt)
+            }
         }
 
         val guarded = BlockPatch.guardAndApply(targetBase, ops)
@@ -500,7 +395,7 @@ object AiWorkflowBuilder {
         return AiWorkflowBuildResult(
             accepted = true,
             project = guarded.project,
-            addedCount = compiledBlocks.size,
+            addedCount = finalAddedCount,
             warnings = warnings
         )
     }
@@ -508,23 +403,71 @@ object AiWorkflowBuilder {
     private fun convertStepToBlock(
         spec: AiStepSpec,
         warnings: MutableList<String>,
-        depth: Int
+        depth: Int,
+        validModuleIds: Set<String> = emptySet()
     ): Block? {
         if (depth > 4) return null
         if (spec.type !in ALLOWED_BLOCK_TYPES) {
             warnings += "已跳过非白名单积木：${spec.type}"
             return null
         }
-        val def = Catalog.byType(spec.type) ?: return null
+
+        // 参数契约归一化：
+        // 1) kitWaitFor/kitClick 仅支持 by=text|desc；textContains/descContains 映射到 text/desc+contains，
+        //    id/idMatches/className 等自动降级为支持全套选择器的 waitText/clickNode，避免静默退化成 text 点空。
+        // 2) forRange 兼容旧/大模型常用别名 var->i、times->n。
+        // 3) kitLaunch 无参数（pkg 在 kitBoot 配置），忽略无效的 pkg/waitMs。
+        var effectiveType = spec.type
+        val normalizedParams = LinkedHashMap<String, JsonPrimitive>(spec.params)
+        if (effectiveType == "kitWaitFor" || effectiveType == "kitClick") {
+            val rawBy = normalizedParams["by"]?.contentOrNull?.trim().orEmpty()
+            when (rawBy) {
+                "", "text", "desc" -> Unit
+                "textContains" -> {
+                    normalizedParams["by"] = JsonPrimitive("text")
+                    normalizedParams["match"] = JsonPrimitive("contains")
+                }
+                "descContains" -> {
+                    normalizedParams["by"] = JsonPrimitive("desc")
+                    normalizedParams["match"] = JsonPrimitive("contains")
+                }
+                else -> {
+                    if (effectiveType == "kitWaitFor") {
+                        effectiveType = "waitText"
+                        normalizedParams["timeoutMs"]?.let { normalizedParams.putIfAbsent("timeout", it) }
+                    } else {
+                        effectiveType = "clickNode"
+                    }
+                }
+            }
+        } else if (effectiveType == "forRange") {
+            if (!normalizedParams.containsKey("i") && normalizedParams.containsKey("var")) {
+                normalizedParams["i"] = normalizedParams.getValue("var")
+            }
+            if (!normalizedParams.containsKey("n") && normalizedParams.containsKey("times")) {
+                normalizedParams["n"] = normalizedParams.getValue("times")
+            }
+        } else if (effectiveType == "kitLaunch") {
+            normalizedParams.clear()
+        }
+
+        if (effectiveType == "moduleCall") {
+            val modId = normalizedParams["module"]?.contentOrNull?.trim().orEmpty()
+            if (modId.isEmpty() || modId !in validModuleIds) {
+                warnings += "已跳过不存在的模块调用：$modId"
+                return null
+            }
+        }
+        val def = Catalog.byType(effectiveType) ?: return null
         val params = LinkedHashMap<String, ParamValue>()
         def.params.forEach { pd ->
-            val raw = spec.params[pd.key]
+            val raw = normalizedParams[pd.key]
             val converted = when (pd.kind) {
                 ParamKind.CODE, ParamKind.EXPR -> null // 补丁护栏严格禁止写入表达式/代码参数
                 ParamKind.NUMBER -> {
                     val num = raw?.doubleOrNull ?: raw?.contentOrNull?.toDoubleOrNull()
                     if (num != null && num.isFinite()) {
-                        val clamped = if (spec.type == "kitBoot" && pd.key == "maxRuntimeMs") {
+                        val clamped = if (effectiveType == "kitBoot" && pd.key == "maxRuntimeMs") {
                             num.coerceIn(30_000.0, 3_600_000.0)
                         } else num
                         ParamValue.Num(clamped)
@@ -541,9 +484,9 @@ object AiWorkflowBuilder {
                     } else null
                 }
                 ParamKind.TEXT -> {
-                    if (spec.type == "kitBoot" && pd.key == "policyJson") null
+                    if (effectiveType == "kitBoot" && pd.key == "policyJson") null
                     else raw?.contentOrNull?.let { txt ->
-                        val identKeys = Diagnose.identifierParams[spec.type].orEmpty()
+                        val identKeys = Diagnose.identifierParams[effectiveType].orEmpty()
                         if (pd.key in identKeys && !Diagnose.isJsIdentifier(txt.trim())) null
                         else ParamValue.Text(txt)
                     }
@@ -553,36 +496,14 @@ object AiWorkflowBuilder {
             if (converted != null) params[pd.key] = converted
         }
 
-        val block = newBlock(spec.type, params)
+        val block = newBlock(effectiveType, params)
         if (spec.children.isNotEmpty() && def.slots.any { it.key == "body" }) {
-            val childBlocks = spec.children.mapNotNull { convertStepToBlock(it, warnings, depth + 1) }
+            val childBlocks = spec.children.mapNotNull { convertStepToBlock(it, warnings, depth + 1, validModuleIds) }
             if (childBlocks.isNotEmpty()) {
                 return block.copy(children = block.children + ("body" to childBlocks))
             }
         }
         return block
-    }
-
-    private fun inferApp(goal: String, pkgHint: String, nameHint: String): Pair<String, String> {
-        if (pkgHint.isNotBlank()) return pkgHint to nameHint.ifBlank { pkgHint }
-        for ((re, pkg, label) in APP_HINTS) {
-            if (re.containsMatchIn(goal)) return pkg to label
-        }
-        return "com.jingdong.app.mall" to nameHint.ifBlank { "目标应用" }
-    }
-
-    private fun pickMatchingScreenNodes(goal: String, nodes: List<LayoutNode>): List<LayoutNode> {
-        val loc = nodes.filter { it.locatable && it.effectiveClickable }
-        if (loc.isEmpty()) return emptyList()
-        val g = goal.lowercase()
-        val direct = loc.filter { n ->
-            val lbl = n.label.lowercase()
-            lbl.length >= 2 && (g.contains(lbl) || (lbl == "sign icon" && (g.contains("签到") || g.contains("京豆") || g.contains("sign"))))
-        }
-        if (direct.isNotEmpty()) return direct
-        return loc.filter { ACTION_HINT_RE.containsMatchIn(it.label) }
-            .sortedByDescending { if (it.clickable) 2 else if (it.compassPath.isNotEmpty()) 1 else 0 }
-            .take(2)
     }
 
     private fun sanitizeProjectName(raw: String): String =

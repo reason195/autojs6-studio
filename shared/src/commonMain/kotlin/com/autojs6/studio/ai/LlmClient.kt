@@ -1,12 +1,12 @@
 package com.autojs6.studio.ai
 
-import com.autojs6.studio.catalog.Js
+import com.autojs6.studio.platform.nowMillis
 import com.autojs6.studio.security.Redaction
 import com.autojs6.studio.security.RedactionOptions
-import com.autojs6.studio.security.RedactionStats
 import com.autojs6.studio.security.UrlSecurity
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -19,29 +19,25 @@ import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import io.ktor.http.encodeURLQueryComponent
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 enum class LlmProviderId(val id: String, val label: String) {
-    AUTO("auto", "自动路由（云端 → 本地 → 规则引擎）"),
+    AUTO("auto", "自动路由（云端 → 本地）"),
     GEMINI("gemini", "Google Gemini"),
     OPENAI_COMPATIBLE("openai_compatible", "OpenAI 兼容接口"),
     OLLAMA("ollama", "Ollama（本地）"),
-    LMSTUDIO("lmstudio", "LM Studio（本地）"),
-    DETERMINISTIC_RULES("deterministic_rules", "确定性规则引擎（离线）")
+    LMSTUDIO("lmstudio", "LM Studio（本地）")
 }
 
 /** 运行时模型配置（仅存内存，绝不写入 .a6proj.json 工程文件）。 */
@@ -61,68 +57,25 @@ data class LlmConfig(
 /** 拉取回来的一个可用模型。displayName 取接口返回的展示名（缺省就是 id）。 */
 data class LlmModelInfo(val id: String, val displayName: String = id, val note: String = "")
 
-data class LlmRefineInput(
-    val goal: String,
-    val workflowName: String,
-    val appPackage: String,
-    val fallbackKeywords: List<String> = emptyList(),
-    val autojsState: JsonElement = JsonNull,
-    val proxypinTraffic: JsonElement = JsonNull,
-    val provider: LlmProviderId = LlmProviderId.AUTO,
-    val timeoutMs: Long = 20_000L
-)
-
-@Serializable
-data class BranchConditionHint(
-    val `when`: String,
-    val action: String,
-    val reason: String
-)
-
-@Serializable
-data class ExtractedApiHint(
-    val endpoint: String,
-    val field: String,
-    val meaning: String
-)
-
-data class LlmRefineOutput(
-    val refinedKeywords: List<String>,
-    val recommendedBrowseWaitMs: Int,
-    val branchConditions: List<BranchConditionHint>,
-    val extractedApiHints: List<ExtractedApiHint>,
-    val scriptSnippet: String,
-    val modelUsed: String,
-    val providerUsed: LlmProviderId,
-    val routingNote: String,
-    val redactionStats: RedactionStats
-)
-
 /**
- * 多通道 LLM 提炼客户端 + 离线确定性规则兜底引擎。
- * 移植并融合自 OmniForge-Studio `src/server/llmProviders.ts` 与 `src/core/deterministicRefiner.ts`。
+ * 多通道大模型客户端（Gemini / OpenAI 兼容 / Ollama / LM Studio）。
+ * 所有外发数据在离开本机前强制脱敏；外部模型未配置或失败时直接抛出清晰错误，绝不静默降级瞎编步骤。
  */
 class LlmClient(private val http: HttpClient) {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     companion object {
-        const val DETERMINISTIC_MODEL_ID = "deterministic-rule-engine-v1"
-        private val TERMINAL_TEXTS = setOf("已完成", "已领取", "DONE", "COMPLETED", "已结束", "已失效")
-        private val ACTION_PREFIX_RE = Regex("^(去|立即|马上|点击|继续|领取|签到|逛|看)")
-        private const val SYSTEM_PROMPT =
-            "你是资深移动端自动化与抓包协议分析工程师。严禁输出任何硬编码密钥、Token 或真实手机号。" +
-                "必须严格按 JSON 格式返回结果，包含 refinedKeywords (string[])、recommendedBrowseWaitMs (integer)、" +
-                "branchConditions (array of {when, action, reason})、extractedApiHints (array of {endpoint, field, meaning})、" +
-                "scriptSnippet (string)。按钮候选词应按可执行优先级排序，排除“已完成”等终态词。"
-
         private const val WORKFLOW_SYSTEM_PROMPT =
-            "你是 AutoJs6 Studio 零代码自动化脚本规划师，面向完全不懂编程的普通用户。" +
-                "根据用户的中文目标、真机当前页面控件树（含 compass 路径）与已脱敏 ProxyPin 深链/接口，生成可直接运行的安全积木流程 JSON。" +
+            "你是 AutoJs6 Studio 零代码自动化脚本规划与排障工程师。" +
+                "根据用户的中文目标、真机当前页面控件树（含 compass 路径）、当前工程积木、已有模块、静态诊断与报错日志，生成可直接运行的安全积木流程 JSON。" +
                 "严禁输出任何密钥、Token、手机号、rawJs 或任意 JS 代码表达式！" +
-                "必须严格返回 JSON 对象：{\"projectName\": string, \"summary\": string, \"tips\": string[], \"steps\": [{\"type\": string, \"title\": string, \"params\": object, \"children\"?: array}]}。" +
-                "允许的积木 type 白名单：autoWait, kitBoot(name,pkg,maxRuntimeMs), kitLaunch(pkg), kitOpenDeepLink(url), openUrl(url), kitGuard, kitWaitFor(by,match,value,timeoutMs), kitClick(by,match,value,compass), kitWaitCountdown(minDwellSec,graceSec), kitSwipeUp, kitSwipe(x1,y1,x2,y2,dur), kitBack(dismissLeave), kitBackToBean(tries), kitTaskLoop(taskButtons,claimButtons,maxRounds,defaultDwellSec,graceSec), kitEnsureForeground(waitMs), clickNode(by,value,timeout,compass), longClickNode(by,value,timeout), setTextNode(by,value,text), waitText(by,value,timeout), coordClick(x,y), swipe(x1,y1,x2,y2,dur), swipeUpList, pressBack, pressHome, sleep(ms), toast(text), log(text), forRange(var,times)+children, flowWhenPresent(by,value,timeout)+children, flowRepeatUntil(by,value,max,gapMs)+children, ocrSelect(engine,var), httpGet(url,var), httpPostJson(url,payload,var), kitFinish(result)。" +
-                "优先使用真机控件树中真实存在的 text/desc，当节点本身不可点但有 compass=pN 时，必须在 kitClick/clickNode 中填入 compass（如 \"p3\" 或 \"k5\"）；护栏脚本内滑动与返回优先用 kitSwipeUp/kitSwipe/kitBack/kitBackToBean，动态列表任务优先用 kitTaskLoop；从零生成完整脚本时必须以 autoWait + kitBoot 开头、kitFinish 结尾。"
+                "必须严格返回单个 JSON 对象（禁止输出 Markdown 之外的解释文字）：{\"projectName\": string, \"summary\": string, \"tips\": string[], \"steps\": [{\"type\": string, \"title\": string, \"params\": object, \"children\"?: array}]}。" +
+                "允许的积木 type 白名单：autoWait, kitBoot(name,pkg,maxRuntimeMs), kitLaunch, kitOpenDeepLink(url), openUrl(url), kitGuard, kitWaitFor(by,match,value,timeoutMs), kitClick(by,match,value,compass), kitWaitCountdown(minDwellSec,graceSec), kitSwipeUp, kitSwipe(x1,y1,x2,y2,dur), kitBack(dismissLeave), kitBackToBean(tries), kitTaskLoop(taskButtons,claimButtons,maxRounds,defaultDwellSec,graceSec), kitEnsureForeground(waitMs), clickNode(by,value,timeout,compass), longClickNode(by,value,timeout), setTextNode(by,value,text), waitText(by,value,timeout), coordClick(x,y), swipe(x1,y1,x2,y2,dur), swipeUpList, pressBack, pressHome, sleep(ms), toast(text), log(text), forRange(i,n)+children, flowWhenPresent(by,value,timeout)+children, flowRepeatUntil(by,value,max,gapMs)+children, ocrSelect(engine,var), httpGet(url,var), moduleCall(module), kitFinish(result)。" +
+                "规则：1) 优先使用 screenNodes 中真实存在的 text/desc/id，当节点不可点但有 compass=pN 时必须在 kitClick/clickNode 填入 compass；" +
+                "kitWaitFor/kitClick 的 by 仅支持 text/desc（配合 match=contains|eq|regex），若需按 id 定位请使用 waitText/clickNode；kitLaunch 无参数，目标包名在 kitBoot(pkg) 中设置；forRange 使用 i(变量名) 与 n(次数)；" +
+                "2) mode=\"create_full\" 时必须以 autoWait + kitBoot 开头、kitFinish 结尾；" +
+                "3) mode=\"fix_current\" 时必须对照 lastErrorLog、diagnostics、currentBlocks、projectModules 与 screenNodes 精准修复：必须输出完整的修复后主流程 steps（保留原工程正常业务步骤、原有 moduleCall(module=已有模块id) 以及 autoWait/kitBoot/kitGuard/kitFinish，只修正/替换出错步骤的选择器、等待超时、compass 或补齐护栏），绝不要丢弃原工程正常步骤或输出无关广告按钮，并在 summary 中明确说明改动了哪几步及原因。"
 
         private const val AGENT_STEP_SYSTEM_PROMPT =
             "你是 AutoJs6 Studio 的受控手机自动化代理（Android Device Agent）。" +
@@ -135,88 +88,34 @@ class LlmClient(private val http: HttpClient) {
 
         /** Gemini 固定官方域名（安全策略豁免单独校验）；internal 仅供测试注入替换。 */
         internal var geminiBaseUrl = "https://generativelanguage.googleapis.com"
-    }
 
-    suspend fun refine(input: LlmRefineInput, config: LlmConfig = LlmConfig()): LlmRefineOutput {
-        // 1. 强制在离开本机前执行流量与状态脱敏；正文上限与网关一致，避免把 20KB 预览重新截回 512 字符
-        val safeOptions = RedactionOptions(maxStringLength = 32_000, maxArrayLength = 500, maxDepth = 16)
-        val trafficReport = Redaction.redactTrafficPayload(input.proxypinTraffic, safeOptions)
-        val stateReport = Redaction.redactTrafficPayload(input.autojsState, safeOptions)
-        val totalStats = RedactionStats(
-            redactedKeyCount = trafficReport.stats.redactedKeyCount + stateReport.stats.redactedKeyCount,
-            maskedPatternCount = trafficReport.stats.maskedPatternCount + stateReport.stats.maskedPatternCount,
-            truncatedCount = trafficReport.stats.truncatedCount + stateReport.stats.truncatedCount
-        )
+        private val THINK_BLOCK_RE = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
+        private val CODE_FENCE_RE = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
 
-        val candidates = when (input.provider) {
-            LlmProviderId.AUTO -> listOf(
-                LlmProviderId.GEMINI,
-                LlmProviderId.OPENAI_COMPATIBLE,
-                LlmProviderId.OLLAMA,
-                LlmProviderId.LMSTUDIO,
-                LlmProviderId.DETERMINISTIC_RULES
-            )
-            else -> listOf(input.provider, LlmProviderId.DETERMINISTIC_RULES).distinct()
+        /**
+         * 从外部模型响应文本中提取首个/目标 JSON 对象：
+         *  - 先剥离 DeepSeek/Qwen 等思考模型输出的 `<think>...</think>` 段落；
+         *  - 优先提取 Markdown 代码块内包含 `{...}` 的片段；
+         *  - 再从候选文本截取最外层 `{ ... }`，兼容前后附带中文说明的输出。
+         */
+        internal fun extractJsonObjectText(raw: String): String {
+            val withoutThink = THINK_BLOCK_RE.replace(raw, "").trim()
+            val fencedCandidates = CODE_FENCE_RE.findAll(withoutThink)
+                .map { it.groupValues[1].trim() }
+                .filter { it.contains('{') && it.contains('}') }
+                .toList()
+            val candidate = fencedCandidates.lastOrNull() ?: withoutThink
+            val start = candidate.indexOf('{')
+            val end = candidate.lastIndexOf('}')
+            require(start >= 0 && end > start) { "模型未返回合法的 JSON 对象" }
+            return candidate.substring(start, end + 1)
         }
-
-        val errors = mutableListOf<String>()
-        for (pid in candidates) {
-            if (pid == LlmProviderId.DETERMINISTIC_RULES) {
-                val det = runDeterministicRefiner(
-                    fallbackKeywords = input.fallbackKeywords,
-                    autojsDeviceState = stateReport.redactedPayload,
-                    redactedProxyPinTraffic = trafficReport.redactedPayload
-                )
-                val note = if (errors.isEmpty()) {
-                    "使用离线确定性规则引擎完成提炼"
-                } else {
-                    "外部模型未就绪或失败（${errors.joinToString("; ")}），已自动降级到离线确定性规则引擎"
-                }
-                return det.copy(routingNote = note, redactionStats = totalStats)
-            }
-
-            val attempt = try {
-                Result.success(
-                    when (pid) {
-                        LlmProviderId.GEMINI -> callGemini(input, config, stateReport.redactedPayload, trafficReport.redactedPayload, totalStats)
-                        LlmProviderId.OPENAI_COMPATIBLE -> callOpenAiCompat(
-                            pid, config.openAiBaseUrl, config.openAiApiKey, config.openAiModel,
-                            allowLocal = config.allowLocalInference, input, stateReport.redactedPayload, trafficReport.redactedPayload, totalStats
-                        )
-                        LlmProviderId.OLLAMA -> callOpenAiCompat(
-                            pid, config.ollamaBaseUrl, "", config.ollamaModel,
-                            allowLocal = config.allowLocalInference, input, stateReport.redactedPayload, trafficReport.redactedPayload, totalStats
-                        )
-                        LlmProviderId.LMSTUDIO -> callOpenAiCompat(
-                            pid, config.lmStudioBaseUrl, "", config.lmStudioModel,
-                            allowLocal = config.allowLocalInference, input, stateReport.redactedPayload, trafficReport.redactedPayload, totalStats
-                        )
-                        LlmProviderId.AUTO, LlmProviderId.DETERMINISTIC_RULES -> error("unreachable")
-                    }
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-            if (attempt.isSuccess) {
-                return attempt.getOrThrow()
-            } else {
-                errors += "${pid.id}: ${attempt.exceptionOrNull()?.message ?: "unknown"}"
-            }
-        }
-
-        // 保底返回
-        return runDeterministicRefiner(
-            fallbackKeywords = input.fallbackKeywords,
-            autojsDeviceState = stateReport.redactedPayload,
-            redactedProxyPinTraffic = trafficReport.redactedPayload
-        ).copy(redactionStats = totalStats)
     }
 
     /**
-     * 零代码大模型整套积木脚本生成（自动路由：Gemini → OpenAI 兼容 → Ollama → LM Studio → 离线确定性规划器）。
+     * 零代码大模型整套积木脚本生成（自动路由：Gemini → OpenAI 兼容 → Ollama → LM Studio）。
      * 发送给外部模型前对提示词、控件文本、深链和报错日志做全量脱敏；输出经明文密钥扫描与白名单校验。
+     * 未配置外部模型或调用失败时直接抛出清晰异常，绝不静默降级瞎编步骤。
      */
     suspend fun generateWorkflow(
         req: AiWorkflowRequest,
@@ -228,24 +127,13 @@ class LlmClient(private val http: HttpClient) {
                 LlmProviderId.GEMINI,
                 LlmProviderId.OPENAI_COMPATIBLE,
                 LlmProviderId.OLLAMA,
-                LlmProviderId.LMSTUDIO,
-                LlmProviderId.DETERMINISTIC_RULES
+                LlmProviderId.LMSTUDIO
             )
-            else -> listOf(req.provider, LlmProviderId.DETERMINISTIC_RULES).distinct()
+            else -> listOf(req.provider)
         }
 
         val errors = mutableListOf<String>()
         for (pid in candidates) {
-            if (pid == LlmProviderId.DETERMINISTIC_RULES) {
-                val det = AiWorkflowBuilder.buildDeterministicPlan(req)
-                val note = if (errors.isEmpty()) {
-                    det.routingNote
-                } else {
-                    "外部模型未配置或调用失败（${errors.joinToString("; ")}），已自动使用离线规则规划器生成完整积木流程"
-                }
-                return det.copy(routingNote = note)
-            }
-
             val attempt = try {
                 Result.success(
                     when (pid) {
@@ -305,7 +193,7 @@ class LlmClient(private val http: HttpClient) {
                                 "由 ${pid.label} ($model) 生成完整积木流程"
                             )
                         }
-                        LlmProviderId.AUTO, LlmProviderId.DETERMINISTIC_RULES -> error("unreachable")
+                        LlmProviderId.AUTO -> error("unreachable")
                     }
                 )
             } catch (e: CancellationException) {
@@ -316,7 +204,8 @@ class LlmClient(private val http: HttpClient) {
             if (attempt.isSuccess) return attempt.getOrThrow()
             errors += "${pid.id}: ${attempt.exceptionOrNull()?.message ?: "unknown"}"
         }
-        return AiWorkflowBuilder.buildDeterministicPlan(req)
+        val errDetail = errors.joinToString("; ")
+        throw IllegalStateException("外部大模型调用失败（$errDetail），请先配置可用的云端或本地模型通道")
     }
 
     /** 构造已脱敏的零代码工作流生成 Prompt（供云端外发预览与真实调用共用）。 */
@@ -334,20 +223,90 @@ class LlmClient(private val http: HttpClient) {
                 put("trafficEndpoints", buildJsonArray { req.trafficEndpoints.take(12).forEach { add(JsonPrimitive(it)) } })
             }
             if (req.currentBlocksSummary.isNotBlank()) {
-                put("currentBlocks", req.currentBlocksSummary.take(2500))
+                put("currentBlocks", req.currentBlocksSummary.take(6_000))
+            }
+            if (req.projectModulesSummary.isNotBlank()) {
+                put("projectModules", req.projectModulesSummary.take(3_000))
+            }
+            if (req.diagnosticsSummary.isNotBlank()) {
+                put("diagnostics", req.diagnosticsSummary.take(2_000))
             }
             if (req.lastErrorLog.isNotBlank()) {
-                put("lastErrorLog", req.lastErrorLog.take(1500))
+                put("lastErrorLog", req.lastErrorLog.take(3_000))
             }
         }
         return Redaction.redactTrafficPayload(
             raw,
-            RedactionOptions(maxStringLength = 12_000, maxArrayLength = 100, maxDepth = 8)
+            RedactionOptions(maxStringLength = 16_000, maxArrayLength = 100, maxDepth = 8)
         ).redactedPayload.toString()
     }
 
     /**
+     * 实测指定通道的真实对话补全接口连通性与耗时（返回 `Pair(modelName, elapsedMs)`）。
+     * 用于配置页「测试连通」：直接探测真实 chat/completions 或 generateContent，提前暴露鉴权/模型名/超时问题。
+     */
+    suspend fun testConnection(
+        pid: LlmProviderId,
+        config: LlmConfig,
+        timeoutMs: Long = 60_000L
+    ): Pair<String, Long> {
+        val targetPid = when (pid) {
+            LlmProviderId.AUTO -> when {
+                config.geminiApiKey.isNotBlank() -> LlmProviderId.GEMINI
+                config.openAiBaseUrl.isNotBlank() && config.openAiApiKey.isNotBlank() -> LlmProviderId.OPENAI_COMPATIBLE
+                config.allowLocalInference && config.ollamaBaseUrl.isNotBlank() -> LlmProviderId.OLLAMA
+                config.allowLocalInference && config.lmStudioBaseUrl.isNotBlank() -> LlmProviderId.LMSTUDIO
+                else -> throw IllegalStateException("未配置任何外部模型通道")
+            }
+            else -> pid
+        }
+        val t0 = nowMillis()
+        val (_, model) = when (targetPid) {
+            LlmProviderId.GEMINI -> callGeminiRawJson(
+                systemPrompt = "只返回 JSON：{\"ok\":true}",
+                userPrompt = "ping",
+                config = config,
+                timeoutMs = timeoutMs
+            )
+            LlmProviderId.OPENAI_COMPATIBLE -> callOpenAiRawJson(
+                pid = targetPid,
+                rawBaseUrl = config.openAiBaseUrl,
+                apiKey = config.openAiApiKey,
+                model = config.openAiModel,
+                allowLocal = config.allowLocalInference,
+                systemPrompt = "只返回 JSON：{\"ok\":true}",
+                userPrompt = "ping",
+                timeoutMs = timeoutMs
+            )
+            LlmProviderId.OLLAMA -> callOpenAiRawJson(
+                pid = targetPid,
+                rawBaseUrl = config.ollamaBaseUrl,
+                apiKey = "",
+                model = config.ollamaModel,
+                allowLocal = config.allowLocalInference,
+                systemPrompt = "只返回 JSON：{\"ok\":true}",
+                userPrompt = "ping",
+                timeoutMs = timeoutMs
+            )
+            LlmProviderId.LMSTUDIO -> callOpenAiRawJson(
+                pid = targetPid,
+                rawBaseUrl = config.lmStudioBaseUrl,
+                apiKey = "",
+                model = config.lmStudioModel,
+                allowLocal = config.allowLocalInference,
+                systemPrompt = "只返回 JSON：{\"ok\":true}",
+                userPrompt = "ping",
+                timeoutMs = timeoutMs
+            )
+            LlmProviderId.AUTO -> error("unreachable")
+        }
+        val elapsed = (nowMillis() - t0).coerceAtLeast(1L)
+        return model to elapsed
+    }
+
+    /**
      * AI Agent 真机单步控机决策（支持多模态截屏输入与多通道自动路由）。
+     * 外部模型未配置或失败时直接抛错中止，绝不降级用离线规则接管真机。
      */
     suspend fun decideAgentStep(
         req: AgentStepRequest,
@@ -360,17 +319,13 @@ class LlmClient(private val http: HttpClient) {
                 LlmProviderId.GEMINI,
                 LlmProviderId.OPENAI_COMPATIBLE,
                 LlmProviderId.OLLAMA,
-                LlmProviderId.LMSTUDIO,
-                LlmProviderId.DETERMINISTIC_RULES
+                LlmProviderId.LMSTUDIO
             )
-            else -> listOf(req.provider, LlmProviderId.DETERMINISTIC_RULES).distinct()
+            else -> listOf(req.provider)
         }
 
         val errors = mutableListOf<String>()
         for (pid in candidates) {
-            if (pid == LlmProviderId.DETERMINISTIC_RULES) {
-                return AiDeviceAgentEngine.buildDeterministicDecision(req)
-            }
             val attempt = try {
                 val (raw, model) = when (pid) {
                     LlmProviderId.GEMINI -> callGeminiRawJson(
@@ -413,7 +368,7 @@ class LlmClient(private val http: HttpClient) {
                         timeoutMs = req.timeoutMs,
                         screenshotBase64 = shotB64
                     )
-                    LlmProviderId.AUTO, LlmProviderId.DETERMINISTIC_RULES -> error("unreachable")
+                    LlmProviderId.AUTO -> error("unreachable")
                 }
                 Result.success(AiDeviceAgentEngine.parseDecisionJson(raw, pid, model))
             } catch (e: CancellationException) {
@@ -424,7 +379,8 @@ class LlmClient(private val http: HttpClient) {
             if (attempt.isSuccess) return attempt.getOrThrow()
             errors += "${pid.id}: ${attempt.exceptionOrNull()?.message ?: "unknown"}"
         }
-        return AiDeviceAgentEngine.buildDeterministicDecision(req)
+        val errDetail = errors.joinToString("; ")
+        throw IllegalStateException("外部大模型决策失败（$errDetail），已中止真机控机，请检查模型配置或网络")
     }
 
     /** 构造脱敏后的 AI Agent 单步决策 Prompt。 */
@@ -469,6 +425,56 @@ class LlmClient(private val http: HttpClient) {
         return if (idx >= 0) trimmed.substring(idx + 7).trim() else trimmed
     }
 
+    /**
+     * 同步覆盖 requestTimeoutMillis 与 socketTimeoutMillis：
+     * 共享 HttpClient 默认 socketTimeoutMillis = 15s，非流式大模型推理超过 15s 时
+     * 若仅设 requestTimeoutMillis 仍会提前触发 Socket timeout。
+     */
+    private fun HttpRequestBuilder.applyLlmTimeout(timeoutMs: Long) {
+        val effective = timeoutMs.coerceAtLeast(1_000L)
+        timeout {
+            requestTimeoutMillis = effective
+            socketTimeoutMillis = effective
+            connectTimeoutMillis = minOf(effective, 15_000L)
+        }
+    }
+
+    /** 兼容 Gemini 2.5+ 思考模型多 parts（跳过 thought=true 段落，提取正文 text）。 */
+    private fun extractGeminiText(root: JsonObject): String? {
+        val parts = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?.get("content")?.jsonObject
+            ?.get("parts")?.jsonArray
+            ?: return null
+        val answerParts = parts.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            if (obj["thought"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null
+            obj["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+        if (answerParts.isNotEmpty()) return answerParts.joinToString("\n")
+        return parts.firstNotNullOfOrNull { el ->
+            (el as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    /** 兼容 OpenAI 字符串 content 与多段数组型 content（`[{"type":"text","text":"..."}]`）。 */
+    private fun extractOpenAiText(root: JsonObject): String? {
+        val contentEl = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?.get("message")?.jsonObject
+            ?.get("content")
+            ?: return null
+        return when (contentEl) {
+            is JsonPrimitive -> contentEl.contentOrNull?.takeIf { it.isNotBlank() }
+            is JsonArray -> contentEl.mapNotNull { item ->
+                when (item) {
+                    is JsonPrimitive -> item.contentOrNull
+                    is JsonObject -> item["text"]?.jsonPrimitive?.contentOrNull
+                    else -> null
+                }
+            }.joinToString("\n").takeIf { it.isNotBlank() }
+            else -> null
+        }
+    }
+
     private suspend fun callGeminiRawJson(
         systemPrompt: String,
         userPrompt: String,
@@ -507,7 +513,7 @@ class LlmClient(private val http: HttpClient) {
             })
         }
         val resp = http.post(endpoint) {
-            timeout { requestTimeoutMillis = timeoutMs }
+            applyLlmTimeout(timeoutMs)
             header("x-goog-api-key", key)
             contentType(ContentType.Application.Json)
             setBody(payload.toString())
@@ -517,10 +523,7 @@ class LlmClient(private val http: HttpClient) {
             error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText, maxStringLength = Int.MAX_VALUE).text.take(180)}")
         }
         val root = json.parseToJsonElement(rawText).jsonObject
-        val text = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("content")?.jsonObject
-            ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("text")?.jsonPrimitive?.contentOrNull
+        val text = extractGeminiText(root)
             ?: error("Gemini 返回缺少文本内容")
         return text to model
     }
@@ -575,7 +578,7 @@ class LlmClient(private val http: HttpClient) {
             })
         }
         val resp = http.post(endpoint) {
-            timeout { requestTimeoutMillis = timeoutMs }
+            applyLlmTimeout(timeoutMs)
             if (apiKey.isNotBlank()) header("Authorization", "Bearer ${apiKey.trim()}")
             contentType(ContentType.Application.Json)
             setBody(payload.toString())
@@ -585,9 +588,7 @@ class LlmClient(private val http: HttpClient) {
             error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText, maxStringLength = Int.MAX_VALUE).text.take(180)}")
         }
         val root = json.parseToJsonElement(rawText).jsonObject
-        val text = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("message")?.jsonObject
-            ?.get("content")?.jsonPrimitive?.contentOrNull
+        val text = extractOpenAiText(root)
             ?: error("${pid.label} 返回缺少 choices[0].message.content")
         return text to resolvedModel
     }
@@ -595,14 +596,14 @@ class LlmClient(private val http: HttpClient) {
     /**
      * 拉取指定通道的可用模型列表（用于「拉取并选择模型」）。
      *
-     * 安全规则与 [callOpenAiCompat] 一致：所有非 Gemini 地址先过
+     * 安全规则与 [callOpenAiRawJson] 一致：所有非 Gemini 地址先过
      * [UrlSecurity.validateEndpointUrlResolved]（DNS 解析后逐地址校验），本地通道在
      * allowLocalInference=false 时直接拒绝；Gemini 走固定官方域名，无需校验，Key 只放
      * `x-goog-api-key` 请求头，绝不拼进 URL 查询参数。
      */
-    suspend fun listModels(pid: LlmProviderId, config: LlmConfig, timeoutMs: Long = 10_000): List<LlmModelInfo> {
+    suspend fun listModels(pid: LlmProviderId, config: LlmConfig, timeoutMs: Long = 15_000): List<LlmModelInfo> {
         when (pid) {
-            LlmProviderId.AUTO, LlmProviderId.DETERMINISTIC_RULES ->
+            LlmProviderId.AUTO ->
                 throw IllegalArgumentException("该通道无需选择模型")
             LlmProviderId.GEMINI -> return listGeminiModels(config, timeoutMs)
             LlmProviderId.OPENAI_COMPATIBLE -> {
@@ -649,7 +650,7 @@ class LlmClient(private val http: HttpClient) {
                 pageToken?.let { append("&pageToken=").append(it.encodeURLQueryComponent()) }
             }
             val resp = http.get(endpoint) {
-                timeout { requestTimeoutMillis = timeoutMs }
+                applyLlmTimeout(timeoutMs)
                 header("x-goog-api-key", key)
             }
             val rawText = readLlmBodyCapped(resp)
@@ -696,7 +697,7 @@ class LlmClient(private val http: HttpClient) {
         }
         val base = check.normalizedUrl ?: error("unreachable")
         val resp = http.get("$base/models") {
-            timeout { requestTimeoutMillis = timeoutMs }
+            applyLlmTimeout(timeoutMs)
             if (apiKey.isNotBlank()) header("Authorization", "Bearer ${apiKey.trim()}")
         }
         var rawText = readLlmBodyCapped(resp)
@@ -705,7 +706,7 @@ class LlmClient(private val http: HttpClient) {
             if (pid == LlmProviderId.OLLAMA && resp.status.value in setOf(404, 405, 501)) {
                 val nativeBase = base.removeSuffix("/v1")
                 val native = http.get("$nativeBase/api/tags") {
-                    timeout { requestTimeoutMillis = timeoutMs }
+                    applyLlmTimeout(timeoutMs)
                 }
                 rawText = readLlmBodyCapped(native)
                 if (native.status.value in 200..299) {
@@ -773,268 +774,5 @@ class LlmClient(private val http: HttpClient) {
     private fun chatCompletionsUrl(normalizedBase: String): String {
         val base = normalizedBase.trimEnd('/')
         return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
-    }
-
-    private suspend fun callGemini(
-        input: LlmRefineInput,
-        config: LlmConfig,
-        sanitizedState: JsonElement,
-        sanitizedTraffic: JsonElement,
-        stats: RedactionStats
-    ): LlmRefineOutput {
-        val key = config.geminiApiKey.trim()
-        require(key.isNotEmpty()) { "未配置 Gemini API Key" }
-        val model = config.geminiModel.ifBlank { "gemini-2.5-flash" }
-        val endpoint = "${geminiBaseUrl.trimEnd('/')}/v1beta/models/${model.encodeURLPathPart()}:generateContent"
-        val userPrompt = buildUserPrompt(input, sanitizedState, sanitizedTraffic)
-
-        val payload = buildJsonObject {
-            put("systemInstruction", buildJsonObject {
-                put("parts", buildJsonArray { add(buildJsonObject { put("text", SYSTEM_PROMPT) }) })
-            })
-            put("contents", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", "user")
-                    put("parts", buildJsonArray { add(buildJsonObject { put("text", userPrompt) }) })
-                })
-            })
-            put("generationConfig", buildJsonObject {
-                put("responseMimeType", "application/json")
-            })
-        }
-
-        val resp = http.post(endpoint) {
-            timeout { requestTimeoutMillis = input.timeoutMs }
-            header("x-goog-api-key", key)
-            contentType(ContentType.Application.Json)
-            setBody(payload.toString())
-        }
-        val rawText = readLlmBodyCapped(resp)
-        if (resp.status.value !in 200..299) {
-            error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText, maxStringLength = Int.MAX_VALUE).text.take(180)}")
-        }
-        val root = json.parseToJsonElement(rawText).jsonObject
-        val text = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("content")?.jsonObject
-            ?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("text")?.jsonPrimitive?.contentOrNull
-            ?: error("Gemini 返回缺少文本内容")
-
-        return parseRefineJson(text, LlmProviderId.GEMINI, model, "由 ${LlmProviderId.GEMINI.label} ($model) 完成提炼", stats)
-    }
-
-    private suspend fun callOpenAiCompat(
-        pid: LlmProviderId,
-        rawBaseUrl: String,
-        apiKey: String,
-        model: String,
-        allowLocal: Boolean,
-        input: LlmRefineInput,
-        sanitizedState: JsonElement,
-        sanitizedTraffic: JsonElement,
-        stats: RedactionStats
-    ): LlmRefineOutput {
-        require(rawBaseUrl.isNotBlank()) { "未配置 ${pid.label} Base URL" }
-        if (pid == LlmProviderId.OPENAI_COMPATIBLE) {
-            require(apiKey.isNotBlank()) { "未配置 OpenAI 兼容 API Key" }
-        }
-        // N-M1：解析 DNS 后逐个地址校验，挡住指向元数据/内网的域名
-        val check = UrlSecurity.validateEndpointUrlResolved(
-            rawBaseUrl,
-            allowLocal = allowLocal,
-            requireHttpsForPublic = apiKey.isNotBlank()
-        )
-        if (!check.valid || check.normalizedUrl == null) {
-            error(check.reason ?: "URL 校验失败")
-        }
-        val endpoint = chatCompletionsUrl(check.normalizedUrl)
-        val userPrompt = buildUserPrompt(input, sanitizedState, sanitizedTraffic)
-
-        val payload = buildJsonObject {
-            put("model", model.ifBlank { "gpt-4o-mini" })
-            put("temperature", 0.1)
-            put("messages", buildJsonArray {
-                add(buildJsonObject { put("role", "system"); put("content", SYSTEM_PROMPT) })
-                add(buildJsonObject { put("role", "user"); put("content", userPrompt) })
-            })
-        }
-
-        val resp = http.post(endpoint) {
-            timeout { requestTimeoutMillis = input.timeoutMs }
-            if (apiKey.isNotBlank()) header("Authorization", "Bearer ${apiKey.trim()}")
-            contentType(ContentType.Application.Json)
-            setBody(payload.toString())
-        }
-        val rawText = readLlmBodyCapped(resp)
-        if (resp.status.value !in 200..299) {
-            error("HTTP ${resp.status.value}: ${Redaction.redactTextPatterns(rawText, maxStringLength = Int.MAX_VALUE).text.take(180)}")
-        }
-        val root = json.parseToJsonElement(rawText).jsonObject
-        val text = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("message")?.jsonObject
-            ?.get("content")?.jsonPrimitive?.contentOrNull
-            ?: error("${pid.label} 返回缺少 choices[0].message.content")
-
-        return parseRefineJson(text, pid, model, "由 ${pid.label} ($model) 完成提炼", stats)
-    }
-
-    private fun buildUserPrompt(
-        input: LlmRefineInput,
-        sanitizedState: JsonElement,
-        sanitizedTraffic: JsonElement
-    ): String = buildJsonObject {
-        put("goal", input.goal)
-        put("workflowName", input.workflowName)
-        put("appPackage", input.appPackage)
-        put("fallbackKeywords", buildJsonArray { input.fallbackKeywords.forEach { add(JsonPrimitive(it)) } })
-        put("autojsDeviceState", sanitizedState)
-        put("redactedProxyPinTraffic", sanitizedTraffic)
-    }.toString()
-
-    private fun parseRefineJson(
-        rawJsonText: String,
-        provider: LlmProviderId,
-        model: String,
-        routingNote: String,
-        stats: RedactionStats
-    ): LlmRefineOutput {
-        val cleaned = rawJsonText.trim()
-            .removePrefix("```json")
-            .removePrefix("```")
-            .removeSuffix("```")
-            .trim()
-        val obj = json.parseToJsonElement(cleaned).jsonObject
-        val keywords = obj["refinedKeywords"]?.jsonArray
-            ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
-            ?.filter { it.isNotEmpty() && it !in TERMINAL_TEXTS }
-            .orEmpty()
-        val waitMs = (obj["recommendedBrowseWaitMs"]?.jsonPrimitive?.intOrNull ?: 15000).coerceIn(1000, 120_000)
-        val branches = obj["branchConditions"]?.jsonArray?.mapNotNull { el ->
-            val b = el as? JsonObject ?: return@mapNotNull null
-            BranchConditionHint(
-                `when` = b["when"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                action = b["action"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                reason = b["reason"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            )
-        }.orEmpty()
-        val apiHints = obj["extractedApiHints"]?.jsonArray?.mapNotNull { el ->
-            val h = el as? JsonObject ?: return@mapNotNull null
-            ExtractedApiHint(
-                endpoint = h["endpoint"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                field = h["field"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                meaning = h["meaning"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            )
-        }.orEmpty()
-        val snippet = obj["scriptSnippet"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        // 扫描整份模型输出（keywords/branches/apiHints/snippet），避免只在 scriptSnippet 里查漏
-        val leaked = Redaction.assertNoPlaintextSecrets(cleaned)
-        require(leaked.isEmpty()) { "模型输出包含疑似明文密钥：${leaked.joinToString(", ")}" }
-
-        return LlmRefineOutput(
-            refinedKeywords = keywords,
-            recommendedBrowseWaitMs = waitMs,
-            branchConditions = branches,
-            extractedApiHints = apiHints,
-            scriptSnippet = snippet,
-            modelUsed = model,
-            providerUsed = provider,
-            routingNote = routingNote,
-            redactionStats = stats
-        )
-    }
-
-    /** 零外部模型的确定性规则提炼引擎，离线可用。 */
-    fun runDeterministicRefiner(
-        fallbackKeywords: List<String>,
-        autojsDeviceState: JsonElement = JsonNull,
-        redactedProxyPinTraffic: JsonElement = JsonNull
-    ): LlmRefineOutput {
-        val scores = linkedMapOf<String, Int>()
-        fun addCandidate(text: String, weight: Int) {
-            val clean = text.trim()
-            if (clean.isEmpty() || clean in TERMINAL_TEXTS) return
-            scores[clean] = (scores[clean] ?: 0) + weight
-        }
-
-        var maxBrowseSec = 15
-        val hints = mutableListOf<ExtractedApiHint>()
-
-        // 1. 提取 AutoJs6 设备可见动作文本
-        val devObj = autojsDeviceState as? JsonObject
-        val visibleTexts = devObj?.get("visibleActionTexts") as? JsonArray
-        visibleTexts?.forEach { el ->
-            val txt = (el as? JsonPrimitive)?.contentOrNull.orEmpty()
-            if (ACTION_PREFIX_RE.containsMatchIn(txt.trim())) {
-                addCandidate(txt, 3)
-            }
-        }
-
-        // 2. 提取已脱敏的 ProxyPin 抓包任务列表
-        val trafficObj = redactedProxyPinTraffic as? JsonObject
-        val flows = trafficObj?.get("flows") as? JsonArray
-        flows?.forEach { rawFlow ->
-            val flow = rawFlow as? JsonObject ?: return@forEach
-            val pathStr = flow["path"]?.jsonPrimitive?.contentOrNull
-                ?: flow["url"]?.jsonPrimitive?.contentOrNull
-                ?: "/unknown"
-            val body = flow["responseBody"] as? JsonObject ?: JsonObject(emptyMap())
-            val dataObj = (body["data"] as? JsonObject) ?: body
-            val tasks = dataObj["tasks"] as? JsonArray
-            if (tasks != null && tasks.isNotEmpty()) {
-                hints += ExtractedApiHint(
-                    endpoint = pathStr,
-                    field = "data.tasks[].buttonText / browseSeconds",
-                    meaning = "可执行任务按钮文案与最短浏览秒数"
-                )
-            }
-            tasks?.forEach { rawTask ->
-                val t = rawTask as? JsonObject ?: return@forEach
-                val status = t["status"]?.jsonPrimitive?.contentOrNull.orEmpty().uppercase()
-                val btn = t["buttonText"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                if (status != "DONE" && status != "COMPLETED" && btn.isNotEmpty()) {
-                    addCandidate(btn, if (status == "CLAIMABLE") 5 else 4)
-                }
-                val sec = t["browseSeconds"]?.jsonPrimitive?.intOrNull ?: 0
-                if (sec > 0) maxBrowseSec = maxOf(maxBrowseSec, sec)
-            }
-            val nextHint = body["nextActionHint"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (nextHint.isNotEmpty()) {
-                hints += ExtractedApiHint(
-                    endpoint = pathStr,
-                    field = "nextActionHint",
-                    meaning = nextHint
-                )
-            }
-        }
-
-        // 3. 合并兜底关键词
-        fallbackKeywords.forEach { addCandidate(it, 1) }
-
-        val sortedKeywords = scores.entries
-            .sortedByDescending { it.value }
-            .map { it.key }
-        val waitMs = ((maxBrowseSec + 2) * 1000).coerceIn(1_000, 120_000)
-        val branches = listOf(
-            BranchConditionHint("屏幕出现「安全验证 / 拖动滑块」", "停手等待人工验证", "触发风控保护机制"),
-            BranchConditionHint("落地页存在倒计时", "轮询归零后再等 2s 返回", "防止浏览时长不足"),
-            BranchConditionHint("页面出现「已完成 / 已领取」", "跳过该任务行", "避免重复点击终态按钮")
-        )
-        val snippet = buildString {
-            appendLine("// 由确定性规则引擎生成（已脱敏）")
-            appendLine("var targetKeywords = [${sortedKeywords.joinToString(", ") { Js.quote(it) }}];")
-            append("var recommendedWaitMs = $waitMs;")
-        }
-
-        return LlmRefineOutput(
-            refinedKeywords = sortedKeywords,
-            recommendedBrowseWaitMs = waitMs,
-            branchConditions = branches,
-            extractedApiHints = hints,
-            scriptSnippet = snippet,
-            modelUsed = DETERMINISTIC_MODEL_ID,
-            providerUsed = LlmProviderId.DETERMINISTIC_RULES,
-            routingNote = "使用离线确定性规则引擎完成提炼",
-            redactionStats = RedactionStats(0, 0, 0)
-        )
     }
 }

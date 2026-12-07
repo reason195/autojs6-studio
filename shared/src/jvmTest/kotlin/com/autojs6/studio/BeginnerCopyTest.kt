@@ -1,6 +1,7 @@
 package com.autojs6.studio
 
 import com.autojs6.studio.model.Samples
+import com.autojs6.studio.model.Templates
 import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.ui.BeginnerCopy
 import kotlin.test.Test
@@ -32,7 +33,8 @@ class BeginnerCopyTest {
         assertEquals("还没开始", BeginnerCopy.runStatus("未运行"))
         assertEquals("正在跑…", BeginnerCopy.runStatus("运行中"))
         assertEquals("跑到一半出错了", BeginnerCopy.runStatus("异常"))
-        assertTrue(BeginnerCopy.runStatus("完成 · 模拟 40s").startsWith("跑完了"))
+        assertEquals("在真机上跑完了", BeginnerCopy.runStatus("真机 · 完成"))
+        assertEquals("跑完了", BeginnerCopy.runStatus("完成"))
     }
 
     @Test
@@ -42,8 +44,8 @@ class BeginnerCopyTest {
     }
 
     @Test
-    fun `sample project issues all translate`() {
-        val issues = Diagnose.scan(Samples.exampleProject())
+    fun `template project issues all translate`() {
+        val issues = Diagnose.scan(Templates.byId("jdServiceKit")!!.build())
         issues.forEach { issue ->
             assertNotEquals("", BeginnerCopy.issueTitle(issue.title))
         }

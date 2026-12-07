@@ -209,7 +209,8 @@ class FloatingControlService : Service() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
-            text = "已连接 · 控制目标设备"
+            val connected = StudioRuntime.state?.let { it.deviceStatusLevel == "ok" || it.deviceInfo != null } == true
+            text = if (connected) "已连接 · 控制目标设备" else "控制目标设备"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(6)
             }

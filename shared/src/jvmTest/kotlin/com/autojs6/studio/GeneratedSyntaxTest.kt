@@ -7,6 +7,7 @@ import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.StudioModule
+import com.autojs6.studio.model.Templates
 import com.autojs6.studio.model.newBlock
 import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.Context
@@ -113,14 +114,16 @@ class GeneratedSyntaxTest {
     }
 
     @Test
-    fun `sample project parses as a whole`() {
-        val err = parses(CodeGen.code(Samples.exampleProject(), markers = false))
-        assertTrue(err == null, "sample project failed to parse: $err")
+    fun `built-in templates parse as a whole`() {
+        Templates.all.forEach { tpl ->
+            val err = parses(CodeGen.code(tpl.build(), markers = false))
+            assertTrue(err == null, "template ${tpl.id} failed to parse: $err")
+        }
     }
 
     @Test
     fun `module function bodies parse`() {
-        val base = Samples.exampleProject()
+        val base = Templates.byId("generalSignWithGuard")!!.build()
         val extra = StudioModule(
             id = "m2",
             name = "带参数模块",
@@ -151,13 +154,22 @@ class GeneratedSyntaxTest {
 
     @Test
     fun `the same fixed-name block twice in one scope still parses`() {
-        // M4: jdSign / dumpUi … declare fixed `let` names; two in a row used to be a
-        // redeclaration SyntaxError that stopped the whole script.
+        // M4: dumpUi / kitClick / ocrText … declare fixed/temp names; two in a row must not cause
+        // a redeclaration SyntaxError that stops the whole script.
         val failures = mutableListOf<String>()
-        for (type in listOf("dumpUi", "jdSign", "jdOpenPanel", "jdTaskLoop", "jdFinishGuard")) {
+        for (type in listOf("dumpUi", "ocrText", "saveScreen")) {
             val base = Samples.emptyProject()
             val twice = base.copy(
                 root = base.root.copy(children = mapOf("body" to listOf(newBlock(type), newBlock(type))))
+            )
+            parses(CodeGen.code(twice, markers = false))?.let { failures += "$type: $it" }
+        }
+        for (type in listOf("kitClick", "kitWaitFor", "kitWaitCountdown")) {
+            val base = Samples.emptyProject()
+            val twice = base.copy(
+                root = base.root.copy(
+                    children = mapOf("body" to listOf(newBlock("kitBoot"), newBlock(type), newBlock(type), newBlock("kitFinish")))
+                )
             )
             parses(CodeGen.code(twice, markers = false))?.let { failures += "$type: $it" }
         }

@@ -27,8 +27,7 @@ enum class McpServerId(val id: String, val label: String) {
 }
 
 enum class McpTransport(val id: String, val label: String) {
-    HTTP_JSONRPC("http-jsonrpc", "HTTP JSON-RPC（真机/实时服务）"),
-    LOCAL_BRIDGE("local-bridge", "Local Bridge（本地合成/离线联调）")
+    HTTP_JSONRPC("http-jsonrpc", "HTTP JSON-RPC（真机/实时服务）")
 }
 
 enum class McpErrorKind(val id: String) {
@@ -48,8 +47,7 @@ data class McpGatewayResponse(
     val errorKind: McpErrorKind? = null,
     val errorMessage: String? = null,
     val data: JsonElement = JsonNull,
-    val redactionReport: RedactionReport? = null,
-    val isSynthetic: Boolean = false
+    val redactionReport: RedactionReport? = null
 ) {
     val redactionStats: RedactionStats? get() = redactionReport?.stats
 }
@@ -65,7 +63,6 @@ data class CallMcpGatewayOptions(
     val optional: Boolean = false,
     val allowLocal: Boolean = true,
     val authToken: String = "",
-    val devMode: Boolean = false,
     /** 覆盖本次调用的脱敏选项；ProxyPin 正文预览需要比默认 4KB 更长的字符串上限。 */
     val redactionOptions: RedactionOptions? = null
 )
@@ -77,7 +74,6 @@ data class CallMcpGatewayOptions(
  * - G-2：不重置已就绪且地址/令牌未变化的 [McpClient] 会话；
  * - G-3：[mapBridgeErrorCode] 完整对齐 [McpClient] 实际抛出的错误码；
  * - G-4/G-5：仅在「工具不存在」（[isToolNotFoundError]）时执行真机协议降级或工具名回退，且全程传递 `timeoutMs`；
- * - G-6：合成数据标记 `isSynthetic = true`，`__simulate*` 仅在 `devMode = true` 时生效；
  * - G-7：移除未脱敏的 `rawPreviewForAudit` 字段。
  */
 class DualMcpGateway(
@@ -88,172 +84,6 @@ class DualMcpGateway(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     companion object {
-        val AUTOJS6_TOOLS: JsonArray = buildJsonArray {
-            add(buildJsonObject {
-                put("name", "get_device_state")
-                put("description", "获取当前 Android 设备分辨率、前台包名、无障碍服务状态、当前 Activity 及可见动作按钮文本")
-            })
-            add(buildJsonObject {
-                put("name", "capture_ui_tree")
-                put("description", "采集当前页面的可点击控件树与 OCR 锚点候选区域")
-            })
-            add(buildJsonObject {
-                put("name", "probe_ocr_region")
-                put("description", "在指定归一化比例区域执行 OCR 试跑并返回识别文本与坐标")
-            })
-        }
-
-        /** ProxyPin 1.4 抓包读取工具（与官方 MCP 文档一致，离线/合成模式用）。 */
-        val PROXYPIN_TOOLS: JsonArray = buildJsonArray {
-            add(buildJsonObject {
-                put("name", "get_proxy_status")
-                put("description", "读取抓包状态：是否录制、代理端口、SSL 解密、缓冲条数")
-            })
-            add(buildJsonObject {
-                put("name", "list_histories")
-                put("description", "列出已保存的抓包历史会话，其 id 可作为 history_id 传给其他工具")
-            })
-            add(buildJsonObject {
-                put("name", "list_flows")
-                put("description", "按 host、方法、状态码、关键字、时间或 history_id 检索抓包会话列表")
-            })
-            add(buildJsonObject {
-                put("name", "search_flows")
-                put("description", "在请求/响应正文中全文搜索关键字")
-            })
-            add(buildJsonObject {
-                put("name", "get_flow_detail")
-                put("description", "读取指定抓包 ID 的完整请求头、响应头与正文预览")
-            })
-            add(buildJsonObject {
-                put("name", "get_flow_body")
-                put("description", "分页读取指定抓包 ID 的请求体/响应体正文")
-            })
-            add(buildJsonObject {
-                put("name", "get_flow_messages")
-                put("description", "分页读取 WebSocket 帧")
-            })
-            add(buildJsonObject {
-                put("name", "get_ssl_proxying_list")
-                put("description", "读取 HTTPS 解密开关与黑白名单域名")
-            })
-            add(buildJsonObject {
-                put("name", "export_flow_curl")
-                put("description", "把抓包导出为可执行的 cURL 命令")
-            })
-        }
-
-        val SYNTHETIC_PROXYPIN_FLOWS: JsonArray = buildJsonArray {
-            add(buildJsonObject {
-                put("id", "flow_jr_001")
-                put("flowId", "flow_jr_001")
-                put("host", "ms.jr.jd.com")
-                put("method", "POST")
-                put("url", "https://ms.jr.jd.com/gw/generic/hy/h5/m/queryTaskList?token=demo_q_tok_9812")
-                put("domain", "ms.jr.jd.com")
-                put("path", "/gw/generic/hy/h5/m/queryTaskList")
-                put("requestBody", buildJsonObject {
-                    // 与真实 ProxyPin 的 request.body.text 形状保持一致，自动解析才能拆出参数
-                    put("text", buildJsonObject {
-                        put("taskId", "t_browse_02")
-                        put("page", 1)
-                        put("flag", true)
-                        put("meta", buildJsonObject { put("source", "synthetic") })
-                    }.toString())
-                })
-                put("statusCode", 200)
-                put("durationMs", 142)
-                put("requestHeaders", buildJsonObject {
-                    put("Host", "ms.jr.jd.com")
-                    put("Authorization", "Bearer demo-session-token-9f8e7d6c5b4a3210")
-                    put("Cookie", "pt_key=demo_cookie_abc123; pt_pin=jd_demo_user;")
-                    put("X-Api-Key", "demo-client-key-0042")
-                    put("User-Agent", "JDJR-Android/6.8.20")
-                })
-                put("responseHeaders", buildJsonObject {
-                    put("Content-Type", "application/json;charset=UTF-8")
-                    put("Set-Cookie", "jr_sid=demo_sid_778899; HttpOnly")
-                })
-                put("responseBody", buildJsonObject {
-                    put("resultCode", 0)
-                    put("userPhone", "13800138000")
-                    put("data", buildJsonObject {
-                        put("pageTitle", "每日做任务领金币")
-                        put("tasks", buildJsonArray {
-                            add(buildJsonObject {
-                                put("taskId", "t_signin_01")
-                                put("title", "每日签到领京豆")
-                                put("buttonText", "去签到")
-                                put("status", "PENDING")
-                                put("browseSeconds", 0)
-                            })
-                            add(buildJsonObject {
-                                put("taskId", "t_browse_02")
-                                put("title", "浏览理财精选会场")
-                                put("buttonText", "去浏览15秒")
-                                put("status", "PENDING")
-                                put("browseSeconds", 15)
-                            })
-                            add(buildJsonObject {
-                                put("taskId", "t_reward_03")
-                                put("title", "阶段奖励待领取")
-                                put("buttonText", "领取奖励")
-                                put("status", "CLAIMABLE")
-                                put("browseSeconds", 0)
-                            })
-                            add(buildJsonObject {
-                                put("taskId", "t_done_04")
-                                put("title", "新人礼包已发放")
-                                put("buttonText", "已完成")
-                                put("status", "DONE")
-                                put("browseSeconds", 0)
-                            })
-                        })
-                    })
-                })
-            })
-            add(buildJsonObject {
-                put("id", "flow_jr_002")
-                put("flowId", "flow_jr_002")
-                put("host", "ms.jr.jd.com")
-                put("method", "POST")
-                put("url", "https://ms.jr.jd.com/gw/generic/hy/h5/m/doTaskReport")
-                put("domain", "ms.jr.jd.com")
-                put("path", "/gw/generic/hy/h5/m/doTaskReport")
-                put("requestBody", buildJsonObject {
-                    put("text", buildJsonObject {
-                        put("taskId", "t_browse_02")
-                        put("seconds", 15)
-                    }.toString())
-                })
-                put("statusCode", 200)
-                put("durationMs", 96)
-                put("requestHeaders", buildJsonObject {
-                    put("Host", "ms.jr.jd.com")
-                    put("Authorization", "Bearer demo-session-token-9f8e7d6c5b4a3210")
-                    put("Cookie", "pt_key=demo_cookie_abc123; pt_pin=jd_demo_user;")
-                })
-                put("responseHeaders", buildJsonObject {
-                    put("Content-Type", "application/json")
-                })
-                put("responseBody", buildJsonObject {
-                    put("resultCode", 0)
-                    put("rewardAmount", 20)
-                    put("nextActionHint", "返回任务列表刷新状态")
-                    put("contactEmail", "qa-demo@example.com")
-                })
-            })
-        }
-
-        private fun findFlow(id: String): JsonObject? {
-            if (id.isBlank()) return null
-            return SYNTHETIC_PROXYPIN_FLOWS.firstOrNull { el ->
-                val obj = el as? JsonObject ?: return@firstOrNull false
-                (obj["id"] as? JsonPrimitive)?.contentOrNull == id ||
-                    (obj["flowId"] as? JsonPrimitive)?.contentOrNull == id
-            } as? JsonObject
-        }
-
         /**
          * G-3：将 [McpClient] 与 [ProxyPinBridge] 抛出的 [BridgeException.code] 映射为网关错误分类。
          */
@@ -316,7 +146,6 @@ class DualMcpGateway(
             latencyMs: Long,
             optional: Boolean,
             rawPayload: JsonElement,
-            isSynthetic: Boolean = false,
             redactionOptions: RedactionOptions? = null
         ): McpGatewayResponse {
             // 之前用默认脱敏选项（maxArrayLength=20）会把 tools/list 的 45 个工具截成 20 个，
@@ -337,8 +166,7 @@ class DualMcpGateway(
                 method = method,
                 latencyMs = latencyMs,
                 data = report.redactedPayload,
-                redactionReport = report,
-                isSynthetic = isSynthetic
+                redactionReport = report
             )
         }
     }
@@ -360,10 +188,6 @@ class DualMcpGateway(
                 errorKind = mapBridgeErrorCode(e.code),
                 errorMessage = e.message
             )
-        }
-
-        if (opts.transport == McpTransport.LOCAL_BRIDGE) {
-            return executeLocalMcpJsonRpc(opts, startedAt)
         }
 
         val client = if (opts.serverId == McpServerId.AUTOJS6) autojsClient else proxypinClient
@@ -413,7 +237,6 @@ class DualMcpGateway(
                 latencyMs = nowMillis() - startedAt,
                 optional = opts.optional,
                 rawPayload = payload,
-                isSynthetic = false,
                 redactionOptions = opts.redactionOptions
             )
         } catch (e: CancellationException) {
@@ -516,8 +339,7 @@ class DualMcpGateway(
             when (el) {
                 is JsonObject -> {
                     val clickable = (el["clickable"] as? JsonPrimitive)?.booleanOrNull == true
-                    val visible = (el["visibleToUser"] as? JsonPrimitive)?.booleanOrNull != false &&
-                        (el["visible"] as? JsonPrimitive)?.booleanOrNull != false
+                    val visible = (el["visibleToUser"] as? JsonPrimitive)?.booleanOrNull != false
                     if (clickable && visible) {
                         val t = (el["text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
                         val d = (el["desc"] as? JsonPrimitive)?.contentOrNull?.trim()
@@ -540,272 +362,4 @@ class DualMcpGateway(
         runCatching { json.parseToJsonElement(text) }.getOrElse {
             buildJsonObject { put("rawText", JsonPrimitive(text)) }
         }
-
-    private fun executeLocalMcpJsonRpc(opts: CallMcpGatewayOptions, startedAt: Long): McpGatewayResponse {
-        val elapsed = { (nowMillis() - startedAt).coerceAtLeast(1L) }
-
-        if (opts.method == "tools/list") {
-            val tools = if (opts.serverId == McpServerId.AUTOJS6) AUTOJS6_TOOLS else PROXYPIN_TOOLS
-            return finalizeMcpRpcResponse(
-                serverId = opts.serverId,
-                method = opts.method,
-                latencyMs = elapsed(),
-                optional = opts.optional,
-                rawPayload = buildJsonObject { put("tools", tools) },
-                isSynthetic = true,
-                redactionOptions = opts.redactionOptions
-            )
-        }
-
-        if (opts.method != "tools/call") {
-            return McpGatewayResponse(
-                ok = false,
-                degraded = opts.optional,
-                serverId = opts.serverId,
-                method = opts.method,
-                latencyMs = elapsed(),
-                errorKind = McpErrorKind.PROTOCOL_ERROR,
-                errorMessage = "JSON-RPC 协议错误 (-32601): Unsupported JSON-RPC method: ${opts.method}",
-                isSynthetic = true
-            )
-        }
-
-        val args = opts.args
-        // G-6(d)：__simulateToolError / __simulateProtocolError 仅在 devMode 下生效
-        if (opts.devMode) {
-            if ((args["__simulateToolError"] as? JsonPrimitive)?.booleanOrNull == true) {
-                return McpGatewayResponse(
-                    ok = false,
-                    degraded = opts.optional,
-                    serverId = opts.serverId,
-                    method = opts.method,
-                    latencyMs = elapsed(),
-                    errorKind = McpErrorKind.TOOL_EXECUTION_ERROR,
-                    errorMessage = "MCP 工具执行错误 (isError=true): Tool \"${opts.toolName}\" executed with device rejection",
-                    isSynthetic = true
-                )
-            }
-            if ((args["__simulateProtocolError"] as? JsonPrimitive)?.booleanOrNull == true) {
-                return McpGatewayResponse(
-                    ok = false,
-                    degraded = opts.optional,
-                    serverId = opts.serverId,
-                    method = opts.method,
-                    latencyMs = elapsed(),
-                    errorKind = McpErrorKind.PROTOCOL_ERROR,
-                    errorMessage = "JSON-RPC 协议错误 (-32602): Invalid params for tool \"${opts.toolName}\"",
-                    isSynthetic = true
-                )
-            }
-        }
-
-        val payload: JsonElement = when (opts.serverId) {
-            McpServerId.AUTOJS6 -> when (opts.toolName) {
-                "get_device_state" -> buildJsonObject {
-                    put("deviceModel", "Pixel 8 Pro (Android 14)")
-                    put("screenWidth", 1080)
-                    put("screenHeight", 2400)
-                    put("accessibilityReady", true)
-                    put("screenCaptureReady", true)
-                    put("currentPackage", "com.jingdong.app.mall")
-                    put("currentActivity", "com.jingdong.common.jdreactFramework.activities.JDReactNativeCommonActivity")
-                    put("visibleActionTexts", buildJsonArray {
-                        listOf("每日做任务领金币", "去签到", "去浏览15秒", "领取奖励", "已完成").forEach { add(JsonPrimitive(it)) }
-                    })
-                    put("recommendedOcrRegion", buildJsonObject {
-                        put("x0", 0.62); put("y0", 0.24); put("x1", 0.96); put("y1", 0.88)
-                    })
-                }
-                "capture_ui_tree", "probe_ocr_region" -> buildJsonObject {
-                    put("engine", "paddle")
-                    put("nodes", buildJsonArray {
-                        add(buildJsonObject {
-                            put("text", "去签到")
-                            put("boundsRatio", buildJsonArray { listOf(0.68, 0.31, 0.91, 0.36).forEach { add(JsonPrimitive(it)) } })
-                            put("clickable", true)
-                        })
-                        add(buildJsonObject {
-                            put("text", "去浏览15秒")
-                            put("boundsRatio", buildJsonArray { listOf(0.66, 0.45, 0.92, 0.50).forEach { add(JsonPrimitive(it)) } })
-                            put("clickable", true)
-                        })
-                        add(buildJsonObject {
-                            put("text", "领取奖励")
-                            put("boundsRatio", buildJsonArray { listOf(0.68, 0.59, 0.91, 0.64).forEach { add(JsonPrimitive(it)) } })
-                            put("clickable", true)
-                        })
-                    })
-                }
-                else -> return McpGatewayResponse(
-                    ok = false,
-                    degraded = opts.optional,
-                    serverId = opts.serverId,
-                    method = opts.method,
-                    latencyMs = elapsed(),
-                    errorKind = McpErrorKind.PROTOCOL_ERROR,
-                    errorMessage = "JSON-RPC 协议错误 (-32601): AutoJs6 MCP 未知工具: ${opts.toolName}",
-                    isSynthetic = true
-                )
-            }
-
-            McpServerId.PROXYPIN -> when (opts.toolName) {
-                "list_flows", "list_http_flows", "get_flows" -> {
-                    val hostFilter = ((args["host"] ?: args["domain"]) as? JsonPrimitive)
-                        ?.contentOrNull?.trim()?.lowercase().orEmpty()
-                    val methodFilter = (args["method"] as? JsonPrimitive)?.contentOrNull?.trim()?.uppercase().orEmpty()
-                    val legacyStatus = (args["statusCode"] as? JsonPrimitive)?.intOrNull
-                    val statusFrom = (args["status_from"] as? JsonPrimitive)?.intOrNull ?: legacyStatus
-                    val statusTo = (args["status_to"] as? JsonPrimitive)?.intOrNull ?: legacyStatus
-                    val keyword = (args["keyword"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
-                    val offset = ((args["offset"] as? JsonPrimitive)?.intOrNull ?: 0).coerceAtLeast(0)
-                    val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 20).coerceAtLeast(1)
-
-                    val filteredAll = SYNTHETIC_PROXYPIN_FLOWS.filter { el ->
-                        val f = el as? JsonObject ?: return@filter false
-                        val host = ((f["host"] ?: f["domain"]) as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
-                        val m = (f["method"] as? JsonPrimitive)?.contentOrNull?.uppercase().orEmpty()
-                        val sc = (f["statusCode"] as? JsonPrimitive)?.intOrNull
-                        val url = (f["url"] as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
-                        (hostFilter.isEmpty() || host.contains(hostFilter)) &&
-                            (methodFilter.isEmpty() || m == methodFilter) &&
-                            (statusFrom == null || (sc != null && sc >= statusFrom)) &&
-                            (statusTo == null || (sc != null && sc <= statusTo)) &&
-                            (keyword.isEmpty() || url.contains(keyword))
-                    }
-                    val page = filteredAll.drop(offset).take(limit.coerceAtMost(100))
-
-                    buildJsonObject {
-                        // total 必须是过滤后的总数，不能是分页后的条数，否则前端翻页会提前结束
-                        put("total", filteredAll.size)
-                        put("flows", buildJsonArray { page.forEach(::add) })
-                    }
-                }
-                "get_flow_detail" -> {
-                    val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    findFlow(flowId) ?: return McpGatewayResponse(
-                        ok = false,
-                        degraded = opts.optional,
-                        serverId = opts.serverId,
-                        method = opts.method,
-                        latencyMs = elapsed(),
-                        errorKind = McpErrorKind.PROTOCOL_ERROR,
-                        errorMessage = "JSON-RPC 协议错误 (-32602): 未找到抓包流程: ${flowId.ifBlank { "(empty)" }}",
-                        isSynthetic = true
-                    )
-                }
-                "get_flow_body" -> {
-                    val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    val flow = findFlow(flowId) ?: return McpGatewayResponse(
-                        ok = false,
-                        degraded = opts.optional,
-                        serverId = opts.serverId,
-                        method = opts.method,
-                        latencyMs = elapsed(),
-                        errorKind = McpErrorKind.PROTOCOL_ERROR,
-                        errorMessage = "JSON-RPC 协议错误 (-32602): 未找到抓包流程: ${flowId.ifBlank { "(empty)" }}",
-                        isSynthetic = true
-                    )
-                    buildJsonObject {
-                        put("id", flowId)
-                        put("request", buildJsonObject { put("body", flow["requestBody"] ?: JsonNull) })
-                        put("response", buildJsonObject { put("body", flow["responseBody"] ?: JsonNull) })
-                    }
-                }
-                "get_proxy_status" -> buildJsonObject {
-                    put("recording", true)
-                    // Keep the local bridge wire-compatible with the current ProxyPin MCP
-                    // response. The Android service reports `sslInterception`, not the
-                    // historical `sslProxying` spelling used by an early desktop fixture.
-                    put("proxyPort", 9099)
-                    put("sslInterception", true)
-                    put("mcpVersion", "1.0.0")
-                    put("protocolVersion", "2024-11-05")
-                    put("bufferedFlows", SYNTHETIC_PROXYPIN_FLOWS.size)
-                    put("synthetic", true)
-                }
-                "list_histories" -> buildJsonObject {
-                    put("histories", buildJsonArray {
-                        add(buildJsonObject {
-                            put("id", 1)
-                            put("name", "合成会话")
-                            put("flowCount", SYNTHETIC_PROXYPIN_FLOWS.size)
-                        })
-                    })
-                }
-                "search_flows" -> {
-                    val kw = (args["keyword"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase().orEmpty()
-                    val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 20).coerceIn(1, 100)
-                    val matches = SYNTHETIC_PROXYPIN_FLOWS.filter { el ->
-                        kw.isEmpty() || el.toString().lowercase().contains(kw)
-                    }
-                    buildJsonObject {
-                        put("total", matches.size)
-                        put("flows", buildJsonArray { matches.take(limit).forEach(::add) })
-                    }
-                }
-                "get_flow_messages" -> buildJsonObject {
-                    put("messages", buildJsonArray { })
-                }
-                "get_ssl_proxying_list" -> buildJsonObject {
-                    // Match ProxyPin's mobile MCP contract: interception is global while
-                    // blacklist/whitelist have their own enabled flag and domain arrays.
-                    put("sslInterception", true)
-                    put("blacklist", buildJsonObject {
-                        put("enabled", true)
-                        put("domains", buildJsonArray {
-                            add(JsonPrimitive(".*.apple.com"))
-                            add(JsonPrimitive(".*.icloud.com"))
-                        })
-                    })
-                    put("whitelist", buildJsonObject {
-                        put("enabled", false)
-                        put("domains", buildJsonArray { })
-                    })
-                }
-                "export_flow_curl" -> {
-                    val flowId = ((args["id"] ?: args["flowId"]) as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    val flow = findFlow(flowId) ?: return McpGatewayResponse(
-                        ok = false,
-                        degraded = opts.optional,
-                        serverId = opts.serverId,
-                        method = opts.method,
-                        latencyMs = elapsed(),
-                        errorKind = McpErrorKind.PROTOCOL_ERROR,
-                        errorMessage = "JSON-RPC 协议错误 (-32602): 未找到抓包流程: ${flowId.ifBlank { "(empty)" }}",
-                        isSynthetic = true
-                    )
-                    val method = (flow["method"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { "GET" }
-                    val url = (flow["url"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    val body = when (val b = flow["requestBody"]) {
-                        is JsonObject -> (b["text"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        is JsonPrimitive -> b.contentOrNull.orEmpty()
-                        else -> ""
-                    }
-                    buildJsonObject {
-                        put("curl", "curl -X $method '$url' -H 'Content-Type: application/json' --data '$body'")
-                    }
-                }
-                else -> return McpGatewayResponse(
-                    ok = false,
-                    degraded = opts.optional,
-                    serverId = opts.serverId,
-                    method = opts.method,
-                    latencyMs = elapsed(),
-                    errorKind = McpErrorKind.PROTOCOL_ERROR,
-                    errorMessage = "JSON-RPC 协议错误 (-32601): ProxyPin MCP 未知工具: ${opts.toolName}",
-                    isSynthetic = true
-                )
-            }
-        }
-
-        return finalizeMcpRpcResponse(
-            serverId = opts.serverId,
-            method = opts.method,
-            latencyMs = elapsed(),
-            optional = opts.optional,
-            rawPayload = payload,
-            isSynthetic = true,
-            redactionOptions = opts.redactionOptions
-        )
-    }
 }

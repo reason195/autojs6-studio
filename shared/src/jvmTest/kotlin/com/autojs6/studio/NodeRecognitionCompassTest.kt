@@ -56,8 +56,7 @@ class NodeRecognitionCompassTest {
         val s = StudioState(
             com.autojs6.studio.platform.HeadlessPlatform,
             com.autojs6.studio.model.MemoryProjectStorage(),
-            CIO,
-            com.autojs6.studio.runtime.RhinoRunEngine
+            CIO
         )
         try {
             val parsed = parseLayoutNodes(jdSampleDump)

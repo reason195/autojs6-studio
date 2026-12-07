@@ -1,7 +1,6 @@
 package com.autojs6.studio.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -14,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusable
 
 /**
- * Keyboard shortcuts matching the web build: F5 run, F6 tests, F7 diagnose, F8 audit,
+ * Keyboard shortcuts matching the web build: F5 run on device, F7 diagnose, F8 audit,
  * F9 recorder, Ctrl+S save, Ctrl+Z undo, Ctrl+E export, Delete removes the selected block.
  */
 @Composable
@@ -29,7 +28,6 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
             when {
                 ev.key == Key.F5 && ev.isShiftPressed -> { state.stopRun(); true }
                 ev.key == Key.F5 -> { state.run(); true }
-                ev.key == Key.F6 -> { state.runTests(); true }
                 ev.key == Key.F7 -> { state.showPane(Pane.DIAG); true }
                 ev.key == Key.F8 -> { state.openAudit(); true }
                 ev.key == Key.F9 -> { state.openRecorder(); true }
@@ -67,7 +65,3 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
             }
         }
 }
-
-/** Requests focus once so shortcuts work without clicking first. */
-@Composable
-fun Modifier.requestStudioFocus() = this

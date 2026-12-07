@@ -79,125 +79,9 @@ import com.autojs6.studio.ui.components.KV
 import com.autojs6.studio.ui.components.SectionTabs
 import com.autojs6.studio.ui.components.StudioCard
 import com.autojs6.studio.ui.components.badgeKindOf
-import com.autojs6.studio.ui.fields.DropdownField
 import com.autojs6.studio.ui.fields.EditableDropdownField
 import com.autojs6.studio.ui.fields.InlineField
 import com.autojs6.studio.ui.fields.SearchField
-
-@Composable
-fun TestPane(state: StudioState, modifier: Modifier = Modifier) {
-    val project = state.repo.current
-    Column(modifier) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("测试用例", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.textDim)
-            Spacer(Modifier.weight(1f))
-            SmallButton("+ 用例") { state.repo.addTest(); state.commit() }
-            Spacer(Modifier.width(6.dp))
-            if (state.testsRunning) SmallButton("■ 停止", primary = true) { state.stopRun() }
-            else SmallButton("运行全部", primary = true) { state.runTests() }
-        }
-
-        LazyColumn(
-            Modifier.weight(1f).padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 12.dp)
-        ) {
-            if (project.tests.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        title = "还没有测试用例",
-                        subtitle = "用内置断言（\$setScreen / \$run / assert）验证脚本分支逻辑，改完积木一键回归。"
-                    ) {
-                        SmallButton("+ 新建用例", primary = true) { state.repo.addTest(); state.commit() }
-                    }
-                }
-            }
-            if (project.tests.isNotEmpty()) {
-                item {
-                    Text(
-                        "可用：\$setScreen / \$state / \$run / \$log / assert",
-                        fontSize = 10.5.sp, color = P.textDim,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
-                    )
-                }
-            }
-            items(count = project.tests.size, key = { i -> project.tests[i].id }) { i ->
-                val t = project.tests[i]
-                var name by remember(t.id, t.name) { mutableStateOf(t.name) }
-                var code by remember(t.id, t.code) { mutableStateOf(t.code) }
-                val result = state.testResults.firstOrNull { it.id == t.id }
-
-                StudioCard(contentPadding = PaddingValues(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Chip("T${i + 1}", P.accent)
-                        Spacer(Modifier.width(6.dp))
-                        InlineField(
-                            value = name,
-                            onValueChange = { name = it; state.repo.updateTest(t.id, name = it) },
-                            placeholder = "用例名",
-                            modifier = Modifier.weight(1f),
-                            onEditingFinished = { state.repo.endParamEdit() }
-                        )
-                        // 结果放在标题行：一列用例扫一眼就知道哪个挂了，不用逐张卡片找底部徽标。
-                        result?.let {
-                            Spacer(Modifier.width(6.dp))
-                            Badge(if (it.ok) "通过" else "失败", if (it.ok) BadgeKind.OK else BadgeKind.ERR)
-                        }
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            "✕", fontSize = 11.sp, color = P.err.copy(alpha = 0.8f),
-                            // 删用例是没确认步骤的（跟积木卡片一致），但至少要立刻说清楚能撤销，
-                            // 否则手机上误触一次就以为代码没了。
-                            modifier = Modifier.clickable {
-                                state.repo.removeTest(t.id)
-                                state.commit()
-                                state.toast("已删除用例，点顶栏「撤销」可恢复")
-                            }.padding(3.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(5.dp))
-                    InlineField(
-                        value = code,
-                        onValueChange = { code = it; state.repo.updateTest(t.id, code = it) },
-                        placeholder = "断言代码",
-                        mono = true,
-                        singleLine = false,
-                        minLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                        onEditingFinished = { state.repo.endParamEdit() }
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SmallButton("运行此用例") { state.runTests(listOf(t.id)) }
-                    }
-                    result?.takeIf { !it.ok && it.error.isNotEmpty() }?.let {
-                        Text(
-                            it.error, fontSize = 10.5.sp, color = P.err,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        if (state.testSummary.isNotEmpty()) {
-            Text(
-                state.testSummary,
-                fontSize = 11.sp,
-                color = when {
-                    state.testSummary.startsWith("运行") -> P.textDim
-                    state.testResults.all { it.ok } -> P.ok
-                    else -> P.err
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-        }
-    }
-}
 
 @Composable
 fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean = false) {
@@ -531,9 +415,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     Column(Modifier.fillMaxHeight().fillMaxWidth()) {
                         StepStageContent(
                             state = state,
-                            connected = connected,
                             modifier = Modifier.weight(1f),
-                            showInlineControls = false,
                             onEnterFullscreen = { state.enterStepFullscreen() },
                             onOpenControlOverlay = if (connected) {
                                 { guideActionOpen = false; guideControlOpen = true }
@@ -1390,18 +1272,6 @@ internal fun StepControlOverlayCard(
     }
 }
 
-/** 分步搭建页内联手势条（兼容保留）。 */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-internal fun InlineStepControlStrip(state: StudioState) {
-    StepControlOverlayCard(
-        state = state,
-        recordToScript = true,
-        onRecordToScriptChange = {},
-        onDismiss = {}
-    )
-}
-
 /** 分步搭建「添加动作」浮窗层：在选择节点过程中随时呼出，插入动作后自动收回继续选节点。 */
 @Composable
 internal fun StepAddActionFloatingLayer(
@@ -1688,111 +1558,6 @@ internal fun StepActionPanelContent(
     }
 }
 
-/** 已连接真机的日常操作面板：所有动作均走 AutoJs6 MCP，不依赖坐标脚本。 */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun DeviceQuickControlPane(state: StudioState) {
-    val active = state.quickControlBusy
-    val foreground = state.quickControlForeground
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = P.card),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-            border = BorderStroke(1.dp, P.borderSoft)
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("当前设备前台", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                        Text(
-                            foreground.ifBlank { "尚未读取；点击刷新确认当前前台 App" },
-                            fontSize = 11.sp, color = P.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    SmallButton(if (active) "处理中…" else "刷新") {
-                        if (!active) state.refreshQuickControlForeground()
-                    }
-                }
-                if (state.quickControlStatus.isNotBlank()) {
-                    Text(state.quickControlStatus, fontSize = 11.sp, color = if (state.quickControlStatus.contains("失败")) P.warn else P.info)
-                }
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = P.card),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-            border = BorderStroke(1.dp, P.borderSoft)
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("常用按键与手势", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                Text("通过 AutoJs6 MCP 控制真机，执行后自动刷新前台应用。", fontSize = 11.sp, color = P.textDim)
-                androidx.compose.foundation.layout.FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SmallButton("返回", primary = true) { if (!active) state.quickPressKey("back", "返回") }
-                    SmallButton("主页") { if (!active) state.quickPressKey("home", "主页") }
-                    SmallButton("最近任务") { if (!active) state.quickPressKey("recents", "最近任务") }
-                    SmallButton("页面下滑") { if (!active) state.quickScroll(true, "页面下滑") }
-                    SmallButton("页面上滑") { if (!active) state.quickScroll(false, "页面上滑") }
-                    SmallButton("通知栏") { if (!active) state.quickPressKey("notifications", "打开通知栏") }
-                    SmallButton(if (state.floatingBarOn) "关闭悬浮条" else "开启悬浮条") {
-                        state.setFloatingBar(!state.floatingBarOn)
-                    }
-                }
-                if (state.floatingBarStatus.isNotBlank()) {
-                    Text(
-                        state.floatingBarStatus, fontSize = 11.sp,
-                        color = if (state.floatingBarStatus.contains("失败") || state.floatingBarStatus.contains("需要")) P.warn else P.info
-                    )
-                }
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = P.card),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-            border = BorderStroke(1.dp, P.borderSoft)
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("切换已打开应用", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
-                        Text("打开系统最近任务面板并选择要切回的 App。", fontSize = 11.sp, color = P.textDim)
-                    }
-                    SmallButton(if (active) "处理中…" else if (state.quickRecentsOpen) "重新读取" else "读取任务", primary = true) {
-                        if (!active) state.openQuickRecents()
-                    }
-                }
-                if (state.quickRecentsOpen) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SmallButton("上一屏") { if (!active) state.scrollQuickRecents("left") }
-                        SmallButton("下一屏") { if (!active) state.scrollQuickRecents("right") }
-                    }
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        state.quickRecentTasks.forEach { title ->
-                            SmallButton(title) { if (!active) state.pickQuickRecentTask(title) }
-                        }
-                    }
-                    if (state.quickRecentTasks.isEmpty()) {
-                        Text("未读到任务卡片，可滑动后再试。", fontSize = 11.sp, color = P.warn)
-                    }
-                }
-            }
-        }
-    }
-}
-
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun HelpPane(
@@ -1809,9 +1574,9 @@ fun HelpPane(
         if (beginner) {
             StudioCard {
                 HelpSection("三步做出第一个脚本")
-                HelpItem("1. 点顶栏「⋯」→「模板库」，选一个最接近你想法的现成脚本。")
-                HelpItem("2. 点蓝色「▶ 运行」，在内置模拟手机里看效果——不会碰你真实的手机。")
-                HelpItem("3. 想改成你自己的：点画布上的积木卡片，把里面的文字改成屏幕上真实看到的字。")
+                HelpItem("1. 在「真机 → 连接」连上运行着 AutoJs6 的手机（或先从模板库载入基础流程）。")
+                HelpItem("2. 用「分步搭建」或画布积木编排操作，拾取真实页面控件写入选择器。")
+                HelpItem("3. 点顶栏「▶ 运行」直接下发到真机执行，并在「运行」页查看实时真机日志与诊断。")
                 Spacer(Modifier.height(4.dp))
                 androidx.compose.foundation.layout.FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1841,9 +1606,9 @@ fun HelpPane(
         StudioCard {
             HelpSection("快速上手")
             HelpItem("1. 点积木（宽屏在左侧、手机在右下角）追加到画布；选中积木可在「代码」页高亮对应行。")
-            HelpItem("2. 点「运行」默认在内置模拟手机执行；切换「发送到真机」则调用 AutoJs6。")
+            HelpItem("2. 在「真机 → 连接」连上 AutoJs6 后，点顶栏「▶ 运行」直接发到真机执行并同步日志。")
             HelpItem("3. 积木参数旁的「拾取」可从真机界面树点选控件，验唯一后写回选择器或坐标。")
-            HelpItem("4. 「⋯」→「选择器体检」(F8) 批量校验选择器；「真机操作录制」(F9) 把点击转成积木。")
+            HelpItem("4. 「⋯」→「选择器体检」(F8) 批量校验真机选择器；「真机操作录制」(F9) 把点击转成积木。")
             Spacer(Modifier.height(2.dp))
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1856,19 +1621,18 @@ fun HelpPane(
 
         StudioCard {
             HelpSection("快捷键")
-            HelpItem("F5 运行 · Shift+F5 停止 · F6 测试 · F7 诊断 · F8 体检 · F9 录制")
+            HelpItem("F5 真机运行 · Shift+F5 停止 · F7 诊断 · F8 体检 · F9 录制")
             HelpItem("Ctrl+S 保存 · Ctrl+Z 撤销 · Ctrl+E 导出 JS · Ctrl+K 搜索积木")
             HelpItem("Delete 删除选中积木 · Esc 关闭面板/取消选中")
         }
 
         var boundaryOpen by remember { mutableStateOf(false) }
         CollapsibleCard(
-            title = "模拟器边界与真机录制说明",
-            subtitle = "Rhino 模拟引擎差异与无障碍监听限制",
+            title = "真机运行与录制说明",
+            subtitle = "脚本导出与无障碍监听限制",
             expanded = boundaryOpen,
             onToggle = { boundaryOpen = !boundaryOpen }
         ) {
-            HelpItem("内置模拟器用 Rhino 执行脚本，覆盖常用 API；H5 渲染时机、厂商弹窗等需在真机验证。")
             HelpItem("生成的是标准 AutoJs6（Rhino）脚本，可直接导出并导入 AutoJs6 运行。")
             HelpItem("真机录制期间脚本常驻触摸监听时 MCP 暂不应答：操作完请在手机停止脚本再点「读取并生成」。")
             HelpItem("部分机型不向无障碍服务分发触摸事件，若录不到请改用「拾取」或「导入 JS 脚本」。")
@@ -2204,141 +1968,6 @@ fun SmallButton(label: String, primary: Boolean = false, enabled: Boolean = true
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-/**
- * 一键上手的步骤指示器：自检 → 识别 → 生成并试跑，三段胶囊。
- * 依据 state.autoStep（check/detect/generate/done/fail）给每段配色：
- *   · 已完成段 → 绿底对勾
- *   · 正在进行的段 → 强调色描边 + 实心点（配合细进度条）
- *   · 未开始的段 → 灰底
- *   · fail → 整条转红，状态行换成错误色
- * 手动单步（"① 只识别"/"② 仅生成"）没走上三步链（autoStep 为空）时，只画
- * 进度条 + 状态文字，不出现三段胶囊，避免误导。
- * 不用 material3 LinearProgressIndicator，纯 Box 绘制在两端渲染一致。
- */
-@Composable
-private fun AutoStepIndicator(step: String, status: String, busy: Boolean) {
-    val segLabels = listOf("自检", "识别 5 秒", "生成并试跑")
-    val fail = step == "fail"
-    val done = step == "done"
-    // 走上三步链时才画胶囊：check/detect/generate/done/fail 都属于链内
-    val chain = step in listOf("check", "detect", "generate", "done", "fail")
-    // 当前所处段序：check→0、detect→1、generate→2、done→3（全覆盖）
-    val currentIdx = when (step) {
-        "check" -> 0
-        "detect" -> 1
-        "generate" -> 2
-        else -> 3
-    }
-    val accent = if (fail) P.err else P.accent
-
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (chain) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                segLabels.forEachIndexed { i, label ->
-                    if (i > 0) {
-                        // 段间连接线：左侧段完成才点绿
-                        val lineDone = !fail && i < currentIdx
-                        Box(
-                            Modifier
-                                .width(12.dp)
-                                .height(2.dp)
-                                .background(if (lineDone) P.ok else P.borderSoft)
-                        )
-                    }
-                    val segDone = !fail && (i < currentIdx)
-                    val segActive = !fail && !done && busy && i == currentIdx
-                    val segColor = when {
-                        fail -> P.err
-                        segDone -> P.ok
-                        segActive -> P.accent
-                        else -> P.textDim
-                    }
-                    val segBg = when {
-                        fail -> P.err.copy(alpha = 0.12f)
-                        segDone -> P.ok.copy(alpha = 0.14f)
-                        segActive -> P.accent.copy(alpha = 0.10f)
-                        else -> P.panel
-                    }
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(segBg)
-                            .border(1.dp, segColor.copy(alpha = if (segActive || segDone || fail) 0.55f else 0.35f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            Modifier.size(if (segActive) 6.dp else 5.dp).clip(RoundedCornerShape(50)).background(
-                                when {
-                                    fail -> P.err
-                                    segActive -> P.accent
-                                    segDone -> P.ok
-                                    else -> P.textDim
-                                }
-                            )
-                        )
-                        Text(label, fontSize = 9.sp, color = segColor, fontWeight = if (segActive) FontWeight.SemiBold else FontWeight.Medium)
-                    }
-                }
-            }
-        }
-        // 底部状态区：失败红条 / 成功绿条 / 进行中进度条 / 普通文字
-        when {
-            fail -> Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.err.copy(alpha = 0.10f)).padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("✕", fontSize = 10.sp, color = P.err, fontWeight = FontWeight.Bold)
-                Text(status, fontSize = 9.5.sp, color = P.err, modifier = Modifier.weight(1f))
-            }
-
-            done -> Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.ok.copy(alpha = 0.10f)).padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("✓", fontSize = 10.sp, color = P.ok, fontWeight = FontWeight.Bold)
-                Text(status, fontSize = 9.5.sp, color = P.ok, modifier = Modifier.weight(1f))
-            }
-
-            busy -> {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(P.panel)
-                        .height(4.dp)
-                ) {
-                    val progress = remember { mutableStateOf(0.25f) }
-                    // 轻量往返动画：协程驱动，避免依赖 compose-animation 的具体 API
-                    androidx.compose.runtime.LaunchedEffect(busy) {
-                        var f = 0.25f
-                        var dir = 1
-                        while (true) {
-                            f += dir * 0.06f
-                            if (f >= 1f || f <= 0.15f) dir = -dir
-                            progress.value = f.coerceIn(0.15f, 1f)
-                            kotlinx.coroutines.delay(120)
-                        }
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progress.value)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(accent)
-                    )
-                }
-                Text(status, fontSize = 9.5.sp, color = P.textDim)
-            }
-
-            else -> Text(status, fontSize = 9.5.sp, color = P.info)
-        }
     }
 }
 

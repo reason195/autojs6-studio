@@ -24,15 +24,9 @@ object BeginnerCopy {
         "未选择模块" to "有个「引用子流程」积木还没选内容",
         "变量名为空" to "有个积木的保存名称空着",
         "网络请求没有异常保护" to "联网操作没做防断网处理",
-        "签到前没有「进入领券中心」" to "京东示例里少了开头那步",
-        "任务循环缺少「关弹窗并重读」" to "京东示例少了一个关键步骤",
-        "任务循环体为空" to "「遍历任务」积木里面还没放东西",
-        "缺少「收工判定」" to "京东示例少了「确认做完」那一步",
         "模块名为空" to "有一个子流程没起名字",
-        "还没有测试用例" to "还没有「自检」用例（新手可忽略）",
         "运行抛出异常" to "脚本跑到一半停下来了",
-        "运行超时被自动停止" to "脚本一直跑个不停，被自动叫停了",
-        "疑似「0 任务」误判收工" to "可能漏做了任务就提前结束"
+        "运行超时被自动停止" to "脚本一直跑个不停，被自动叫停了"
     )
 
     private val hints: Map<String, String> = mapOf(
@@ -49,12 +43,9 @@ object BeginnerCopy {
         "未选择模块" to "点开那块积木，在列表里选一个已经建好的子流程。",
         "变量名为空" to "点开那块积木，给要保存的内容起个简单好记的名字（比如 count）。",
         "网络请求没有异常保护" to "可以在外面包一层「出错时继续」，防止断网时整个脚本停掉。",
-        "任务循环体为空" to "把「完成一个任务」这块放进「遍历任务」里面。",
         "模块名为空" to "给这个子流程起个名字，方便主流程引用它。",
-        "还没有测试用例" to "自检用例属于进阶检查，新手可以直接忽略。",
         "运行抛出异常" to "看下面日志最后一行，那里写着停在了哪一步。",
-        "运行超时被自动停止" to "检查「重复」积木里的结束条件，是不是一直没满足导致停不下来。",
-        "疑似「0 任务」误判收工" to "在「确认做完」之前，先放一块「关掉弹窗再重新数一遍」。"
+        "运行超时被自动停止" to "检查「重复」积木里的结束条件，是不是一直没满足导致停不下来。"
     )
 
     /** Falls back to the original title when there is no friendlier wording. */
@@ -64,8 +55,6 @@ object BeginnerCopy {
             technical.startsWith("模块「") -> "有一个模块是空的，调用它什么也不会发生"
             technical.startsWith("有 ") && technical.contains("等待超时") -> "有几次没等到要找的东西"
             technical.startsWith("循环保护触发") -> "重复太多次被自动叫停了"
-            technical.startsWith("断言失败") -> "自检没通过"
-            technical.startsWith("模拟耗时") -> "这次模拟跑得比较久"
             else -> technical
         }
     }
@@ -79,11 +68,7 @@ object BeginnerCopy {
 
     /** The run badge, phrased so it answers "did it work?". */
     fun runStatus(status: String): String = when {
-        status.startsWith("完成") -> {
-            // "完成 · 模拟 40s" -> "跑完了（模拟用了 40s）"
-            val detail = status.substringAfter("·", "").trim().removePrefix("模拟").trim()
-            if (detail.isEmpty()) "跑完了" else "跑完了（模拟用了 $detail）"
-        }
+        status == "完成" || status.startsWith("完成") -> "跑完了"
         status == "运行中" -> "正在跑…"
         status == "异常" -> "跑到一半出错了"
         status == "已退出" -> "脚本自己结束了"
@@ -103,8 +88,6 @@ object BeginnerCopy {
         msg.contains("等待控件超时") -> msg + "　← 等了很久也没出现，检查字是不是写错了"
         msg.contains("被自动停止") -> msg + "　← 多半是某个循环永远停不下来，检查循环的结束条件"
         msg.contains("循环保护触发") -> msg + "　← 重复太多次被自动停下，避免卡死"
-        msg.contains("断言失败") -> msg + "　← 自检没通过"
-        msg.contains("收工") -> msg + "　← 确认没有更多任务了"
         else -> msg
     }
 }

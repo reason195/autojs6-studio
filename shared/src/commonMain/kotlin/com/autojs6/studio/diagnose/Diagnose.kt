@@ -75,7 +75,7 @@ data class Issue(
 object Diagnose {
 
     private val containerTypes = setOf(
-        "if", "forRange", "forOf", "whileGuard", "tryCatch", "funcDef", "threadStart", "retry", "jdTaskLoop",
+        "if", "forRange", "forOf", "whileGuard", "tryCatch", "funcDef", "threadStart", "retry",
         "flowWhenPresent", "flowRepeatUntil"
     )
     private val uiTypes = setOf(
@@ -96,8 +96,7 @@ object Diagnose {
         "filesRead" to listOf("var"),
         "filesExistsVar" to listOf("var"), "storageGet" to listOf("var"),
         "httpGet" to listOf("var"), "httpPostJson" to listOf("var"),
-        "timerStart" to listOf("var"), "timerLap" to listOf("var"),
-        "jdTaskLoop" to listOf("taskVar"), "jdDoTask" to listOf("taskVar")
+        "timerStart" to listOf("var"), "timerLap" to listOf("var")
     )
 
     /** Params pasted into a function signature as a comma-separated identifier list. */
@@ -150,7 +149,7 @@ object Diagnose {
             add(
                 Level.INFO,
                 "主程序还是空的",
-                "点积木栏里的积木加入画布，或点「示例」载入京东领券中心流程",
+                "点积木栏里的积木加入画布，或从「模板库」载入真机流程",
                 ruleId = "empty_main",
                 plainReason = "画布里还没有任何动作积木，点一下积木栏或载入模板就能开始。"
             )
@@ -268,17 +267,6 @@ object Diagnose {
                 "varSet", "varAssign" -> if (s("name").isBlank()) add(Level.ERROR, "变量名为空", "补一个合法标识符", it)
                 "httpGet", "httpPostJson" -> if (!hasAncestor("tryCatch") && !hasAncestor("retry")) {
                     add(Level.WARN, "网络请求没有异常保护", "用「尝试/捕获」或「重试」包住，避免断网直接终止脚本", it)
-                }
-                "jdSign" -> if (items.none { x -> x.b.type == "jdEnter" }) {
-                    add(Level.INFO, "签到前没有「进入领券中心」", "冷启动时签到模块可能不渲染，先执行 ① 进入领券中心", it)
-                }
-                "jdTaskLoop" -> {
-                    if (items.none { x -> x.b.type == "jdClosePopup" }) {
-                        add(Level.WARN, "任务循环缺少「关弹窗并重读」", "任务完成后会弹无文字空弹窗，直接把任务数读成 0，脚本会误收工（分享会话里的核心坑）", it)
-                    }
-                    if (b.children["body"].isNullOrEmpty()) {
-                        add(Level.WARN, "任务循环体为空", "循环体里至少放「执行任务」或「跨 app 切回」", it)
-                    }
                 }
                 "kitOpenDeepLink" -> {
                     if (s("url").isBlank()) {
@@ -457,11 +445,6 @@ object Diagnose {
             }
         }
 
-        if (items.any { it.b.type == "jdTaskLoop" } && items.none { it.b.type == "jdFinishGuard" }) {
-            val last = items.lastOrNull { it.b.type == "jdTaskLoop" }
-            add(Level.WARN, "缺少「收工判定」", "浮层首屏可能全是抽奖/券，0 任务要下滑扫描后再收工，否则会漏做京豆任务", last)
-        }
-
         val hasKitProject = items.any { it.b.type.startsWith("kit") }
         if (hasKitProject) {
             // 护栏工程内混用原生 swipe / pressBack 会绕过 $kit 的 1.2s 控件缓存失效与挽留弹窗处理
@@ -582,10 +565,6 @@ object Diagnose {
             if (m.children["body"].isNullOrEmpty()) add(Level.INFO, "模块「$name」是空的", "空模块可以占位，但调用它什么也不做")
         }
 
-        if (project.tests.isEmpty()) {
-            add(Level.INFO, "还没有测试用例", "「测试」页可以给关键流程加断言，改积木后先跑测试再上真机")
-        }
-
         return issues.sortedBy { it.level.ordinal }
     }
 
@@ -593,38 +572,35 @@ object Diagnose {
         if (run == null) return emptyList()
         val issues = mutableListOf<Issue>()
         if (run.status == "error" && run.error != null) {
-            issues += Issue(Level.ERROR, "运行抛出异常", run.error, "运行日志")
+            issues += Issue(Level.ERROR, "真机运行抛出异常", run.error, "运行日志")
         }
         if (run.status == "timeout") {
-            issues += Issue(Level.ERROR, "运行超时被自动停止", run.error ?: "脚本可能卡在死循环里", "运行日志")
+            issues += Issue(Level.ERROR, "真机运行超时被停止", run.error ?: "脚本可能卡在等待或死循环里", "运行日志")
         }
         val logs = run.logs
         fun count(pattern: Regex) = logs.count { pattern.containsMatchIn(it.msg) }
 
-        count(Regex("等待控件超时")).let { miss ->
-            if (miss > 0) issues += Issue(Level.WARN, "有 $miss 次控件等待超时", "检查定位值是否随文案变化；入口按钮文案会从「立即领奖」变成「更多任务」", "运行日志")
+        count(Regex("等待控件超时|waitFor.*超时|timeout", RegexOption.IGNORE_CASE)).let { miss ->
+            if (miss > 0) issues += Issue(Level.WARN, "有 $miss 次控件等待超时", "请检查目标控件文本/desc/id 是否变化，或是否需要先进入对应活动页/延长超时", "运行日志")
         }
         count(Regex("循环保护触发")).let { guard ->
             if (guard > 0) issues += Issue(Level.ERROR, "循环保护触发 $guard 次", "循环条件可能永远为真，或没在成功分支里更新条件", "运行日志")
         }
-        count(Regex("断言失败")).let { fails ->
-            if (fails > 0) issues += Issue(Level.ERROR, "断言失败 $fails 次", "测试用例里的关键假设不成立", "运行日志")
+        count(Regex("无障碍服务|AccessibilityService", RegexOption.IGNORE_CASE)).let { acc ->
+            if (acc > 0) issues += Issue(Level.ERROR, "无障碍服务异常（$acc 次）", "请到「真机」页检测并重新开启 AutoJs6 无障碍服务", "运行日志")
         }
-
-        val hasFinish = logs.any { Regex("收工").containsMatchIn(it.msg) }
-        val hasClose = logs.any { Regex("关闭遮挡弹窗|重读任务数").containsMatchIn(it.msg) }
-        if (hasFinish && !hasClose) {
-            issues += Issue(Level.WARN, "疑似「0 任务」误判收工", "收工前没有关闭弹窗/重读记录，补一块「关遮挡弹窗并重读」", "运行日志")
+        count(Regex("安全验证|触发风控|guardRisk|滑动验证")).let { risk ->
+            if (risk > 0) issues += Issue(Level.WARN, "触发安全验证或风控停手（$risk 次）", "护栏已自动暂停等待人工处理，请勿强行重试", "运行日志")
         }
-        if (run.virtualMs > 120_000) {
-            issues += Issue(Level.INFO, "模拟耗时 ${run.virtualMs / 1000} 秒", "真机上会更慢，建议精简等待或改成控件等待", "运行日志")
+        count(Regex("危险落地页|guardRisky|结算|支付页")).let { risky ->
+            if (risky > 0) issues += Issue(Level.WARN, "拦截危险落地页并回退（$risky 次）", "请检查点击目标选择器是否过宽误点到商品/结算入口", "运行日志")
         }
         return issues
     }
 
     private val loopTypesWithSleepCheck = setOf("forRange", "forOf", "whileGuard")
     private val waitLikeTypes = setOf(
-        "sleep", "waitText", "kitWaitFor", "kitWaitCountdown", "flowWhenPresent", "flowRepeatUntil", "jdClosePopup", "jdDoTask"
+        "sleep", "waitText", "kitWaitFor", "kitWaitCountdown", "flowWhenPresent", "flowRepeatUntil"
     )
     private val returnButtonRe = Regex("立即返回|点击立即返回|已完成.*返回|返回领奖")
     private val taskButtonEntryRe = Regex("\\+\\d+京豆|去完成|去浏览|逛一逛|浏览页面\\d|立即返回|领取奖励|开心收下")

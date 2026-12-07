@@ -38,7 +38,6 @@ var Kit = (function () {
      * JS 的 catch 能抓到）。Kit 里大量容错式空 catch 会把它吞掉，sleep 立刻返回，
      * guardRisk(90s) / waitCountdown(120s) / launch 这些循环就按真实时间空转，用户按了停止脚本还在点。
      * 所以每个 catch 第一句都先调 kitRethrowStop：是停止信号就原样抛出，其余异常照旧容错。
-     * 模拟器不受影响：SimAbort 继承 Error，本来就抓不到。
      */
     function kitIsStopping() {
         try {
@@ -190,7 +189,6 @@ var Kit = (function () {
         now: function () {
             var n = over('now');
             if (typeof n === 'function') return n();
-            if (typeof __simNow === 'function') return __simNow();
             return Date.now();
         },
         clock: function () {

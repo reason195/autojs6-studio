@@ -40,7 +40,7 @@ class OverlayNodeTest {
     private fun state(): StudioState {
         val platform = LocalTestPlatform()
         val storage = com.autojs6.studio.model.MemoryProjectStorage()
-        return StudioState(platform, storage, CIO, com.autojs6.studio.runtime.RhinoRunEngine).also { it.init() }
+        return StudioState(platform, storage, CIO).also { it.init() }
     }
 
     private fun dump(jsonStr: String): JsonObject = json.parseToJsonElement(jsonStr).jsonObject

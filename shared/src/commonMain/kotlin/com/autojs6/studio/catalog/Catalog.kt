@@ -18,7 +18,6 @@ object Catalog {
         Category("vision", "图像 / OCR", 0xFF8A63D2),
         Category("data", "数据 / 网络 / 文件", 0xFF3D8BD4),
         Category("debug", "调试与诊断", 0xFFD4A017),
-        Category("jd", "京东领券中心（实战）", 0xFFD94F4F),
         Category("kit", "护栏运行时（aj6_kit）", 0xFF0D9488),
         Category("module", "我的模块", 0xFF64748B),
         Category("raw", "原生代码", 0xFF7A8699)
@@ -83,7 +82,6 @@ object Catalog {
         defVision()
         defData()
         defDebug()
-        defJd()
         defKit()
         defRaw()
         defModule()
@@ -277,10 +275,15 @@ object Catalog {
         }
         def(
             "shellCmd", "app", "执行 Shell：{var} = {cmd}",
-            listOf(text("var", "结果变量", "r"), code("cmd", "命令", "echo hi"))
+            listOf(
+                text("var", "结果变量", "r"),
+                code("cmd", "命令", "echo hi"),
+                chk("root", "Root 权限", false)
+            )
         ) { b, c ->
             val v = c.str(b, "var").ifEmpty { "r" }
-            "let $v = shell(${c.quote(c.str(b, "cmd"))}, true);\nlog(String($v));"
+            val root = c.value(b, "root").asBool()
+            "let $v = shell(${c.quote(c.str(b, "cmd"))}, $root);\nlog(String($v));"
         }
         def(
             "panguSpace", "app", "中英文排版加空格 → {var}（6.8+）",
@@ -382,7 +385,9 @@ object Catalog {
         }
         def("pressHome", "ui", "回到桌面") { _, _ -> "home();" }
         def("coordClick", "ui", "点击坐标 ({x}, {y})", listOf(num("x", "x", 540.0), num("y", "y", 1200.0))) { b, c ->
-            "click(${c.num(b, "x").toLong()}, ${c.num(b, "y").toLong()});"
+            val x = c.num(b, "x").toLong()
+            val y = c.num(b, "y").toLong()
+            if (c.usesKit) "\$kit.tapPoint($x, $y, \"点击坐标($x,$y)\");" else "click($x, $y);"
         }
     }
 
@@ -624,134 +629,6 @@ object Catalog {
         def("dumpUi", "debug", "输出当前界面控件摘要") { _, _ ->
             "let _nodes = descMatches(\".*\").find();\nlog(\"控件数: \" + _nodes.length);\n" +
                 "_nodes.forEach(function (n) {\n  log([n.text(), n.desc(), n.id(), JSON.stringify(n.bounds())].join(\" | \"));\n});"
-        }
-    }
-
-    // ===================== 京东领券中心（实战模板） =====================
-    private fun defJd() {
-        def("jdEnter", "jd", "① 进入京东领券中心（深链）") { _, _ ->
-            listOf(
-                "// 固定深链进入；已在领券中心时复用当前页面（见分享会话第 4 段）",
-                "app.launchPackage(\"com.jingdong.app.mall\");",
-                "sleep(1500);",
-                "if (currentPackage() !== \"com.jingdong.app.mall\") {",
-                "  toast(\"请先安装并登录京东\");",
-                "  exit();",
-                "}",
-                "app.openUrl(\"https://pro.m.jd.com/mall/active/VAjs3vpayA513UwxL5XC4eGBXqY/index.html\");",
-                "sleep(2500);",
-                "log(\"已请求进入领券中心\");"
-            ).joinToString("\n")
-        }
-        def("jdSign", "jd", "② 签到（天天领豆 → 更多任务）") { _, _ ->
-            listOf(
-                "// 签到标志物：按钮从「天天领豆/立即领奖」变为「更多任务」",
-                "let signNode = text(\"天天领豆\").findOne(8000) || text(\"立即领奖\").findOne(1000);",
-                "if (signNode) {",
-                "  signNode.click();",
-                "  sleep(1500);",
-                "  log(\"已点击签到\");",
-                "} else {",
-                "  log(\"未发现签到按钮，可能已签到\");",
-                "}",
-                "let moreMark = desc(\"更多任务\").findOne(2000) || text(\"更多任务\").findOne(2000);",
-                "if (moreMark) { log(\"签到标志物已出现\"); } else { log(\"警告：签到标志物未出现\"); }"
-            ).joinToString("\n")
-        }
-        def("jdOpenPanel", "jd", "③ 打开任务浮层（双通道定位）") { _, _ ->
-            listOf(
-                "// id 不变但文案会变：先 desc，再 id，最后 text；坐标不缓存",
-                "let entry = desc(\"更多任务\").findOne(3000) || id(\"coupon-left-entry\").findOne(1500) || text(\"更多任务\").findOne(1500);",
-                "if (!entry) {",
-                "  toast(\"未找到任务入口\");",
-                "  log(\"入口定位失败\");",
-                "  exit();",
-                "}",
-                "entry.click();",
-                "sleep(1800);",
-                "log(\"任务浮层已打开\");"
-            ).joinToString("\n")
-        }
-        def(
-            "jdTaskLoop", "jd", "④ 遍历京豆任务（每页最多 {max} 个）",
-            listOf(text("taskVar", "任务变量", "task"), num("max", "单轮上限", 8.0)),
-            listOf(SlotDef("body", "单个任务"))
-        ) { b, c ->
-            val tv = c.str(b, "taskVar").ifEmpty { "task" }
-            val max = c.num(b, "max").toLong().let { if (it <= 0) 8 else it }
-            listOf(
-                "// 副标题含「得\\d+京豆」的任务才算目标；抽奖/券/红包跳过",
-                "let _roundTasks = 0;",
-                "for (let round = 0; round < 3; round++) {",
-                "  let rows = descMatches(\".*得\\\\d+京豆.*\").find();",
-                "  if (rows.length === 0) { break; }",
-                "  for (let ti = 0; ti < rows.length && _roundTasks < $max; ti++) {",
-                "    let $tv = rows[ti];",
-                "    _roundTasks++;",
-                c.body(b, "body", 2),
-                "    sleep(600);",
-                "  }",
-                "}",
-                "log(\"本轮处理任务: \" + _roundTasks);"
-            ).joinToString("\n")
-        }
-        def(
-            "jdDoTask", "jd", "⑤ 执行任务（点去完成 → 等倒计时 → 返回）",
-            listOf(text("taskVar", "任务变量", "task"), num("stay", "无倒计时停留毫秒", 7000.0))
-        ) { b, c ->
-            val tv = c.str(b, "taskVar").ifEmpty { "task" }
-            val stay = c.num(b, "stay").toLong().let { if (it <= 0) 7000 else it }
-            listOf(
-                "if ($tv) {",
-                "  $tv.click();",
-                "  sleep(1500);",
-                "  // 落地页有倒计时就等「已完成/点击立即返回」，没有就计时后 back",
-                "  let done = text(\"已完成\").exists() || text(\"点击立即返回\").exists();",
-                "  if (done) { log(\"任务完成标记出现\"); } else { sleep($stay); }",
-                "  back();",
-                "  sleep(1200);",
-                "}"
-            ).joinToString("\n")
-        }
-        def("jdCrossApp", "jd", "⑥ 跨 app 任务：跳转后立即切回") { _, _ ->
-            listOf(
-                "// 跳到京东金融后不要在其中等待：手势条右滑切回京东",
-                "sleep(800);",
-                "gesture(320, [2, device.height * 0.5], [device.width * 0.65, device.height * 0.5]);",
-                "sleep(1500);",
-                "log(\"已切回京东\");"
-            ).joinToString("\n")
-        }
-        def("jdClosePopup", "jd", "⑦ 关遮挡弹窗并重读（×3）") { _, _ ->
-            listOf(
-                "// 关键：完成任务会弹无文字空弹窗，必须先关闭再重读，才不会被判成 0 任务",
-                "for (let ci = 0; ci < 3; ci++) {",
-                "  let closeNode = desc(\"关闭\").findOne(700) || text(\"关闭\").findOne(300) || id(\"close\").findOne(300);",
-                "  if (closeNode) { closeNode.click(); sleep(500); } else { break; }",
-                "}",
-                "sleep(400);",
-                "log(\"重读任务数: \" + descMatches(\".*得\\\\d+京豆.*\").find().length);"
-            ).joinToString("\n")
-        }
-        def(
-            "jdFinishGuard", "jd", "⑧ 收工判定（下滑扫描，最多 {rounds} 轮）",
-            listOf(num("rounds", "最大轮数", 12.0), num("zero", "连续空屏阈值", 3.0))
-        ) { b, c ->
-            val rounds = c.num(b, "rounds").toLong().let { if (it <= 0) 12 else it }
-            val zero = c.num(b, "zero").toLong().let { if (it <= 0) 3 else it }
-            listOf(
-                "// 浮层会动态刷新：首屏 16 个可能全是抽奖，必须下滑扫完才能判收工",
-                "let emptyRounds = 0;",
-                "for (let r = 0; r < $rounds; r++) {",
-                "  let list = descMatches(\".*得\\\\d+京豆.*\").find();",
-                "  if (list.length > 0) { emptyRounds = 0; break; }",
-                "  emptyRounds++;",
-                "  if (emptyRounds >= $zero) { break; }",
-                "  swipe(device.width / 2, device.height * 0.78, device.width / 2, device.height * 0.28, 420);",
-                "  sleep(800);",
-                "}",
-                "if (emptyRounds >= $zero) { log(\"收工：连续 \" + emptyRounds + \" 轮未发现京豆任务\"); } else { log(\"仍有任务，继续处理\"); }"
-            ).joinToString("\n")
         }
     }
 

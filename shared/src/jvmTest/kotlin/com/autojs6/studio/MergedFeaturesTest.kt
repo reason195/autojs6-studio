@@ -1,11 +1,11 @@
 package com.autojs6.studio
 
+import com.autojs6.studio.ai.AiWorkflowRequest
 import com.autojs6.studio.ai.BlockPatch
 import com.autojs6.studio.ai.BlockPatchOp
 import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.ai.LlmRefineInput
 import com.autojs6.studio.bridge.DesktopMcpServer
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.model.ParamValue
@@ -168,58 +168,8 @@ class MergedFeaturesTest {
     }
 
     @Test
-    fun llmClientFallsBackToDeterministicRefinerWithRedactedTraffic() = runBlocking {
-        val http = HttpClient(CIO)
-        try {
-            val client = LlmClient(http)
-            val traffic = buildJsonObject {
-                put("flows", buildJsonArray {
-                    add(buildJsonObject {
-                        put("path", "/api/jd/tasks")
-                        put("headers", buildJsonObject { put("Cookie", "pt_key=secret123;") })
-                        put("responseBody", buildJsonObject {
-                            put("data", buildJsonObject {
-                                put("tasks", buildJsonArray {
-                                    add(buildJsonObject {
-                                        put("buttonText", "去逛逛")
-                                        put("status", "PENDING")
-                                        put("browseSeconds", 18)
-                                    })
-                                    add(buildJsonObject {
-                                        put("buttonText", "已完成")
-                                        put("status", "DONE")
-                                        put("browseSeconds", 5)
-                                    })
-                                })
-                            })
-                        })
-                    })
-                })
-            }
-            val out = client.refine(
-                LlmRefineInput(
-                    goal = "提取任务按钮",
-                    workflowName = "京东测试",
-                    appPackage = "com.jingdong.app.mall",
-                    fallbackKeywords = listOf("去完成"),
-                    proxypinTraffic = traffic,
-                    provider = LlmProviderId.AUTO
-                ),
-                LlmConfig(allowLocalInference = false)
-            )
-            assertEquals(LlmProviderId.DETERMINISTIC_RULES, out.providerUsed)
-            assertTrue(out.refinedKeywords.contains("去逛逛"))
-            assertFalse(out.refinedKeywords.contains("已完成"))
-            assertEquals(20_000, out.recommendedBrowseWaitMs)
-            assertTrue(out.redactionStats.redactedKeyCount >= 1)
-        } finally {
-            http.close()
-        }
-    }
-
-    @Test
-    fun llmRefinePropagatesCancellation() = runBlocking {
-        // 起一个收到请求后延迟响应的本地 HttpServer，在协程取消时验证 CancellationException 被原样抛出，而不是降级返回确定性结果
+    fun llmGenerateWorkflowPropagatesCancellation() = runBlocking {
+        // 起一个收到请求后延迟响应的本地 HttpServer，在协程取消时验证 CancellationException 被原样抛出
         val slowServer = com.sun.net.httpserver.HttpServer.create(
             java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 0), 0
         )
@@ -239,16 +189,15 @@ class MergedFeaturesTest {
             var caughtCancellation = false
             val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
                 try {
-                    client.refine(
-                        LlmRefineInput(
-                            goal = "测试取消",
-                            workflowName = "取消测试",
-                            appPackage = "com.jingdong.app.mall",
-                            provider = LlmProviderId.AUTO
+                    client.generateWorkflow(
+                        AiWorkflowRequest(
+                            prompt = "测试取消",
+                            provider = LlmProviderId.OPENAI_COMPATIBLE
                         ),
                         LlmConfig(
                             openAiBaseUrl = "http://127.0.0.1:$port/v1",
                             openAiApiKey = "sk-test-dummy-key",
+                            openAiModel = "test-model",
                             allowLocalInference = true
                         )
                     )
@@ -260,7 +209,7 @@ class MergedFeaturesTest {
             kotlinx.coroutines.delay(150)
             job.cancel()
             job.join()
-            assertTrue(caughtCancellation, "协程取消时 LlmClient.refine 必须重抛 CancellationException，不能吞掉降级")
+            assertTrue(caughtCancellation, "协程取消时 LlmClient.generateWorkflow 必须重抛 CancellationException")
         } finally {
             http.close()
             slowServer.stop(0)
@@ -758,99 +707,20 @@ class MergedFeaturesTest {
     }
 
     @Test
-    fun dualMcpGatewaySupportsBothAutoJs6AndProxyPinWithRedaction() = runBlocking {
+    fun dualMcpGatewayRejectsControlCharToken() = runBlocking {
         val http = HttpClient(CIO)
         try {
             val gw = com.autojs6.studio.bridge.DualMcpGateway(http)
-
-            // 1. Token 控制字符防注入校验
             val badTokenResp = gw.call(
                 com.autojs6.studio.bridge.CallMcpGatewayOptions(
                     serverId = com.autojs6.studio.bridge.McpServerId.AUTOJS6,
-                    transport = com.autojs6.studio.bridge.McpTransport.LOCAL_BRIDGE,
+                    transport = com.autojs6.studio.bridge.McpTransport.HTTP_JSONRPC,
+                    endpointUrl = "http://127.0.0.1:9637/mcp",
                     authToken = "bad\r\ntoken"
                 )
             )
             assertFalse(badTokenResp.ok, "含 CR/LF 控制字符的 Token 必须被网关拒绝")
             assertEquals(com.autojs6.studio.bridge.McpErrorKind.PROTOCOL_ERROR, badTokenResp.errorKind)
-
-            // 1b. G-6：__simulateToolError 在 devMode=false 时不生效，在 devMode=true 时生效
-            val simBlocked = gw.call(
-                com.autojs6.studio.bridge.CallMcpGatewayOptions(
-                    serverId = com.autojs6.studio.bridge.McpServerId.AUTOJS6,
-                    transport = com.autojs6.studio.bridge.McpTransport.LOCAL_BRIDGE,
-                    method = "tools/call",
-                    toolName = "get_device_state",
-                    args = buildJsonObject { put("__simulateToolError", true) },
-                    devMode = false
-                )
-            )
-            assertTrue(simBlocked.ok, "devMode=false 时 __simulateToolError 钩子不应触发错误")
-            assertTrue(simBlocked.isSynthetic, "LOCAL_BRIDGE 响应必须标记 isSynthetic=true")
-
-            val simAllowed = gw.call(
-                com.autojs6.studio.bridge.CallMcpGatewayOptions(
-                    serverId = com.autojs6.studio.bridge.McpServerId.AUTOJS6,
-                    transport = com.autojs6.studio.bridge.McpTransport.LOCAL_BRIDGE,
-                    method = "tools/call",
-                    toolName = "get_device_state",
-                    args = buildJsonObject { put("__simulateToolError", true) },
-                    devMode = true
-                )
-            )
-            assertFalse(simAllowed.ok, "devMode=true 时 __simulateToolError 应触发模拟错误")
-            assertEquals(com.autojs6.studio.bridge.McpErrorKind.TOOL_EXECUTION_ERROR, simAllowed.errorKind)
-            assertTrue(simAllowed.isSynthetic)
-
-            // 2. AutoJs6 MCP (LOCAL_BRIDGE)：get_device_state & capture_ui_tree
-            val devResp = gw.call(
-                com.autojs6.studio.bridge.CallMcpGatewayOptions(
-                    serverId = com.autojs6.studio.bridge.McpServerId.AUTOJS6,
-                    transport = com.autojs6.studio.bridge.McpTransport.LOCAL_BRIDGE,
-                    method = "tools/call",
-                    toolName = "get_device_state"
-                )
-            )
-            assertTrue(devResp.ok)
-            assertTrue(devResp.isSynthetic)
-            assertTrue(devResp.data.toString().contains("visibleActionTexts"))
-            assertTrue(devResp.data.toString().contains("去浏览15秒"))
-
-            // 3. ProxyPin MCP (LOCAL_BRIDGE)：list_flows 自动脱敏（兼容 list_http_flows 别名）
-            val proxyResp = gw.call(
-                com.autojs6.studio.bridge.CallMcpGatewayOptions(
-                    serverId = com.autojs6.studio.bridge.McpServerId.PROXYPIN,
-                    transport = com.autojs6.studio.bridge.McpTransport.LOCAL_BRIDGE,
-                    method = "tools/call",
-                    toolName = "list_http_flows",
-                    args = buildJsonObject { put("domain", "ms.jr.jd.com") }
-                )
-            )
-            assertTrue(proxyResp.ok)
-            assertTrue(proxyResp.isSynthetic)
-            val proxyDataStr = proxyResp.data.toString()
-            assertFalse(proxyDataStr.contains("demo-session-token-9f8e7d6c5b4a3210"), "Bearer Token 必须已被网关脱敏")
-            assertFalse(proxyDataStr.contains("demo_cookie_abc123"), "Cookie pt_key 必须已被网关脱敏")
-            assertFalse(proxyDataStr.contains("13800138000"), "手机号必须已被网关脱敏")
-            assertTrue((proxyResp.redactionStats?.redactedKeyCount ?: 0) >= 3)
-
-            // 4. 双 MCP（autojsState + proxypinTraffic）联合送入 LlmClient.refine 提炼
-            val llm = LlmClient(http)
-            val refined = llm.refine(
-                LlmRefineInput(
-                    goal = "联合双 MCP 提炼任务按钮与浏览时长",
-                    workflowName = "双MCP联调",
-                    appPackage = "com.jingdong.app.mall",
-                    autojsState = devResp.data,
-                    proxypinTraffic = proxyResp.data,
-                    provider = LlmProviderId.DETERMINISTIC_RULES
-                ),
-                LlmConfig(allowLocalInference = false)
-            )
-            assertTrue(refined.refinedKeywords.contains("领取奖励"))
-            assertTrue(refined.refinedKeywords.contains("去浏览15秒"))
-            assertFalse(refined.refinedKeywords.contains("已完成"))
-            assertEquals(17_000, refined.recommendedBrowseWaitMs)
         } finally {
             http.close()
         }
@@ -1139,7 +1009,6 @@ class MergedFeaturesTest {
                 )
             )
             assertTrue(stateResp.ok, "get_device_state 遇到 -32601 应降级成功: ${stateResp.errorMessage}")
-            assertFalse(stateResp.isSynthetic, "HTTP 真实路径 isSynthetic 应为 false")
             assertTrue(autojsClient.isReady, "网关调用后 autojsClient.isReady 必须保持 true")
             assertEquals(1, initCount.get(), "相同地址与令牌调用网关不得重新触发 initialize 握手")
 

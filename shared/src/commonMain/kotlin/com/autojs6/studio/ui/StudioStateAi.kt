@@ -9,8 +9,6 @@ import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmModelInfo
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.ai.LlmRefineInput
-import com.autojs6.studio.ai.LlmRefineOutput
 import com.autojs6.studio.audit.AuditController
 import com.autojs6.studio.audit.AuditRow
 import com.autojs6.studio.bridge.BridgeException
@@ -19,7 +17,6 @@ import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.bridge.ProxyPinBridge
 import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.security.Redaction
@@ -48,12 +45,6 @@ import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.TemplateActionDef
 import com.autojs6.studio.step.NodeTapStep
-import com.autojs6.studio.runtime.RunControl
-import com.autojs6.studio.runtime.RunEngine
-import com.autojs6.studio.runtime.SimNode
-import com.autojs6.studio.runtime.SimSink
-import com.autojs6.studio.runtime.SimStateView
-import com.autojs6.studio.runtime.TestResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.CoroutineScope
@@ -88,18 +79,16 @@ import kotlinx.serialization.json.put
                 llmModelOptions = llmModelOptions + (pid to models)
                 llmModelsError = llmModelsError - pid
                 if (models.isEmpty()) {
-                    aiStatusMsg = "${pid.label} 返回了空模型列表（当前模型不会被改动）"
-                    toast(aiStatusMsg)
+                    toast("${pid.label} 返回了空模型列表（当前模型不会被改动）")
                 } else {
-                    aiStatusMsg = "已拉取 ${models.size} 个模型（${pid.label}）"
                     toast("已拉取 ${models.size} 个模型")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                llmModelsError = llmModelsError + (pid to (e.message ?: e::class.simpleName ?: "拉取失败"))
-                aiStatusMsg = "模型拉取失败（${pid.label}）：${e.message}"
-                toast(aiStatusMsg)
+                val msg = e.message ?: e::class.simpleName ?: "拉取失败"
+                llmModelsError = llmModelsError + (pid to msg)
+                toast("模型拉取失败（${pid.label}）：$msg")
             } finally {
                 llmModelsLoading = null
             }
@@ -120,39 +109,27 @@ import kotlinx.serialization.json.put
         toast("已选择模型：$modelId")
     }
 
-    fun StudioState.applyRefinedToSelectedOrInsert() {
-        val out = lastRefineOutput ?: return
-        if (lastRefineIsSynthetic || lastAutoJsIsSynthetic || lastTrafficIsSynthetic) {
-            toast("合成数据仅供调测预览，禁止回填到工程积木")
-            return
-        }
-        val keyword = out.refinedKeywords.firstOrNull() ?: return
-        val selId = repo.selectedId
-        val selBlock = selId?.let { BlockPatch.locateBlock(repo.current, it) }
-        val ops = if (selBlock != null && selBlock.type in setOf("kitClick", "kitWaitFor")) {
-            listOf(BlockPatchOp.UpdateParam(selBlock.id, "value", ParamValue.Text(keyword)))
-        } else {
-            listOf(
-                BlockPatchOp.AddBlock(
-                    com.autojs6.studio.model.newBlock(
-                        "kitClick",
-                        mapOf(
-                            "by" to ParamValue.Text("text"),
-                            "match" to ParamValue.Text("contains"),
-                            "value" to ParamValue.Text(keyword)
-                        )
-                    )
-                )
-            )
-        }
-        val res = BlockPatch.guardAndApply(repo.current, ops)
-        if (!res.accepted) {
-            toast(res.errors.firstOrNull() ?: "护栏拦截了修改")
-        } else {
-            repo.snapshot("AI 护栏回填")
-            repo.setProjectDirect(res.project)
-            refreshAll()
-            toast("已通过护栏回填关键词「$keyword」")
+    /** 实测当前选定通道的真实对话接口连通性与耗时，让用户提前确认配置可用。 */
+    fun StudioState.testLlmConnection(pid: LlmProviderId = llmProvider) {
+        if (llmTestBusy) return
+        scope.launch {
+            llmTestBusy = true
+            llmTestStatus = "正在测试 ${pid.label.substringBefore("（")} 对话接口连通性…"
+            try {
+                val (model, elapsedMs) = withContext(Dispatchers.Default) {
+                    llmClient.testConnection(pid, llmConfig)
+                }
+                llmTestStatus = "✓ 连通成功：$model（耗时 ${elapsedMs}ms）"
+                toast("模型连通正常（${elapsedMs}ms）")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.message?.take(200) ?: e::class.simpleName ?: "连接失败"
+                llmTestStatus = "⚠ 连通失败：$msg"
+                toast("模型连通失败")
+            } finally {
+                llmTestBusy = false
+            }
         }
     }
 
@@ -219,13 +196,6 @@ import kotlinx.serialization.json.put
                 toast("导入失败：${e.message}")
             }
         }
-    }
-
-    fun StudioState.loadExample() {
-        repo.snapshot("载入示例")
-        repo.setProjectDirect(Samples.exampleProject())
-        refreshAll()
-        toast("已载入示例")
     }
 
     fun StudioState.newProject() {
@@ -400,11 +370,6 @@ import kotlinx.serialization.json.put
     internal fun StudioState.startAudit() {
         auditJob?.cancel()
         auditJob = scope.launch { audit.run(repo.current) }
-    }
-
-    fun StudioState.cancelAudit() {
-        auditJob?.cancel()
-        auditNote = "已停止体检"
     }
 
     fun StudioState.applyAuditFixes() {

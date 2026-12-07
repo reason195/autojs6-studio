@@ -9,8 +9,6 @@ import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmModelInfo
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.ai.LlmRefineInput
-import com.autojs6.studio.ai.LlmRefineOutput
 import com.autojs6.studio.audit.AuditController
 import com.autojs6.studio.audit.AuditRow
 import com.autojs6.studio.bridge.BridgeException
@@ -19,7 +17,6 @@ import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.bridge.ProxyPinBridge
 import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.security.Redaction
@@ -48,12 +45,6 @@ import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.TemplateActionDef
 import com.autojs6.studio.step.NodeTapStep
-import com.autojs6.studio.runtime.RunControl
-import com.autojs6.studio.runtime.RunEngine
-import com.autojs6.studio.runtime.SimNode
-import com.autojs6.studio.runtime.SimSink
-import com.autojs6.studio.runtime.SimStateView
-import com.autojs6.studio.runtime.TestResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.CoroutineScope
@@ -76,9 +67,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
-enum class Pane { CODE, RUN, TEST, DIAG, DEVICE, AI, HELP }
+enum class Pane { CODE, RUN, DIAG, DEVICE, AI, HELP }
 
-enum class Overlay { NONE, PICKER, AUDIT, RECORDER, TEMPLATES, GUIDE }
+enum class Overlay { NONE, PICKER, AUDIT, RECORDER, GUIDE }
 
 /** Narrow-screen navigation: which of the three columns is visible. */
 enum class MobileSheet { CANVAS, PALETTE, PANE, DEVICE }
@@ -90,15 +81,16 @@ enum class MobileSheet { CANVAS, PALETTE, PANE, DEVICE }
 class StudioState(
     internal val platform: Platform,
     storage: com.autojs6.studio.model.ProjectStorage,
-    engineFactory: HttpClientEngineFactory<*>,
-    internal val engine: RunEngine
+    engineFactory: HttpClientEngineFactory<*>
 ) {
     // Reused across import/export: constructing a Json format per call is measurable when
     // exporting a large project, and the compiler flags it.
     internal val prettyJson = Json { prettyPrint = true }
     internal val lenientJson = Json { ignoreUnknownKeys = true }
 
-    val repo = ProjectRepo(storage)
+    val repo = ProjectRepo(storage).also { r ->
+        r.onToast = { msg -> toast(msg) }
+    }
     // M2: without a handler, any exception that escapes a launch {} (a device reply in an
     // unexpected shape, an engine bug) crashes the Android app. Log it and keep the UI alive.
     // Run/test state is not touched here: every run path resets it in its own finally, and
@@ -128,7 +120,6 @@ class StudioState(
     val mcpGateway: DualMcpGateway get() = proxyPin.gateway
     val llmClient = LlmClient(http)
 
-    var devMode by mutableStateOf(false)
     var llmProvider by mutableStateOf(LlmProviderId.AUTO)
     var llmConfig by mutableStateOf(LlmConfig())
     /** 「拉取并选择模型」：每个通道拉回的模型清单（内存，不入工程文件）。 */
@@ -140,67 +131,22 @@ class StudioState(
     /** 每个通道最近一次拉取失败的错误文案，界面红字显示。 */
     var llmModelsError by mutableStateOf<Map<LlmProviderId, String>>(emptyMap())
         internal set
-    var mcpTransport by mutableStateOf(McpTransport.HTTP_JSONRPC)
+    /** 「测试连通」进行中标记与最近一次实测结果文案。 */
+    var llmTestBusy by mutableStateOf(false)
+        internal set
+    var llmTestStatus by mutableStateOf("")
+        internal set
+    /** AI·抓包面板当前激活子页（"ai" / "traffic"），供「🤖 AI 修复」精准切换。 */
+    var aiPaneSubTab by mutableStateOf("ai")
     var proxyPinUrl by mutableStateOf("http://127.0.0.1:9127/mcp")
     var proxyPinToken by mutableStateOf("")
     var proxyPinDomainFilter by mutableStateOf("")
     var proxyPinTestStatus by mutableStateOf("")
     var proxyPinTestLevel by mutableStateOf("idle")
-    var lastAutoJsStateReport by mutableStateOf<RedactionReport?>(null)
-        internal set
-    var lastAutoJsIsSynthetic by mutableStateOf(false)
-        internal set
     var lastTrafficReport by mutableStateOf<RedactionReport?>(null)
         internal set
-    var lastTrafficIsSynthetic by mutableStateOf(false)
-        internal set
-    var lastRefineOutput by mutableStateOf<LlmRefineOutput?>(null)
-        internal set
-    var lastRefineIsSynthetic by mutableStateOf(false)
-        internal set
-
-    /** 把「采集到的原始设备/控件数据」翻成小白能看懂的一句话。 */
-    val autoJsPlainSummary: String
-        get() {
-            val o = lastAutoJsStateReport?.redactedPayload as? JsonObject ?: return ""
-            fun str(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
-            val model = str("deviceModel")
-            val pkg = str("currentPackage")
-            val texts = (o["visibleActionTexts"] as? JsonArray)
-                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-            val sb = StringBuilder()
-            if (model.isNotBlank()) sb.append("手机：").append(model).append("；")
-            if (pkg.isNotBlank()) sb.append("前台应用：").append(pkg).append("；")
-            if (texts.isNotEmpty()) sb.append("现在屏幕上能点的：").append(texts.joinToString("、")).append("。")
-            else sb.append("没识别到明显的可点按钮，先手动把目标页面打开再采集一次。")
-            return sb.toString()
-        }
-
-    /** 把 AI 提炼结果翻成「照着做就行」的步骤，不暴露任何字段名。 */
-    val refinePlainSummary: String
-        get() {
-            val out = lastRefineOutput ?: return ""
-            if (out.refinedKeywords.isEmpty() && out.branchConditions.isEmpty()) return ""
-            val wait = (out.recommendedBrowseWaitMs / 1000).coerceAtLeast(1)
-            val sb = StringBuilder()
-            if (out.refinedKeywords.isNotEmpty()) {
-                sb.append("按顺序点：").append(out.refinedKeywords.joinToString(" → "))
-                    .append("。每点一个等约 ").append(wait).append(" 秒再返回。")
-            }
-            if (out.branchConditions.isNotEmpty()) {
-                sb.append("遇到这些情况就停手：")
-                    .append(out.branchConditions.joinToString("；") { "${it.`when`} → ${it.action}" })
-                    .append("。")
-            }
-            return sb.toString()
-        }
     var aiBusy by mutableStateOf(false)
         internal set
-    var aiStatusMsg by mutableStateOf("")
-        internal set
-    var pendingCloudPreview by mutableStateOf<String?>(null)
-        internal set
-    internal var pendingCloudGoal: String = ""
 
     // ---- 零代码大模型脚本生成与修复状态 ----
     var aiWorkflowPrompt by mutableStateOf("")
@@ -213,6 +159,9 @@ class StudioState(
         internal set
     var aiWorkflowPlan by mutableStateOf<com.autojs6.studio.ai.AiWorkflowPlan?>(null)
         internal set
+    var aiWorkflowPlanMode by mutableStateOf(com.autojs6.studio.ai.AiGenMode.CREATE_FULL)
+        internal set
+    internal var aiLastFixErrorLog: String = ""
     var pendingAiWorkflowPreview by mutableStateOf<String?>(null)
         internal set
     internal var pendingAiWorkflowRequest: com.autojs6.studio.ai.AiWorkflowRequest? = null
@@ -256,60 +205,6 @@ class StudioState(
         internal set
     var proxyPinActionBusy by mutableStateOf(false)
         internal set
-    var localMcpEndpoint by mutableStateOf<String?>(null)
-        internal set
-    var localMcpToken by mutableStateOf<String?>(null)
-        internal set
-    var localMcpEnabled by mutableStateOf(false)
-        internal set
-    var onToggleLocalMcp: ((Boolean) -> Unit)? = null
-    /** R-2：从工程本身派生（已持久化），不再是只存在内存里的标记。 */
-    val hasExternalMcpChanges: Boolean
-        get() = repo.current.externalPatchPending
-    var pendingExternalDeviceConfirm by mutableStateOf(false)
-        internal set
-
-    fun attachLocalMcpEndpoint(url: String?, token: String? = null) {
-        localMcpEndpoint = url
-        localMcpToken = token
-        localMcpEnabled = url != null
-    }
-
-    fun toggleLocalMcp(enable: Boolean) {
-        val cb = onToggleLocalMcp
-        if (cb == null) {
-            toast("当前平台不支持本地 MCP 服务端")
-            return
-        }
-        cb(enable)
-    }
-
-    fun copyLocalMcpEndpoint() {
-        val url = localMcpEndpoint ?: return
-        val tok = localMcpToken.orEmpty()
-        val payload = "{\"url\":\"$url\",\"headers\":{\"Authorization\":\"Bearer $tok\"}}"
-        platform.copyToClipboard(payload)
-        toast("已复制本地 MCP 地址与 Bearer 令牌")
-    }
-
-    fun applyExternalMcpProject(p: com.autojs6.studio.model.Project) {
-        repo.snapshot("外部 MCP 补丁")
-        // setProjectDirect 内部会 save()，标记随工程一起写盘
-        repo.setProjectDirect(p.copy(externalPatchPending = true))
-        refreshAll()
-    }
-
-    fun confirmAndRunOnDevice() {
-        // 不用 setProjectDirect：它会重置作用域和选中状态，这里只需清标记并落盘
-        repo.markExternalPatchConfirmed()
-        commit()
-        pendingExternalDeviceConfirm = false
-        runOnDevice()
-    }
-
-    fun dismissExternalDeviceConfirm() {
-        pendingExternalDeviceConfirm = false
-    }
 
     var pane by mutableStateOf(Pane.CODE)
         internal set
@@ -342,15 +237,7 @@ class StudioState(
     var recorderState by mutableStateOf(RecorderState())
         internal set
 
-    // run pane
-    var simNodes by mutableStateOf<List<SimNode>>(emptyList())
-        internal set
-    var simView by mutableStateOf<SimStateView?>(null)
-        internal set
-    var simBubble by mutableStateOf<String?>(null)
-        internal set
-    var runLogs by mutableStateOf<List<LogEntry>>(emptyList())
-        internal set
+    // run pane (真机运行与实时日志)
     var runStatus by mutableStateOf("未运行")
         internal set
     var runStatusLevel by mutableStateOf("idle")
@@ -359,13 +246,6 @@ class StudioState(
         internal set
     var lastRun: RunResult? = null
         internal set
-    var sendToDevice by mutableStateOf(false)
-
-    var testResults by mutableStateOf<List<TestResult>>(emptyList())
-        internal set
-    var testsRunning by mutableStateOf(false)
-        internal set
-    var testSummary by mutableStateOf("")
 
     var deviceLog by mutableStateOf<List<LogEntry>>(emptyList())
         internal set
@@ -416,15 +296,7 @@ class StudioState(
     var toolFlowResult by mutableStateOf("")
         internal set
 
-    // ---- 一键上手：从当前真机页面自动生成脚本，不需要用户输入任何命令/参数 ----
-    var autoPkg by mutableStateOf("")
-        internal set
-    var autoPkgLabel by mutableStateOf("")
-        internal set
-    var autoCandidates by mutableStateOf<List<String>>(emptyList())
-        internal set
-    var autoSelected by mutableStateOf("")
-        internal set
+    // ---- 已安装应用与快捷控机 ----
     var installedApps by mutableStateOf<List<Pair<String, String>>>(emptyList())
         internal set
     var appQuery by mutableStateOf("")
@@ -456,14 +328,6 @@ class StudioState(
      * 异步结果由宿主在服务创建成功/失败后调用 `markFloatingBarRunning` 回写。
      */
     var onFloatingBarToggle: ((Boolean) -> Unit)? = null
-    var autoBusy by mutableStateOf(false)
-        internal set
-    var autoStatus by mutableStateOf("")
-        internal set
-    /** 一键流程的当前阶段（自检 / 识别 / 生成 / 试跑 / 完成 / 失败），用于步骤指示器与进度反馈。
-     *  只随 one-click 链路更新；手动单步调用（只识别/仅生成）不清它。 */
-    var autoStep by mutableStateOf("")
-        internal set
 
     // ---- 交互式单步识别-生成（StepFlow）----
     /** 当前交互流程的入口列表（顺序即脚本步骤）：点识别节点 / 插模板动作。 */
@@ -616,8 +480,6 @@ class StudioState(
     internal var trafficPayloadRaw: String = "{}"
     var trafficStatus by mutableStateOf("")
         internal set
-    /** 上次识别到的候选（by/value），生成时直接复用，不需要再把 App 切到前台。 */
-    internal var autoCands: List<AutoCand> = emptyList()
     var bridgeUrl by mutableStateOf("")
         internal set
     var bridgeToken by mutableStateOf("")
@@ -636,15 +498,14 @@ class StudioState(
     val toastText = mutableStateOf<String?>(null)
 
     internal var diagJob: Job? = null
-    internal var bubbleJob: Job? = null
 
     internal var disposed = false
 
     /**
      * Releases the coroutine scope and the HTTP client.
      *
-     * Both outlive individual screens: the scope drives the run/test jobs and UI intents,
-     * jobs, and the client owns the connection pool. Without this, closing a desktop window or
+     * Both outlive individual screens: the scope drives the run jobs and UI intents,
+     * and the client owns the connection pool. Without this, closing a desktop window or
      * leaving the Android activity left the poller firing and sockets open until GC.
      * Safe to call more than once.
      */
@@ -652,16 +513,9 @@ class StudioState(
         if (disposed) return
         disposed = true
         diagJob?.cancel()
-        bubbleJob?.cancel()
-        runControl?.cancel()
-        testControl?.cancel()
         scope.cancel()
         runCatching { http.close() }
     }
-
-    /** Stop switches for the simulation / test run in flight (null when idle). */
-    internal var runControl: RunControl? = null
-    internal var testControl: RunControl? = null
 
     internal val picker = PickerController(bridge) { pickerState = it }
     internal val audit = AuditController(bridge) { rows, note -> auditRows = rows; auditNote = note }
@@ -758,9 +612,6 @@ class StudioState(
         beginnerMode = platform.readTextFile(BEGINNER_MARKER) == "1"
         restoreUiState()
         if (!seenGuide) {
-            if (repo.current.root.children["body"].isNullOrEmpty() && repo.current.modules.isEmpty()) {
-                repo.setProjectDirect(com.autojs6.studio.model.Samples.emptyProject())
-            }
             // 一键上手：首次打开直接停在「快速开始」整页入口（第一次跑 / 空项目时都先看到它），
             // 而不是旧的 5 步弹窗——一个屏幕讲清三条路，点一下就能开始。
             overlay = Overlay.GUIDE
@@ -933,12 +784,12 @@ class StudioState(
 
     fun setHint(text: String) { statusHint = text }
 
-    fun clearRunLogs() { runLogs = emptyList() }
-
     fun clearDeviceLog() { deviceLog = emptyList() }
 
     fun clearActiveRunLogs() {
-        if (sendToDevice) deviceLog = emptyList() else runLogs = emptyList()
+        deviceLog = emptyList()
+        lastRun = null
+        recomputeDiag()
     }
 
     // ---- code / diagnostics -------------------------------------------------
@@ -1032,10 +883,6 @@ class StudioState(
     /** 单步助手（识别/点击/深链/OCR/布局/YOLO）的当前任务与代次；关闭面板时必须取消。 */
     internal var stepperJob: Job? = null
     internal var stepperToken: Long = 0L
-    internal val effectiveMcpTransport: McpTransport
-        get() = if (!devMode && mcpTransport == McpTransport.LOCAL_BRIDGE) {
-            McpTransport.HTTP_JSONRPC
-        } else mcpTransport
     val auditController: AuditController get() = audit
     val recorderController: RecorderController get() = recorder
     val platformRef: Platform get() = platform

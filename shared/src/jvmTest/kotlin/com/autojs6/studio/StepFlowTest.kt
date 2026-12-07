@@ -32,7 +32,7 @@ class StepFlowTest {
     private val storage = com.autojs6.studio.model.MemoryProjectStorage()
 
     private fun state(): StudioState {
-        val s = StudioState(platform, storage, CIO, com.autojs6.studio.runtime.RhinoRunEngine)
+        val s = StudioState(platform, storage, CIO)
         s.init()
         s.changeBeginnerMode(false)
         return s
@@ -122,7 +122,7 @@ class StepFlowTest {
             assertEquals("com.jingdong.app.mall", s.stepTargetPkg)
             assertTrue(s.stepEntries.isEmpty(), "确认替换后应清空已录步骤")
             assertTrue(s.stepCandidates.isEmpty(), "确认替换后应清空候选按钮")
-            assertTrue("已替换当前工程" in s.autoStatus, "应给出生成成功提示：${s.autoStatus}")
+            assertTrue("已替换当前工程" in s.stepStatus, "应给出生成成功提示：${s.stepStatus}")
 
             val body = s.repo.current.root.children["body"].orEmpty()
             val types = body.map { it.type }

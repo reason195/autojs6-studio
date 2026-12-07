@@ -5,7 +5,6 @@ import com.autojs6.studio.ui.*
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import com.autojs6.studio.model.AndroidProjectStorage
-import com.autojs6.studio.runtime.RhinoRunEngine
 import com.autojs6.studio.ui.StudioState
 import io.ktor.client.engine.okhttp.OkHttp
 
@@ -21,8 +20,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
     val state: StudioState = StudioState(
         platform = AndroidPlatform(app),
         storage = AndroidProjectStorage(app),
-        engineFactory = OkHttp,
-        engine = RhinoRunEngine
+        engineFactory = OkHttp
     ).also { it.init() }
 
     override fun onCleared() {

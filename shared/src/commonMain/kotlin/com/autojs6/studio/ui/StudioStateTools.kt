@@ -110,14 +110,12 @@ fun StudioState.runToolModule(m: ToolModule) {
                 mcpGateway.call(
                     CallMcpGatewayOptions(
                         serverId = if (isProxy) McpServerId.PROXYPIN else McpServerId.AUTOJS6,
-                        transport = effectiveMcpTransport,
                         method = "tools/call",
                         toolName = m.tool,
                         args = parseToolArgs(m.argsJson),
                         endpointUrl = if (isProxy) proxyPinUrl else bridgeUrl,
                         allowLocal = true,
-                        authToken = if (isProxy) proxyPinToken else bridgeToken,
-                        devMode = devMode
+                        authToken = if (isProxy) proxyPinToken else bridgeToken
                     )
                 )
             }
@@ -147,19 +145,17 @@ fun StudioState.runAllToolModules() {
             for ((i, m) in modules.withIndex()) {
                 sb.append("▶ ${i + 1}. ${m.name}（${com.autojs6.studio.bridge.McpToolLabels.name(m.tool)}）\n")
                 val isProxy = m.server == "proxypin"
-                val resp = runCatching {
+                val resp = runSuspendCatching {
                     withContext(Dispatchers.Default) {
                         mcpGateway.call(
                             CallMcpGatewayOptions(
                                 serverId = if (isProxy) McpServerId.PROXYPIN else McpServerId.AUTOJS6,
-                                transport = effectiveMcpTransport,
                                 method = "tools/call",
                                 toolName = m.tool,
                                 args = parseToolArgs(m.argsJson),
                                 endpointUrl = if (isProxy) proxyPinUrl else bridgeUrl,
                                 allowLocal = true,
-                                authToken = if (isProxy) proxyPinToken else bridgeToken,
-                                devMode = devMode
+                                authToken = if (isProxy) proxyPinToken else bridgeToken
                             )
                         )
                     }

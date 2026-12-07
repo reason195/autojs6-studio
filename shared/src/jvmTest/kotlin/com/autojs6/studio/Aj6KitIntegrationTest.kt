@@ -7,9 +7,6 @@ import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.Templates
 import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.runtime.Aj6KitRuntime
-import com.autojs6.studio.runtime.Runner
-import com.autojs6.studio.runtime.SimRuntime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -19,15 +16,10 @@ class Aj6KitIntegrationTest {
 
     @Test
     fun aj6KitRuntimeParsesAndBootsInRhino() {
-        val rt = SimRuntime()
-        try {
-            val checkScript = Aj6KitRuntime.SOURCE + "\n" +
-                "if (typeof Kit !== 'object' || typeof Kit.boot !== 'function') { throw new Error('Kit.boot missing'); }"
-            val (status, err) = rt.execute(checkScript)
-            assertEquals("finished", status, "Aj6KitRuntime 应在 SimRuntime 沙箱中正常加载: $err")
-        } finally {
-            rt.close()
-        }
+        val checkScript =
+            "if (typeof Kit !== 'object' || typeof Kit.boot !== 'function') { throw new Error('Kit.boot missing'); }"
+        val res = JsSyntaxTestHelper.runKitWithStubs(checkScript, prependKitSource = true)
+        assertEquals("finished", res.status, "Aj6KitRuntime 应在 Rhino 轻桩中正常加载: ${res.error}")
     }
 
     @Test
@@ -35,7 +27,7 @@ class Aj6KitIntegrationTest {
         // N-M11：模拟 AutoJs6 停止——sleep 抛出 ScriptInterruptedException。
         // 修复前 PRIM.call 的空 catch 会吞掉它，guardRisk 的 90s 循环继续空转；修复后必须原样抛出。
         // 注意：必须覆盖「全局函数」而不是用 Kit.configure 注入——注入实现不经过 try/catch，测不出问题。
-        val script = Aj6KitRuntime.SOURCE + "\n" + """
+        val script = """
             var calls = 0;
             var mode = 'stop';
             sleep = function () {
@@ -55,13 +47,8 @@ class Aj6KitIntegrationTest {
             mode = 'normal';
             Kit._prim.sleepIn(10);
         """.trimIndent()
-        val rt = SimRuntime()
-        try {
-            val (status, err) = rt.execute(script)
-            assertEquals("finished", status, "停止信号应被重抛、普通异常应被容错: $err")
-        } finally {
-            rt.close()
-        }
+        val res = JsSyntaxTestHelper.runKitWithStubs(script, prependKitSource = true)
+        assertEquals("finished", res.status, "停止信号应被重抛、普通异常应被容错: ${res.error}")
     }
 
     @Test
@@ -83,13 +70,7 @@ class Aj6KitIntegrationTest {
             assertTrue(code.contains("policy: {"), "$id 应将护栏配置写入 policy 对象")
             assertTrue(code.contains("Settlement|Checkout|ConfirmOrder"), "$id 应包含危险页拦截正则")
 
-            val rt = SimRuntime()
-            try {
-                val (status, err) = rt.execute(code)
-                assertTrue(status == "finished" || status == "exited", "$id 应在 SimRuntime 沙箱中跑通: status=$status, err=$err")
-            } finally {
-                rt.close()
-            }
+            JsSyntaxTestHelper.assertParses(code, "$id.js")
         }
     }
 
@@ -108,17 +89,11 @@ class Aj6KitIntegrationTest {
             )
         }
         val code = CodeGen.code(proj)
-        val rt = SimRuntime()
-        try {
-            rt.state.activity = "ConfirmOrderActivity"
-            val (status, err) = rt.execute(code)
-            assertEquals("finished", status, "执行应完成: $err")
-            val logs = rt.state.logs.joinToString("\n") { it.msg }
-            assertTrue(logs.contains("安全阀：危险页面 ConfirmOrderActivity"), "应触发危险页面安全阀日志，实际日志:\n$logs")
-            assertTrue(logs.contains("按返回键"), "应执行 back 退出危险页面，实际日志:\n$logs")
-        } finally {
-            rt.close()
-        }
+        val res = JsSyntaxTestHelper.runKitWithStubs(code, currentActivity = "ConfirmOrderActivity")
+        assertEquals("exited", res.status, "持续停留在危险页应触发安全阀退出: ${res.error}")
+        val logs = res.logs.joinToString("\n")
+        assertTrue(logs.contains("安全阀：危险页面 ConfirmOrderActivity"), "应触发危险页面安全阀日志，实际日志:\n$logs")
+        assertTrue(res.backCalls >= 1, "应执行 back 退出危险页面，实际 backCalls=${res.backCalls}")
     }
 
     @Test
@@ -149,14 +124,9 @@ class Aj6KitIntegrationTest {
         assertTrue(code.contains("\$kit.backToBean();"), "未命中返回按钮时应调用 backToBean()")
         assertFalse(code.contains("\$kit.back();"), "不应在 waitCountdown 之后无条件追加 \$kit.back()")
 
-        val rt = SimRuntime()
-        try {
-            val (status, err) = rt.execute(code)
-            assertEquals("finished", status, "执行应完成: $err")
-            assertTrue(rt.state.clock >= 5000L, "虚拟时钟应至少推进配置的 5000ms，实际 clock=${rt.state.clock}")
-        } finally {
-            rt.close()
-        }
+        val res = JsSyntaxTestHelper.runKitWithStubs(code)
+        assertEquals("finished", res.status, "执行应完成: ${res.error}")
+        assertTrue(res.clockMs >= 5000L, "虚拟时钟应至少推进配置的 5000ms，实际 clock=${res.clockMs}")
     }
 
     @Test
@@ -173,23 +143,9 @@ class Aj6KitIntegrationTest {
     }
 
     @Test
-    fun kitTemplatesExecuteInSim() {
-        for (id in listOf("jdServiceKit", "jdJoyKit", "jdChannelKit", "jd99BaoyouKit", "jdMiaoshaKit")) {
-            val proj = Templates.byId(id)!!.build()
-            val res = Runner.run(proj)
-            val allMsgs = res.logs.joinToString(" | ") { "[${it.level}] ${it.msg}" }
-            assertTrue(res.status == "finished" || res.status == "exited", "$id STATUS=${res.status}, ERR=${res.error}")
-            assertTrue(
-                allMsgs.contains("护栏点击动作") || allMsgs.contains("进入频道"),
-                "$id 在模拟器中应命中虚拟节点并触发点击: $allMsgs"
-            )
-        }
-    }
-
-    @Test
     fun kitClickSkipsTasksMatchingSkipKeywords() {
         // M5：skipKeywords 不再只对 probe() 生效——kitClick 走 clickSel 时也会二次拦截。
-        // 用真实模拟器：在「京东服务」页有一排「去完成」按钮，把它加进 skipKeywords 后点击应被跳过。
+        // 通过极简节点桩提供一个「去完成」节点，把它加进 skipKeywords 后点击应被跳过。
         val proj = Samples.emptyProject().let {
             it.copy(
                 root = it.root.copy(
@@ -204,17 +160,15 @@ class Aj6KitIntegrationTest {
             )
         }
         val code = CodeGen.code(proj)
-        val rt = SimRuntime()
-        try {
-            rt.state.screen = "jd.service"
-            val (status, err) = rt.execute(code)
-            assertEquals("finished", status, "skipKeywords 点击拦截应正常完成: $err")
-            val logs = rt.state.logs.joinToString("\n") { it.msg }
-            assertTrue(logs.contains("跳过") && logs.contains("去完成"), "命中 skipKeywords 的任务应被跳过而不是点击，实际日志:\n$logs")
-            assertTrue(logs.contains("skipKeywords"), "日志应说明是命中 skipKeywords 才跳过，实际日志:\n$logs")
-        } finally {
-            rt.close()
-        }
+        val res = JsSyntaxTestHelper.runKitWithStubs(
+            code,
+            nodes = listOf(JsSyntaxTestHelper.StubNode(text = "去完成"))
+        )
+        assertEquals("finished", res.status, "skipKeywords 点击拦截应正常完成: ${res.error}")
+        assertEquals(0, res.clickCalls, "命中 skipKeywords 时不得触发真实点击")
+        val logs = res.logs.joinToString("\n")
+        assertTrue(logs.contains("跳过") && logs.contains("去完成"), "命中 skipKeywords 的任务应被跳过而不是点击，实际日志:\n$logs")
+        assertTrue(logs.contains("skipKeywords"), "日志应说明是命中 skipKeywords 才跳过，实际日志:\n$logs")
     }
 
     @Test
@@ -258,13 +212,10 @@ class Aj6KitIntegrationTest {
         assertTrue(code.contains("\$kit.swipePx(540, 1520, 540, 997, 620);"), code)
         assertTrue(code.contains("\$kit.back();"), code)
 
-        // 在 Rhino 沙箱中可完整运行
-        val rt = SimRuntime()
-        try {
-            val (status, err) = rt.execute(CodeGen.code(proj))
-            assertEquals("finished", status, "护栏模块调用与手势路由应在沙箱中跑通: $err")
-        } finally {
-            rt.close()
-        }
+        // 完整生成代码应通过语法解析并在轻桩中运行完成
+        val fullCode = CodeGen.code(proj)
+        JsSyntaxTestHelper.assertParses(fullCode, "kit_scope.js")
+        val res = JsSyntaxTestHelper.runKitWithStubs(fullCode)
+        assertEquals("finished", res.status, "护栏模块调用与手势路由应在轻桩中跑通: ${res.error}")
     }
 }

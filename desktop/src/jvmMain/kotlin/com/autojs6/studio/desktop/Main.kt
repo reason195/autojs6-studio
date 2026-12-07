@@ -1,45 +1,35 @@
 package com.autojs6.studio.desktop
 
-import com.autojs6.studio.ui.*
-
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import com.autojs6.studio.bridge.DesktopMcpServer
 import com.autojs6.studio.model.DesktopProjectStorage
 import com.autojs6.studio.platform.Platform
-import com.autojs6.studio.runtime.RhinoRunEngine
+import com.autojs6.studio.ui.DesktopStyle
 import com.autojs6.studio.ui.StudioApp
 import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.StudioTheme
-import com.autojs6.studio.ui.DesktopStyle
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
-import javax.imageio.ImageIO
 
 /**
- * Desktop host: one Compose window, native file dialogs (AWT, no extra dependency), and the
- * Rhino-backed simulator so the exact same UI runs on Windows / macOS / Linux.
+ * Desktop host: one Compose window and native AWT file dialogs so the shared Compose UI runs
+ * cleanly on Windows / macOS / Linux.
  */
-private class DesktopPlatform : Platform {
+private class DesktopPlatform(
+    private val onTitleChange: (String) -> Unit
+) : Platform {
     override val name = "desktop"
     override val supportsFileDialogs = true
 
@@ -153,267 +143,54 @@ private class DesktopPlatform : Platform {
         else cb.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String
     }.getOrNull()
 
-    override fun setWindowTitle(title: String) { }
+    override fun setWindowTitle(title: String) {
+        onTitleChange(title.ifBlank { "AutoJs6 Studio" })
+    }
 }
 
 fun main() = application {
-    val platform = remember { DesktopPlatform() }
+    var windowTitle by remember { mutableStateOf("AutoJs6 Studio") }
+    val platform = remember { DesktopPlatform { windowTitle = it } }
     val state = remember {
         StudioState(
             platform = platform,
             storage = DesktopProjectStorage(platform),
-            engineFactory = CIO,
-            engine = RhinoRunEngine
+            engineFactory = CIO
         ).also { it.init() }
     }
-    val mcpServerHolder = remember { arrayOfNulls<DesktopMcpServer>(1) }
-    remember(state) {
-        state.onToggleLocalMcp = { enable ->
-            mcpServerHolder[0]?.let {
-                runCatching { it.stop() }
-                mcpServerHolder[0] = null
-            }
-            if (enable) {
-                val port = (System.getenv("A6STUDIO_MCP_PORT") ?: System.getProperty("a6studio.mcpPort"))
-                    ?.toIntOrNull() ?: 0
-                // R-3：MCP 线程等 EDT 必须有上限。EDT 卡住/正在关闭时，HTTP 线程（池里只有 2 个）
-                // 不能被永久挂死；超时就抛出，由 DesktopMcpServer 的 catch 转成 JSON-RPC -32603。
-                fun <T> onMain(block: () -> T): T = kotlinx.coroutines.runBlocking {
-                    kotlinx.coroutines.withTimeout(5_000) {
-                        kotlinx.coroutines.withContext(Dispatchers.Main) { block() }
-                    }
-                }
-                // 原先 runCatching 会把 NoClassDefFoundError（打包缺 jdk.httpserver）和
-                // BindException 一起静默吞掉（N-M10）；这里分类捕获并把原因显示给用户。
-                try {
-                    DesktopMcpServer(
-                        getProject = { onMain { state.repo.current } },
-                        setProject = { p ->
-                            onMain {
-                                state.applyExternalMcpProject(p)
-                            }
-                        },
-                        port = port,
-                        mutateProjectSync = { transform ->
-                            onMain {
-                                val res = transform(state.repo.current)
-                                if (res.accepted) {
-                                    state.applyExternalMcpProject(res.project)
-                                }
-                                res
-                            }
-                        }
-                    ).also {
-                        it.start()
-                        mcpServerHolder[0] = it
-                        state.attachLocalMcpEndpoint(it.endpointUrl, it.authToken)
-                    }
-                } catch (e: LinkageError) {
-                    state.attachLocalMcpEndpoint(null, null)
-                    state.toast("本地 MCP 启动失败：运行时缺少 jdk.httpserver 模块（${e::class.simpleName}），请使用新版安装包")
-                } catch (e: java.net.BindException) {
-                    state.attachLocalMcpEndpoint(null, null)
-                    state.toast("本地 MCP 启动失败：端口 $port 已被占用")
-                } catch (e: Exception) {
-                    state.attachLocalMcpEndpoint(null, null)
-                    state.toast("本地 MCP 启动失败：${e.message ?: e::class.simpleName}")
-                }
-            } else {
-                state.attachLocalMcpEndpoint(null, null)
-            }
-        }
-        true
-    }
 
-    val widthDp: androidx.compose.ui.unit.Dp
-    val heightDp: androidx.compose.ui.unit.Dp
-    val windowX: Int
-    val windowY: Int
-    // Respect A6STUDIO_WIDTH/HEIGHT for smoke-test screenshots; otherwise use 80% of the
-    // usable screen area, centred. We read the AWT screen size *outside* Compose so we can
-    // pass it to rememberWindowState before the first frame.
-    if (System.getenv("A6STUDIO_WIDTH") != null) {
-        widthDp  = (System.getenv("A6STUDIO_WIDTH")  ?: "760").toIntOrNull()?.dp ?: 760.dp
-        heightDp = (System.getenv("A6STUDIO_HEIGHT") ?: "900").toIntOrNull()?.dp ?: 900.dp
-        windowX  = 0; windowY = 0
-    } else {
-        val screen = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
-            .defaultScreenDevice.defaultConfiguration
-        // Compose Desktop uses the screen's device-pixel-ratio to convert dp→px internally.
-        // Reading the AWT screen size gives us physical pixels; dividing by the same ratio
-        // gives logical dp values that Compose will honour without any extra scaling.
-        val scale = screen.defaultTransform.scaleX.takeIf { it > 0 } ?: 1.0   // e.g. 1.5 on a 150% HiDPI display
-        val scaleY = screen.defaultTransform.scaleY.takeIf { it > 0 } ?: scale
-        println("A6STUDIO HiDPI scale=$scale (${screen.bounds.width}x${screen.bounds.height} px)")
-        val usable = java.awt.Toolkit.getDefaultToolkit().screenSize
-        val wPx = (usable.width  * 0.80).toInt()
-        val hPx = (usable.height * 0.80).toInt()
-        widthDp  = (wPx  / scale).toInt().dp
-        heightDp = (hPx / scaleY).toInt().dp
-        windowX  = (((usable.width  - wPx) / 2) / scale).toInt()
-        windowY  = (((usable.height - hPx) / 2) / scaleY).toInt()
-    }
+    val screen = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+        .defaultScreenDevice.defaultConfiguration
+    // Compose Desktop uses the screen's device-pixel-ratio to convert dp→px internally.
+    // Reading the AWT screen size gives us physical pixels; dividing by the same ratio
+    // gives logical dp values that Compose will honour without any extra scaling.
+    val scale = screen.defaultTransform.scaleX.takeIf { it > 0 } ?: 1.0
+    val scaleY = screen.defaultTransform.scaleY.takeIf { it > 0 } ?: scale
+    val usable = java.awt.Toolkit.getDefaultToolkit().screenSize
+    val wPx = (usable.width * 0.80).toInt()
+    val hPx = (usable.height * 0.80).toInt()
+    val widthDp = (wPx / scale).toInt().dp
+    val heightDp = (hPx / scaleY).toInt().dp
+    val windowX = (((usable.width - wPx) / 2) / scale).toInt()
+    val windowY = (((usable.height - hPx) / 2) / scaleY).toInt()
+
     val windowState = rememberWindowState(
-        width  = widthDp,
+        width = widthDp,
         height = heightDp,
         position = androidx.compose.ui.window.WindowPosition(windowX.dp, windowY.dp)
     )
 
     Window(
         onCloseRequest = {
-            // Release the local MCP server, coroutine scope and connection pool before exit.
-            runCatching { mcpServerHolder[0]?.stop() }
             state.dispose()
             exitApplication()
         },
-        title = "AutoJs6 Studio",
+        title = windowTitle,
         state = windowState
     ) {
-        if (System.getenv("A6STUDIO_WIDTH") == null) {
-            window.minimumSize = java.awt.Dimension(1024, 680)
-        } else {
-            window.minimumSize = java.awt.Dimension(360, 640)
-        }
-
-        val shotPath = System.getProperty("a6studio.screenshot") ?: System.getenv("A6STUDIO_SCREENSHOT")
-        // Optional pane/action chosen by the smoke test, so one run can cover every screen.
-        val shotPane = System.getProperty("a6studio.screenshotPane") ?: System.getenv("A6STUDIO_SCREENSHOT_PANE")
-        val shotAction = System.getProperty("a6studio.screenshotAction") ?: System.getenv("A6STUDIO_SCREENSHOT_ACTION")
-        val graphicsLayer = rememberGraphicsLayer()
-
+        window.minimumSize = java.awt.Dimension(1024, 680)
         StudioTheme(style = DesktopStyle) {
-            Box(
-                Modifier.fillMaxSize().drawWithContent {
-                    graphicsLayer.record { this@drawWithContent.drawContent() }
-                    drawLayer(graphicsLayer)
-                }
-            ) {
-                StudioApp(state)
-            }
-        }
-
-        // Layout smoke test: dump the composed window to a PNG, then exit. Capture goes through
-        // GraphicsLayer because Skia surfaces render blank when repainted via AWT.
-        if (shotPath != null) {
-            LaunchedEffect(Unit) {
-                shotPane?.let { name ->
-                    val pane = runCatching {
-                        com.autojs6.studio.ui.Pane.valueOf(name.uppercase())
-                    }.getOrNull()
-                    if (pane != null) state.showPane(pane)
-                }
-                when (shotAction) {
-                    "template-run" -> {
-                        state.applyTemplate(com.autojs6.studio.model.Templates.byId("jdCoupon")!!)
-                        delay(300)
-                        state.run()
-                    }
-                    "connect" -> {
-                        state.changeBeginnerMode(false)
-                        state.showPane(com.autojs6.studio.ui.Pane.DEVICE)
-                        state.updateBridgeUrl(
-                            System.getenv("A6_MCP_URL").orEmpty()
-                        )
-                        System.getenv("A6_MCP_TOKEN")?.let { state.updateBridgeToken(it) }
-                        delay(400)
-                        state.connectDevice()
-                        delay(4000)
-                    }
-                    "addmodule" -> {
-                        state.changeBeginnerMode(false)
-                        delay(300)
-                        // Exactly what the button does, including the name helper.
-                        state.repo.addModule(state.repo.nextModuleName())
-                        state.commit()
-                        delay(600)
-                    }
-                    "templates" -> state.openTemplates()
-                    "quickstart" -> state.openQuickStart()
-                    "device-guide" -> {
-                        state.showPane(com.autojs6.studio.ui.Pane.DEVICE)
-                        state.deviceTab = "guide"
-                    }
-                    // 截图冒烟：喂一组固定的步骤指示器状态，验证 bus 进度条与 fail 胶囊的渲染
-                    "device-guide-busy" -> {
-                        state.showPane(com.autojs6.studio.ui.Pane.DEVICE)
-                        state.deviceTab = "guide"
-                        state.smokeFeedAuto("detect", "3 秒后采集：现在请切到要自动化的 App（保持屏幕亮着）…", busy = true)
-                    }
-                    "device-guide-fail" -> {
-                        state.showPane(com.autojs6.studio.ui.Pane.DEVICE)
-                        state.deviceTab = "guide"
-                        state.smokeFeedAuto("fail", "❌ 还没连上 AutoJs6：请确认手机端 TCP 服务已启动，再点左侧「连接」页。", busy = false)
-                    }
-                    "guide" -> state.showGuide = true
-                    "run" -> state.run()
-                    "tests" -> state.runTests()
-                    "audit" -> state.openAudit()
-                    "recorder" -> state.openRecorder()
-                    // 拾取器要连真机才有数据；截图核对布局时用一份固定样本，避免依赖设备。
-                    "picker" -> {
-                        state.changeBeginnerMode(false)
-                        val body = state.repo.current.root.children["body"].orEmpty()
-                        val anchor = body.firstOrNull { it.params.containsKey("value") } ?: body.firstOrNull()
-                        val nodes = listOf(
-                            com.autojs6.studio.picker.UiNode(
-                                0, "android.widget.FrameLayout", left = 0, top = 0, right = 1080, bottom = 2376
-                            ),
-                            com.autojs6.studio.picker.UiNode(
-                                1, "android.widget.TextView", text = "京东金融 · 签到", left = 40, top = 180, right = 640, bottom = 260
-                            ),
-                            com.autojs6.studio.picker.UiNode(
-                                2, "android.widget.Button", text = "立即领取", desc = "领券按钮",
-                                left = 120, top = 560, right = 960, bottom = 680, clickable = true
-                            ),
-                            com.autojs6.studio.picker.UiNode(
-                                3, "android.widget.Button", text = "更多任务", left = 120, top = 720, right = 960, bottom = 840, clickable = true
-                            ),
-                            com.autojs6.studio.picker.UiNode(
-                                4, "androidx.recyclerview.widget.RecyclerView", desc = "任务列表",
-                                left = 0, top = 900, right = 1080, bottom = 2200, scrollable = true
-                            )
-                        )
-                        // 截图页要一张图才看得出布局；给个本地 PNG 路径塞进去，免得为了截图去连真机。
-                        val shotPathEnv = System.getenv("A6STUDIO_PICKER_SHOT").orEmpty()
-                        val shot = if (shotPathEnv.isEmpty()) null else runCatching {
-                            java.util.Base64.getEncoder().encodeToString(java.io.File(shotPathEnv).readBytes())
-                        }.getOrNull()
-                        val candidates = listOf(
-                            com.autojs6.studio.picker.Candidate("id", "btn_claim", "id(btn_claim)", count = 1, score = 96),
-                            com.autojs6.studio.picker.Candidate("text", "立即领取", "text(立即领取)", count = 1, score = 100),
-                            com.autojs6.studio.picker.Candidate("textContains", "领取", "textContains(领取)", count = 3, score = 70)
-                        )
-                        state.previewPicker(com.autojs6.studio.picker.PickerState(
-                            target = com.autojs6.studio.picker.PickTarget(
-                                blockId = anchor?.id.orEmpty(),
-                                paramKey = "value",
-                                kind = com.autojs6.studio.picker.PickKind.SELECTOR
-                            ),
-                            nodes = nodes,
-                            selected = nodes[2],
-                            candidates = candidates,
-                            chosen = candidates[1],
-                            meta = "1080x2376 · 5 个节点",
-                            view = if (shot != null) com.autojs6.studio.picker.PickerView.SHOT else com.autojs6.studio.picker.PickerView.LIST,
-                            shotBase64 = shot,
-                            deviceWidth = 1080,
-                            deviceHeight = 2376
-                        ))
-                    }
-                }
-                delay(if (shotAction == null) 2500 else 4000)
-                if (shotAction in setOf("templates", "audit", "recorder", "template-run", "connect")) delay(if (shotAction == "template-run") 5000 else 1200)
-                runCatching {
-                    val bmp = graphicsLayer.toImageBitmap()
-                    ImageIO.write(bmp.toAwtImage(), "png", File(shotPath))
-                    println("SCREENSHOT ok=${bmp.width}x${bmp.height} -> $shotPath")
-                }.onFailure { println("SCREENSHOT FAILED: $it") }
-                delay(200)
-                // N-L12：截图冒烟退出前先释放资源，避免 jdk.httpserver 调度线程阻止 JVM 退出
-                runCatching { mcpServerHolder[0]?.stop() }
-                state.dispose()
-                exitApplication()
-            }
+            StudioApp(state)
         }
     }
 }

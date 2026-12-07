@@ -633,6 +633,14 @@ private val MODULE_EXTRACT_SKIP_BLOCK_TYPES = setOf(
     "comment"
 )
 
+private val MODULE_EXTRACT_OUTER_TEMP_VAR_RE = Regex("\\b_r\\d*\\b|\\b_cd\\d*\\b")
+
+/** 判断积木树是否引用了前序步骤生成的局部临时变量（如 `_r` / `_r1` / `_cd`），此类积木不能单独抽进无参模块以免 ReferenceError。 */
+private fun blockRefsOuterTempVar(block: Block): Boolean {
+    if (block.params.values.any { MODULE_EXTRACT_OUTER_TEMP_VAR_RE.containsMatchIn(it.asText()) }) return true
+    return block.children.values.any { list -> list.any(::blockRefsOuterTempVar) }
+}
+
 private fun suggestModuleNameFromLabels(labels: List<String>, fallback: String): String {
     val first = labels.firstOrNull().orEmpty()
     val quoted = Regex("「([^」]{1,10})」").find(first)?.groupValues?.getOrNull(1)?.trim().orEmpty()
@@ -656,7 +664,11 @@ private fun suggestModuleNameFromLabels(labels: List<String>, fallback: String):
 fun detectRepeatedStepPatterns(entries: List<StepEntry>): List<RepeatedStepPattern> {
     if (entries.size < 3) return emptyList()
     val keys = entries.map { e ->
-        if (e is TemplateStep && e.templateId == "module") "" else stepEntrySemanticKey(e)
+        when {
+            e is TemplateStep && e.templateId == "module" -> ""
+            e.toBlocks().any(::blockRefsOuterTempVar) -> ""
+            else -> stepEntrySemanticKey(e)
+        }
     }
     val candidates = mutableListOf<RepeatedStepPattern>()
     val seenSigs = HashSet<String>()
@@ -726,7 +738,7 @@ data class RepeatedBlockPattern(
 fun detectRepeatedBlockPatterns(blocks: List<Block>): List<RepeatedBlockPattern> {
     if (blocks.size < 4) return emptyList()
     val keys = blocks.map { b ->
-        if (b.type in MODULE_EXTRACT_SKIP_BLOCK_TYPES) "" else blockSemanticKey(b)
+        if (b.type in MODULE_EXTRACT_SKIP_BLOCK_TYPES || blockRefsOuterTempVar(b)) "" else blockSemanticKey(b)
     }
     val candidates = mutableListOf<RepeatedBlockPattern>()
     val seenSigs = HashSet<String>()

@@ -97,18 +97,6 @@ fun Chip(text: String, color: Color = Palette.textDim, modifier: Modifier = Modi
 }
 
 @Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text, fontSize = 12.sp, color = Palette.textDim, fontWeight = FontWeight.SemiBold)
-        trailing?.invoke()
-    }
-}
-
-@Composable
 fun EmptyHint(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
@@ -169,11 +157,6 @@ fun KV(key: String, value: String, modifier: Modifier = Modifier) {
         Text(key, color = Palette.textDim, fontSize = 11.5.sp, modifier = Modifier.widthIn(min = 88.dp))
         Text(value, color = Palette.text, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
     }
-}
-
-@Composable
-fun ClickableRow(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Column(modifier.fillMaxWidth().clickable(onClick = onClick)) { content() }
 }
 
 /**

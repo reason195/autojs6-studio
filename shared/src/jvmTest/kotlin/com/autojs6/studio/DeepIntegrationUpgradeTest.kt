@@ -10,7 +10,6 @@ import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.picker.NodeSelectorEngine
-import com.autojs6.studio.runtime.Runner
 import com.autojs6.studio.ui.LayoutNode
 import com.autojs6.studio.ui.extractDeepLinksFromBodyText
 import com.autojs6.studio.ui.parseAllBoundsNodes
@@ -133,22 +132,8 @@ class DeepIntegrationUpgradeTest {
             mode = AiGenMode.CREATE_FULL,
             screenNodes = screenNodes,
             deepLinks = listOf("openapp.jdmobile://virtual?params=%7B%22category%22%3A%22jump%22%7D"),
-            provider = LlmProviderId.DETERMINISTIC_RULES
+            provider = LlmProviderId.OPENAI_COMPATIBLE
         )
-
-        val plan = AiWorkflowBuilder.buildDeterministicPlan(req)
-        assertTrue(plan.steps.size >= 5, "应生成完整护栏多步骤蓝图：${plan.steps}")
-
-        val built = AiWorkflowBuilder.compileToProject(plan, Samples.emptyProject("init"), AiGenMode.CREATE_FULL)
-        assertTrue(built.accepted, "离线零代码规划结果必须通过护栏校验：${built.errors}")
-        val js = CodeGen.code(built.project, markers = false)
-        assertTrue(js.contains("openapp.jdmobile://"), js)
-        assertTrue(js.contains("sign icon") && js.contains("""compass: "p3""""), "应自动带入真机控件 compass(p3)：$js")
-        assertTrue(js.contains("kitFinish") || js.contains("\$kit.finish"), js)
-
-        // 编译结果可直接在 Rhino 模拟器中安全跑通
-        val sim = Runner.run(built.project)
-        assertEquals("finished", sim.status, "AI 生成的零代码工程应在模拟器无异常跑完：${sim.error}")
 
         // 启动真实本地 HTTP 桩服务模拟 OpenAI 兼容模型返回嵌套 JSON 蓝图（含企图混入的非法 rawJs 应被白名单自动过滤）
         val server = com.sun.net.httpserver.HttpServer.create(
@@ -159,7 +144,7 @@ class DeepIntegrationUpgradeTest {
             {
               "choices": [{
                 "message": {
-                  "content": "{\"projectName\":\"AI京东签到\",\"summary\":\"打开京东并点击签到图标\",\"tips\":[\"已启用防跳出护栏\"],\"steps\":[{\"type\":\"autoWait\",\"title\":\"等待无障碍\"},{\"type\":\"kitBoot\",\"title\":\"开启护栏\",\"params\":{\"name\":\"AI京东签到\",\"pkg\":\"com.jingdong.app.mall\",\"maxRuntimeMs\":300000}},{\"type\":\"rawJs\",\"title\":\"非法代码\",\"params\":{\"code\":\"exit()\"}},{\"type\":\"forRange\",\"title\":\"执行2轮\",\"params\":{\"var\":\"i\",\"times\":2},\"children\":[{\"type\":\"kitClick\",\"title\":\"点签到\",\"params\":{\"by\":\"desc\",\"match\":\"contains\",\"value\":\"sign icon\",\"compass\":\"p3\"}}]},{\"type\":\"kitFinish\",\"title\":\"结束\",\"params\":{\"result\":\"auto\"}}]}"
+                  "content": "{\"projectName\":\"AI京东签到\",\"summary\":\"打开京东并点击签到图标\",\"tips\":[\"已启用防跳出护栏\"],\"steps\":[{\"type\":\"autoWait\",\"title\":\"等待无障碍\"},{\"type\":\"kitBoot\",\"title\":\"开启护栏\",\"params\":{\"name\":\"AI京东签到\",\"pkg\":\"com.jingdong.app.mall\",\"maxRuntimeMs\":300000}},{\"type\":\"kitOpenDeepLink\",\"title\":\"直达活动页\",\"params\":{\"url\":\"openapp.jdmobile://virtual?params=%7B%22category%22%3A%22jump%22%7D\"}},{\"type\":\"rawJs\",\"title\":\"非法代码\",\"params\":{\"code\":\"exit()\"}},{\"type\":\"forRange\",\"title\":\"执行2轮\",\"params\":{\"var\":\"i\",\"times\":2},\"children\":[{\"type\":\"kitClick\",\"title\":\"点签到\",\"params\":{\"by\":\"desc\",\"match\":\"contains\",\"value\":\"sign icon\",\"compass\":\"p3\"}}]},{\"type\":\"kitFinish\",\"title\":\"结束\",\"params\":{\"result\":\"auto\"}}]}"
                 }
               }]
             }
@@ -173,7 +158,7 @@ class DeepIntegrationUpgradeTest {
         try {
             val client = LlmClient(http)
             val llmPlan = client.generateWorkflow(
-                req.copy(provider = LlmProviderId.OPENAI_COMPATIBLE),
+                req,
                 LlmConfig(
                     openAiBaseUrl = "http://127.0.0.1:${server.address.port}/v1",
                     openAiApiKey = "test-local-token",
@@ -185,6 +170,20 @@ class DeepIntegrationUpgradeTest {
             assertTrue(llmPlan.steps.none { it.type == "rawJs" }, "非白名单 rawJs 必须被过滤")
             val llmBuilt = AiWorkflowBuilder.compileToProject(llmPlan, Samples.emptyProject(), AiGenMode.CREATE_FULL)
             assertTrue(llmBuilt.accepted, "大模型生成的嵌套积木蓝图应通过护栏编译：${llmBuilt.errors}")
+            val js = CodeGen.code(llmBuilt.project, markers = false)
+            assertTrue(js.contains("openapp.jdmobile://"), js)
+            assertTrue(js.contains("sign icon") && js.contains("""compass: "p3""""), "应保留 compass=p3：$js")
+            assertTrue(js.contains("for (let i = 0; i < 2; i++)"), "forRange 应兼容 var/times -> i/n：$js")
+            assertTrue(js.contains("\$kit.finish"), js)
+            JsSyntaxTestHelper.assertParses(js, "ai_workflow.js")
+
+            // 验证无可用外部模型时直接抛错，绝不静默降级
+            assertFailsWith<IllegalStateException> {
+                client.generateWorkflow(
+                    req.copy(provider = LlmProviderId.AUTO),
+                    LlmConfig(allowLocalInference = false)
+                )
+            }
 
             // 验证 Prompt 脱敏不会泄露明文 Token
             val safePrompt = client.buildWorkflowUserPrompt(

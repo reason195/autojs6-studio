@@ -16,7 +16,7 @@ class ModuleReactivityTest {
 
     private fun repo(): ProjectRepo = ProjectRepo(MemoryProjectStorage()).also {
         it.load()
-        it.setProject(Samples.exampleProject(), "reset")
+        it.setProject(Samples.emptyProject("mod-test"), "reset")
     }
 
     @Test

@@ -90,7 +90,6 @@ import com.autojs6.studio.ui.panes.RunPane
 import com.autojs6.studio.ui.panes.SmallButton
 import com.autojs6.studio.ui.panes.StepGuideScreen
 import com.autojs6.studio.ui.panes.StepStatusBar
-import com.autojs6.studio.ui.panes.TestPane
 
 @Composable
 fun StudioApp(state: StudioState) {
@@ -246,7 +245,6 @@ private fun StudioAppContent(state: StudioState) {
         Overlay.PICKER -> PickerOverlay(state)
         Overlay.AUDIT -> AuditOverlay(state)
         Overlay.RECORDER -> RecorderOverlay(state)
-        Overlay.TEMPLATES -> TemplateOverlay(state)
         Overlay.GUIDE -> QuickStart(state)
         Overlay.NONE -> Unit
     }
@@ -561,24 +559,6 @@ private fun PlainNameField(value: String, onChange: (String) -> Unit) {
     }
 }
 
-/** 兼容保留，保持公开签名不被破坏。 */
-@Composable
-fun OutlinedChip(label: String, active: Boolean = false, large: Boolean = false, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(if (large) 8.dp else 6.dp)
-    Text(
-        label,
-        fontSize = if (large) 12.5.sp else 11.5.sp,
-        color = if (active) Palette.accent else Palette.text,
-        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-        modifier = Modifier
-            .clip(shape)
-            .background(if (active) Palette.accent.copy(alpha = 0.1f) else Palette.card)
-            .border(1.dp, if (active) Palette.accent.copy(alpha = 0.4f) else Palette.borderSoft, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = if (large) 12.dp else 9.dp, vertical = if (large) 6.dp else 4.dp)
-    )
-}
-
 /** 分组清晰的操作菜单抽屉（避免 DropdownMenu 在窄屏和滚动容器中崩溃）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -647,9 +627,6 @@ private fun MoreMenu(state: StudioState) {
                         MenuActionRow("真机操作录制", "把手机点击转成积木（F9）", Icons.Filled.PlayArrow) {
                             open = false; state.openRecorder()
                         }
-                        MenuActionRow("运行全部测试", "执行内置断言用例（F6）", Icons.Filled.Check) {
-                            open = false; state.runTests()
-                        }
                         if (state.onFloatingBarToggle != null) {
                             MenuActionRow(
                                 if (state.floatingBarOn) "关闭悬浮控制条" else "开启悬浮控制条",
@@ -664,11 +641,8 @@ private fun MoreMenu(state: StudioState) {
                 item {
                     Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
                     MenuGroupTitle("模板与工程文件")
-                    MenuActionRow("模板库", "套用现成脚本或示例快速上手", Icons.AutoMirrored.Filled.List) {
+                    MenuActionRow("模板库", "套用现成脚本快速上手", Icons.AutoMirrored.Filled.List) {
                         open = false; state.openTemplates()
-                    }
-                    MenuActionRow("示例进分步编辑", "把京东领券中心示例导入到分步搭建编辑", Icons.Filled.Edit) {
-                        open = false; state.stepperImportExample()
                     }
                     MenuActionRow("快速开始主页", "选模板、真机搭建或空画布", Icons.Filled.Home) {
                         open = false; state.openQuickStart()
@@ -687,7 +661,7 @@ private fun MoreMenu(state: StudioState) {
                     MenuGroupTitle("偏好与帮助")
                     MenuActionRow(
                         if (state.beginnerMode) "切换到完整模式" else "切换到简单模式",
-                        if (state.beginnerMode) "显示代码、测试、真机与全部积木" else "隐藏高级项，只保留入门常用功能",
+                        if (state.beginnerMode) "显示代码、真机与全部积木" else "隐藏高级项，只保留入门常用功能",
                         Icons.Filled.Settings
                     ) {
                         open = false; state.changeBeginnerMode(!state.beginnerMode)
@@ -876,7 +850,6 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
             Pane.CODE to "代码",
             Pane.DEVICE to "真机",
             Pane.DIAG to "诊断",
-            Pane.TEST to "测试",
             Pane.AI to "AI·抓包",
             Pane.HELP to "帮助"
         )
@@ -952,10 +925,6 @@ private fun PaletteColumn(
             Text("$totalBlocks 积木", fontSize = 11.sp, color = Palette.textDim)
             Text("·", fontSize = 11.sp, color = Palette.border)
             Text("${project.modules.size} 模块", fontSize = 11.sp, color = Palette.textDim)
-            if (project.tests.isNotEmpty()) {
-                Text("·", fontSize = 11.sp, color = Palette.border)
-                Text("${project.tests.size} 测试", fontSize = 11.sp, color = Palette.textDim)
-            }
         }
     }
 }
@@ -1057,7 +1026,6 @@ private fun PaneColumn(state: StudioState, modifier: Modifier, showDeviceTab: Bo
             when (state.pane) {
                 Pane.CODE -> CodePane(state, Modifier.fillMaxSize())
                 Pane.RUN -> RunPane(state, Modifier.fillMaxSize(), beginner = state.beginnerMode)
-                Pane.TEST -> TestPane(state, Modifier.fillMaxSize())
                 Pane.DIAG -> DiagPane(state, Modifier.fillMaxSize(), beginner = state.beginnerMode)
                 Pane.DEVICE -> DevicePane(state, Modifier.fillMaxSize())
                 Pane.AI -> AiTrafficPane(state, Modifier.fillMaxSize())

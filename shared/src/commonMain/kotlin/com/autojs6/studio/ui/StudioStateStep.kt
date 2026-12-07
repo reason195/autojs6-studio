@@ -9,8 +9,6 @@ import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmModelInfo
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.ai.LlmRefineInput
-import com.autojs6.studio.ai.LlmRefineOutput
 import com.autojs6.studio.audit.AuditController
 import com.autojs6.studio.audit.AuditRow
 import com.autojs6.studio.bridge.BridgeException
@@ -19,7 +17,6 @@ import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.bridge.ProxyPinBridge
 import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.security.Redaction
@@ -59,12 +56,6 @@ import com.autojs6.studio.step.projectToStepEntries
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Ids
 import com.autojs6.studio.model.Template
-import com.autojs6.studio.runtime.RunControl
-import com.autojs6.studio.runtime.RunEngine
-import com.autojs6.studio.runtime.SimNode
-import com.autojs6.studio.runtime.SimSink
-import com.autojs6.studio.runtime.SimStateView
-import com.autojs6.studio.runtime.TestResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.CoroutineScope
@@ -667,8 +658,7 @@ import kotlinx.serialization.json.put
         stepPreviewRuntimeCode = ""
         stepPreviewRuntimeLines = 0
         stepPreviewSummary = ""
-        autoStatus = "已替换当前工程并生成交互脚本 → 「去运行」试跑。"
-        autoStep = ""
+        stepStatus = "已替换当前工程并生成交互脚本 → 「去运行」试跑。"
     }
 
     /** 撤销最近添加的一步。 */
@@ -1296,7 +1286,7 @@ fun StudioState.stepperImportProject(
     stepStatus = msg
     if (enterGuide) {
         showTemplatePicker = false
-        if (overlay == Overlay.TEMPLATES || overlay == Overlay.GUIDE) overlay = Overlay.NONE
+        if (overlay == Overlay.GUIDE) overlay = Overlay.NONE
         if (beginnerMode) changeBeginnerMode(false)
         pane = Pane.DEVICE
         mobileSheet = MobileSheet.DEVICE
@@ -1317,12 +1307,6 @@ fun StudioState.stepperImportFromCurrentCanvas(): Int {
 fun StudioState.stepperImportFromTemplate(template: Template): Int {
     showTemplatePicker = false
     return stepperImportProject(template.build(), "模板：${template.title}")
-}
-
-/** 直接把内置实战示例导入到分步搭建编辑。 */
-fun StudioState.stepperImportExample(): Int {
-    showTemplatePicker = false
-    return stepperImportProject(Samples.exampleProject(), "示例：京东领券中心")
 }
 
 /** 直接解析一段 AutoJs6 JS 文本并导入到分步搭建编辑。 */

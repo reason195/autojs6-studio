@@ -13,8 +13,8 @@ class BlockTitleTest {
         val keep = Catalog.byType("keepScreenOn")!!
         assertEquals("保持屏幕常亮 60000 毫秒", Catalog.filledName(keep, mapOf("ms" to ParamValue.Num(60000.0))))
 
-        val loop = Catalog.byType("jdTaskLoop")!!
-        assertEquals("④ 遍历京豆任务（每页最多 8 个）", Catalog.filledName(loop, mapOf("max" to ParamValue.Num(8.0))))
+        val loop = Catalog.byType("kitTaskLoop")!!
+        assertEquals("护栏动态任务循环（最多 8 轮）", Catalog.filledName(loop, mapOf("maxRounds" to ParamValue.Num(8.0))))
     }
 
     @Test

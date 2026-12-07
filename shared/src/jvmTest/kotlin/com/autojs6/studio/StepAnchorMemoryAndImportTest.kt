@@ -4,11 +4,11 @@ import com.autojs6.studio.model.MemoryProjectStorage
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.Samples
+import com.autojs6.studio.model.StudioModule
 import com.autojs6.studio.model.Templates
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.picker.NodeSelectorEngine
 import com.autojs6.studio.platform.HeadlessPlatform
-import com.autojs6.studio.runtime.RhinoRunEngine
 import com.autojs6.studio.step.NodeTapStep
 import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.detectRepeatedBlockPatterns
@@ -21,7 +21,6 @@ import com.autojs6.studio.ui.openStepBlockPickerAfter
 import com.autojs6.studio.ui.proposalsToSavedAnchorOptions
 import com.autojs6.studio.ui.stepperExtractRepeatedToModule
 import com.autojs6.studio.ui.stepperGenerateAndClose
-import com.autojs6.studio.ui.stepperImportExample
 import com.autojs6.studio.ui.stepperImportFromCurrentCanvas
 import com.autojs6.studio.ui.stepperImportFromJsText
 import com.autojs6.studio.ui.stepperImportFromTemplate
@@ -50,7 +49,7 @@ import kotlin.test.assertTrue
 class StepAnchorMemoryAndImportTest {
 
     private fun newState(): StudioState {
-        val s = StudioState(HeadlessPlatform, MemoryProjectStorage(), CIO, RhinoRunEngine)
+        val s = StudioState(HeadlessPlatform, MemoryProjectStorage(), CIO)
         s.init()
         return s
     }
@@ -239,7 +238,7 @@ class StepAnchorMemoryAndImportTest {
     }
 
     @Test
-    fun `import from templates and example project into stepper works cleanly`() {
+    fun `import from templates into stepper works cleanly`() {
         val signTpl = Templates.all.first { it.id == "generalSignWithGuard" }
         val state1 = newState()
         val c1 = state1.stepperImportFromTemplate(signTpl)
@@ -257,11 +256,11 @@ class StepAnchorMemoryAndImportTest {
         assertTrue(state2.stepPreviewOpen, "纯手势模板导入后无需强行绑定包名也能预览生成")
         assertValidJsSyntax(state2.stepPreviewCode)
 
+        val jdTpl = Templates.all.first { it.id == "jdServiceKit" }
         val state3 = newState()
-        val c3 = state3.stepperImportExample()
-        assertTrue(c3 >= 5)
+        val c3 = state3.stepperImportFromTemplate(jdTpl)
+        assertTrue(c3 >= 3)
         assertEquals("com.jingdong.app.mall", state3.stepTargetPkg)
-        assertEquals("京东", state3.stepTargetApp)
         state3.stepperGenerateAndClose()
         assertTrue(state3.stepPreviewOpen)
         assertValidJsSyntax(state3.stepPreviewCode)
@@ -307,9 +306,12 @@ class StepAnchorMemoryAndImportTest {
     @Test
     fun `selected review step supports inserting action block and module right after it`() {
         val state = newState()
-        val example = Samples.exampleProject()
-        state.repo.setProjectDirect(example)
-        val mod = example.modules.first()
+        val mod = StudioModule(
+            id = "m_sign_helper",
+            name = "签到子流程",
+            children = mapOf("body" to listOf(newBlock("log", mapOf("text" to ParamValue.Text("执行子流程")))))
+        )
+        state.repo.setProjectDirect(Samples.emptyProject("模块插入测试").copy(modules = listOf(mod)))
         state.stepTargetPkg = "com.jingdong.app.mall"
         state.stepTargetApp = "京东"
         state.stepEntries = listOf(

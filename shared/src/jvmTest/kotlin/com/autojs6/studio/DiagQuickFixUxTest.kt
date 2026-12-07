@@ -9,7 +9,6 @@ import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.ProjectStorage
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.StudioModule
-import com.autojs6.studio.model.TestCase
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.store.ProjectRepo
 import kotlin.test.Test
@@ -34,7 +33,6 @@ class DiagQuickFixUxTest {
             )
         )
         val project = Samples.emptyProject("diag_all_fix").copy(
-            tests = listOf(TestCase("t1", "smoke", "assert(true);")),
             root = Project.rootBlock().copy(
                 children = mapOf(
                     "body" to listOf(
@@ -90,7 +88,6 @@ class DiagQuickFixUxTest {
             children = mapOf("body" to listOf(sleepZero, loopInModule))
         )
         val proj = Samples.emptyProject("single_fix").copy(
-            tests = listOf(TestCase("t1", "ok", "assert(true);")),
             root = Project.rootBlock().copy(
                 children = mapOf(
                     "body" to listOf(
@@ -189,7 +186,6 @@ class DiagQuickFixUxTest {
     @Test
     fun `diagnose detects and fixes kit raw gestures missing countdown invalid compass and missing entry`() {
         val project = Samples.emptyProject("kit_defects").copy(
-            tests = listOf(TestCase("t1", "smoke", "assert(true);")),
             root = Project.rootBlock().copy(
                 children = mapOf(
                     "body" to listOf(

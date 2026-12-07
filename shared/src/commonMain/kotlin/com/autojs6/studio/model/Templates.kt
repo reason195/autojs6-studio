@@ -9,7 +9,6 @@ data class Template(
     val id: String,
     val title: String,
     val summary: String,
-    val needsDevice: Boolean,
     val build: () -> Project
 )
 
@@ -20,154 +19,126 @@ object Templates {
             id = "hello",
             title = "打个招呼（最简单的第一个脚本）",
             summary = "打开微信，弹一句提示。用来确认脚本能跑起来。",
-            needsDevice = true,
             build = { helloWorld() }
         ),
         Template(
             id = "openAndTap",
             title = "打开 App 并点一个按钮",
             summary = "打开淘宝，等首页出现，然后点「我的」。改成你自己的文字就能用。",
-            needsDevice = true,
             build = { openAndTap() }
         ),
         Template(
             id = "waitAndType",
             title = "在搜索框里输入并搜索",
             summary = "打开浏览器，等搜索框出现，输入内容再点搜索。",
-            needsDevice = true,
             build = { searchFlow() }
         ),
         Template(
             id = "repeatSwipe",
             title = "自动往下滑 10 次",
             summary = "适合刷列表、看短视频之类的重复动作。",
-            needsDevice = true,
             build = { repeatSwipe() }
         ),
         Template(
             id = "generalSignWithGuard",
             title = "通用签到领福利（含防弹窗护栏）",
             summary = "打开目标应用、先清理遮挡弹窗、执行签到并防止跳到别的 App，改包名和按钮字就能复用。",
-            needsDevice = true,
             build = { generalSignWithGuardFlow() }
         ),
         Template(
             id = "generalBrowseCountdown",
             title = "通用浏览倒计时任务（自动返回）",
             summary = "进页面上滑浏览并自动轮询倒计时归零（多等 2 秒余量防时长不足），全程防风控误点。",
-            needsDevice = true,
             build = { generalBrowseCountdownFlow() }
         ),
         Template(
             id = "deepLinkActivityTask",
             title = "深链直达活动页任务",
             summary = "用深链跳过首页弹窗直达活动页，自动完成签到、去完成与倒计时停留，适合入口常变的活动。",
-            needsDevice = true,
             build = { deepLinkActivityTaskFlow() }
-        ),
-        Template(
-            id = "jdCoupon",
-            title = "京东领券中心（完整示例）",
-            summary = "进入领券中心、签到、把京豆任务逐个做完。可以先「运行」看效果再上真机。",
-            needsDevice = false,
-            build = { Samples.exampleProject() }
         ),
         Template(
             id = "jdServiceKit",
             title = "京东服务 · 护栏签到与任务（aj6_kit）",
             summary = "源自 Jingdou Studio：深链直达京东服务、风控停手/危险页拦截、天天签到与任务执行。",
-            needsDevice = true,
             build = { jdServiceKitFlow() }
         ),
         Template(
             id = "jdDynamicTaskLoopKit",
             title = "活动页通用动态刷任务（探针循环 · aj6_kit）",
             summary = "深链直达活动页后自动探测「去完成/去浏览/领取奖励/开心收下」，自动读秒等倒计时归零并返回，无需写死任务标题顺序。",
-            needsDevice = true,
             build = { jdDynamicTaskLoopKitFlow() }
         ),
         Template(
             id = "jdJoyKit",
             title = "京东 JOY 游记 · 倒计时护栏（aj6_kit）",
             summary = "源自 Jingdou Studio：轮询落地页倒计时归零 + 2s 余量再返回，避免浏览时长不足。",
-            needsDevice = true,
             build = { jdJoyKitFlow() }
         ),
         Template(
             id = "jdChannelKit",
             title = "京东频道 · 领券中心（aj6_kit）",
             summary = "源自 Jingdou Studio：金刚区进入领券中心、风控拦截与签到领豆。",
-            needsDevice = true,
             build = { jdChannelFlow("京东频道 · 领券中心", "领券中心") }
         ),
         Template(
             id = "jd99BaoyouKit",
             title = "京东 9.9 包邮 · 京豆任务（aj6_kit）",
             summary = "源自 Jingdou Studio：进入 9.9 包邮频道、打开任务浮层与防误判收尾。",
-            needsDevice = true,
             build = { jdChannelFlow("京东 9.9 包邮", "9.9包邮", actionText = "去完成") }
         ),
         Template(
             id = "jdMiaoshaKit",
             title = "京东秒杀 · 天天刮京豆（aj6_kit）",
             summary = "源自 Jingdou Studio：进入京东秒杀、执行浏览与立即刮卡护栏流程。",
-            needsDevice = true,
             build = { jdChannelFlow("京东秒杀 · 刮京豆", "京东秒杀", actionText = "立即刮卡") }
         ),
         Template(
             id = "jdAiZhuangbeiKit",
             title = "京东 AI 装备馆 · 签到任务（aj6_kit）",
             summary = "源自 Jingdou Studio：深链直达 AI 装备馆，执行天天签到与京豆任务。",
-            needsDevice = true,
             build = { jdDeepLinkSignFlow("AI装备馆", "https://pro.m.jd.com/mall/active/3xhqjGH1w2A3bF9x/index.html") }
         ),
         Template(
             id = "jdJingxiKit",
             title = "京喜自营 · 签到任务（aj6_kit）",
             summary = "源自 Jingdou Studio：金刚区进入京喜自营，执行天天签到与做任务。",
-            needsDevice = true,
             build = { jdChannelFlow("京喜自营 · 签到", "京喜自营", actionText = "立即签到") }
         ),
         Template(
             id = "jdJiadianKit",
             title = "家电家居 · 签到任务（aj6_kit）",
             summary = "源自 Jingdou Studio：深链直达家电家居馆，执行天天签到与做任务。",
-            needsDevice = true,
             build = { jdDeepLinkSignFlow("家电家居", "https://pro.m.jd.com/mall/active/4PgpL1xqPSW1sVXCJ/index.html") }
         ),
         Template(
             id = "jdPaipaiKit",
             title = "拍拍二手 · 签到任务（aj6_kit）",
             summary = "源自 Jingdou Studio：金刚区进入拍拍二手，执行签到与浏览领豆。",
-            needsDevice = true,
             build = { jdChannelFlow("拍拍二手 · 签到", "拍拍二手", actionText = "去完成") }
         ),
         Template(
             id = "jdZhishuKit",
             title = "指数交易 · 领京豆任务（aj6_kit）",
             summary = "源自 Jingdou Studio：进入指数交易频道，执行签到与任务。",
-            needsDevice = true,
             build = { jdChannelFlow("指数交易 · 领豆", "指数交易", actionText = "去完成") }
         ),
         Template(
             id = "jdChannelKaoyanKit",
             title = "京东频道 · 京东校园（aj6_kit）",
             summary = "源自 Jingdou Studio：金刚区进入京东校园频道自动签到领豆。",
-            needsDevice = true,
             build = { jdChannelFlow("京东频道 · 京东校园", "京东校园") }
         ),
         Template(
             id = "jdChannelZhishuKit",
             title = "京东频道 · 指数交易简版（aj6_kit）",
             summary = "源自 Jingdou Studio：金刚区进入指数交易频道快速签到。",
-            needsDevice = true,
             build = { jdChannelFlow("京东频道 · 指数交易", "指数交易") }
         ),
         Template(
             id = "jdChannelKanyaoKit",
             title = "京东频道 · 看病买药（aj6_kit）",
             summary = "源自 Jingdou Studio：金刚区进入看病买药频道自动签到领豆。",
-            needsDevice = true,
             build = { jdChannelFlow("京东频道 · 看病买药", "看病买药") }
         )
     )

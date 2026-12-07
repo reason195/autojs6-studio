@@ -2,10 +2,8 @@ package com.autojs6.studio
 
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.catalog.Friendly
-import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.Templates
 import com.autojs6.studio.model.TreeOps
-import com.autojs6.studio.runtime.Runner
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -23,12 +21,7 @@ class TemplateTest {
                 TreeOps.count(project.root.children["body"].orEmpty()) > 0,
                 "${t.id} has no blocks"
             )
-            // Local simulator run must not crash: templates are meant to run out of the box.
-            val result = Runner.run(project)
-            assertTrue(
-                result.status == "finished" || result.status == "exited",
-                "${t.id} failed in simulator: ${result.error}"
-            )
+            JsSyntaxTestHelper.assertParses(code, "${t.id}.js")
         }
     }
 

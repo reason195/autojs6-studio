@@ -17,7 +17,6 @@ import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmProviderId
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.model.Samples
-import com.autojs6.studio.runtime.Runner
 import com.autojs6.studio.ui.LayoutNode
 import com.autojs6.studio.ui.parseAllBoundsNodes
 import io.ktor.client.HttpClient
@@ -159,15 +158,14 @@ class AiDeviceAgentTest {
             assertTrue(clickedRecords.any { it.contains("sign icon") && it.contains("p3") }, clickedRecords.toString())
             assertTrue(receivedBodies.all { it.contains("\"inlineData\"") && it.contains("image/jpeg") }, "开启视觉模式时 Gemini 请求应附带 inlineData 截屏")
 
-            // 校验固化出的离线脚本包含安全护栏 + compass("p3") 且能在 Rhino 模拟器跑通
+            // 校验固化出的离线脚本包含安全护栏 + compass("p3") 且语法解析无误
             val plan = assertNotNull(outcome.compiledPlan)
             val built = AiWorkflowBuilder.compileToProject(plan, Samples.emptyProject(), AiGenMode.CREATE_FULL)
             assertTrue(built.accepted, "轨迹固化的离线脚本必须通过护栏校验：${built.errors}")
             val js = CodeGen.code(built.project, markers = false)
             assertTrue(js.contains("com.jingdong.app.mall"), js)
             assertTrue(js.contains("sign icon") && js.contains("""compass: "p3""""), "固化脚本必须带出 compass=p3：$js")
-            val sim = Runner.run(built.project)
-            assertEquals("finished", sim.status, "固化出的离线脚本应在 Rhino 模拟器跑通：${sim.error}")
+            JsSyntaxTestHelper.assertParses(js, "agent_compiled.js")
         } finally {
             LlmClient.geminiBaseUrl = prevGeminiBase
             http.close()
@@ -255,7 +253,7 @@ class AiDeviceAgentTest {
                 ),
                 AiStepSpec("kitFinish", "结束", mapOf("result" to kotlinx.serialization.json.JsonPrimitive("auto")))
             ),
-            providerUsed = LlmProviderId.DETERMINISTIC_RULES,
+            providerUsed = LlmProviderId.OPENAI_COMPATIBLE,
             modelUsed = "test",
             routingNote = "init"
         )
@@ -295,8 +293,36 @@ class AiDeviceAgentTest {
             generateRepairPlan = { req ->
                 // 确认修复请求自动带上了报错日志与最新真机控件 sign icon
                 assertTrue(req.lastErrorLog.contains("旧版签到"), req.lastErrorLog)
-                assertTrue(req.screenNodes.any { it.desc == "sign icon" })
-                AiWorkflowBuilder.buildDeterministicPlan(req)
+                val targetNode = req.screenNodes.firstOrNull { it.desc == "sign icon" }
+                assertNotNull(targetNode, "修复请求应包含最新真机控件 sign icon")
+                AiWorkflowPlan(
+                    projectName = "京东签到修复版",
+                    summary = "已替换为真实控件 desc=sign icon (p3)",
+                    steps = listOf(
+                        AiStepSpec("autoWait", "等待无障碍"),
+                        AiStepSpec(
+                            "kitBoot", "开启护栏",
+                            mapOf(
+                                "name" to kotlinx.serialization.json.JsonPrimitive("京东签到修复版"),
+                                "pkg" to kotlinx.serialization.json.JsonPrimitive("com.jingdong.app.mall"),
+                                "maxRuntimeMs" to kotlinx.serialization.json.JsonPrimitive(300000)
+                            )
+                        ),
+                        AiStepSpec(
+                            "kitClick", "点真实签到图标",
+                            mapOf(
+                                "by" to kotlinx.serialization.json.JsonPrimitive("desc"),
+                                "match" to kotlinx.serialization.json.JsonPrimitive("contains"),
+                                "value" to kotlinx.serialization.json.JsonPrimitive(targetNode.desc),
+                                "compass" to kotlinx.serialization.json.JsonPrimitive(targetNode.compassPath)
+                            )
+                        ),
+                        AiStepSpec("kitFinish", "结束", mapOf("result" to kotlinx.serialization.json.JsonPrimitive("auto")))
+                    ),
+                    providerUsed = LlmProviderId.OPENAI_COMPATIBLE,
+                    modelUsed = "test-repair-model",
+                    routingNote = "repaired"
+                )
             },
             maxRounds = 3
         )
@@ -362,6 +388,31 @@ class AiDeviceAgentTest {
                 LlmProviderId.OPENAI_COMPATIBLE,
                 "gpt-4o-mini"
             )
+        }
+    }
+
+    @Test
+    fun `llm client throws instead of silently falling back when provider is unavailable`(): Unit = runBlocking {
+        val http = HttpClient(CIO)
+        try {
+            val client = LlmClient(http)
+            assertFailsWith<IllegalStateException> {
+                client.decideAgentStep(
+                    AgentStepRequest(
+                        goal = "打开京东签到",
+                        stepNumber = 1,
+                        maxSteps = 4,
+                        observation = AgentObservation(packageName = "com.jingdong.app.mall"),
+                        indexedNodes = emptyList(),
+                        history = emptyList(),
+                        provider = LlmProviderId.OPENAI_COMPATIBLE,
+                        useVision = false
+                    ),
+                    LlmConfig(allowLocalInference = false)
+                )
+            }
+        } finally {
+            http.close()
         }
     }
 }

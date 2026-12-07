@@ -78,7 +78,7 @@ data class AgentDecision(
     val key: String = "back",
     val ms: Long = 1500L,
     val riskReason: String = "",
-    val providerUsed: LlmProviderId = LlmProviderId.DETERMINISTIC_RULES,
+    val providerUsed: LlmProviderId = LlmProviderId.AUTO,
     val modelUsed: String = ""
 )
 
@@ -94,7 +94,7 @@ data class AgentStepRequest(
     val history: List<AgentTraceEntry>,
     val provider: LlmProviderId = LlmProviderId.AUTO,
     val useVision: Boolean = true,
-    val timeoutMs: Long = 30_000L
+    val timeoutMs: Long = 60_000L
 )
 
 /**
@@ -225,7 +225,7 @@ object HighRiskActionGuard {
 }
 
 /**
- * 轨迹解析与固化工具：负责挑选候选节点、解析大模型 JSON 决策、离线兜底与编译可重复运行的离线脚本。
+ * 轨迹解析与固化工具：负责挑选候选节点、解析大模型 JSON 决策与编译可重复运行的离线脚本。
  */
 object AiDeviceAgentEngine {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -269,7 +269,7 @@ object AiDeviceAgentEngine {
         provider: LlmProviderId,
         model: String
     ): AgentDecision {
-        val cleaned = extractJsonObjectText(rawText)
+        val cleaned = LlmClient.extractJsonObjectText(rawText)
         val obj = json.parseToJsonElement(cleaned).jsonObject
         val leaked = Redaction.assertNoPlaintextSecrets(cleaned)
         if (leaked.isNotEmpty()) {
@@ -295,105 +295,6 @@ object AiDeviceAgentEngine {
             riskReason = obj["riskReason"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
             providerUsed = provider,
             modelUsed = model
-        )
-    }
-
-    /** 离线确定性单步兜底（未配置云端/本地大模型时，仍可按关键词与弹窗规则执行简单探索）。 */
-    fun buildDeterministicDecision(req: AgentStepRequest): AgentDecision {
-        val obs = req.observation
-        val goal = req.goal.lowercase()
-        val clickedValues = req.history
-            .filter { it.action == AgentActionType.CLICK_NODE && it.ok }
-            .map { it.selectorValue.lowercase() }
-            .toSet()
-
-        // 1. 优先关闭常见干扰弹窗
-        val popupClose = req.indexedNodes.indexOfFirst { n ->
-            val l = (n.text + " " + n.desc).lowercase()
-            (l.contains("关闭") || l.contains("跳过") || l.contains("以后再说") || l.contains("我知道了") || l == "x") &&
-                (n.clickable || n.compassPath.isNotEmpty())
-        }
-        if (popupClose >= 0 && req.history.lastOrNull()?.title != "关闭干扰弹窗") {
-            val n = req.indexedNodes[popupClose]
-            return AgentDecision(
-                action = AgentActionType.CLICK_NODE,
-                thought = "检测到干扰弹窗「${n.label}」，先关闭以便继续主流程",
-                label = "关闭干扰弹窗",
-                nodeIndex = popupClose,
-                providerUsed = LlmProviderId.DETERMINISTIC_RULES,
-                modelUsed = "deterministic-agent"
-            )
-        }
-
-        // 2. 按目标关键词匹配尚未点击的高分控件
-        val goalHints = listOf("签到", "sign", "京豆", "领取", "去完成", "去逛逛", "浏览", "特价", "福利", "任务", "确认")
-            .filter { kw -> goal.contains(kw) || (goal.contains("签") && kw == "sign") || (goal.contains("豆") && kw == "sign") }
-            .ifEmpty { listOf("签到", "sign", "领取", "去完成") }
-
-        val hitIdx = req.indexedNodes.indexOfFirst { n ->
-            val combined = "${n.text} ${n.desc}".lowercase()
-            val primaryVal = (n.text.ifBlank { n.desc }).lowercase()
-            primaryVal.isNotBlank() &&
-                primaryVal !in clickedValues &&
-                (n.clickable || n.compassPath.isNotEmpty()) &&
-                goalHints.any { combined.contains(it) }
-        }
-        if (hitIdx >= 0) {
-            val n = req.indexedNodes[hitIdx]
-            return AgentDecision(
-                action = AgentActionType.CLICK_NODE,
-                thought = "在当前页面找到与目标匹配的控件「${n.label}」",
-                label = "点击「${n.label.take(12)}」",
-                nodeIndex = hitIdx,
-                providerUsed = LlmProviderId.DETERMINISTIC_RULES,
-                modelUsed = "deterministic-agent"
-            )
-        }
-
-        // 3. 若已执行过有效动作且当前页已无新目标，认为探索完成
-        if (req.history.any { it.ok && it.action in setOf(AgentActionType.CLICK_NODE, AgentActionType.OPEN_URL) }) {
-            return AgentDecision(
-                action = AgentActionType.DONE,
-                thought = "当前页面未再发现待执行的目标控件，可沉淀已走通的操作为离线脚本",
-                label = "离线探索完成",
-                providerUsed = LlmProviderId.DETERMINISTIC_RULES,
-                modelUsed = "deterministic-agent"
-            )
-        }
-
-        // 4. 若提供了深链且还没打开过，优先尝试深链直达
-        val firstLink = obs.deepLinks.firstOrNull { link ->
-            req.history.none { it.action == AgentActionType.OPEN_URL && it.targetUrl == link }
-        }
-        if (!firstLink.isNullOrBlank()) {
-            return AgentDecision(
-                action = AgentActionType.OPEN_URL,
-                thought = "使用抓包得到的深链直达目标页面",
-                label = "直达活动页",
-                url = firstLink,
-                providerUsed = LlmProviderId.DETERMINISTIC_RULES,
-                modelUsed = "deterministic-agent"
-            )
-        }
-
-        // 5. 没找到时轻微上滑一次继续寻找（最多滑 1 次）
-        if (req.history.count { it.action == AgentActionType.SWIPE } < 1) {
-            return AgentDecision(
-                action = AgentActionType.SWIPE,
-                thought = "当前屏未找到目标按钮，上滑一屏继续查找",
-                label = "上滑查找目标",
-                direction = "up",
-                providerUsed = LlmProviderId.DETERMINISTIC_RULES,
-                modelUsed = "deterministic-agent"
-            )
-        }
-
-        return AgentDecision(
-            action = AgentActionType.FAIL,
-            thought = "离线规则未能找到与「${req.goal.take(24)}」匹配的控件，建议接入 Gemini / OpenAI 兼容模型以支持复杂跨页推理",
-            label = "未找到匹配目标",
-            providerUsed = LlmProviderId.DETERMINISTIC_RULES,
-            modelUsed = "deterministic-agent"
         )
     }
 
@@ -436,8 +337,7 @@ object AiDeviceAgentEngine {
         if (resolvedPkg.isNotBlank() && firstAction != AgentActionType.LAUNCH_APP && firstAction != AgentActionType.OPEN_URL) {
             steps += AiStepSpec(
                 type = "kitLaunch",
-                title = "启动并切回 $appLabel",
-                params = pMap("pkg" to resolvedPkg, "waitMs" to 2500)
+                title = "启动并切回 $appLabel"
             )
         }
         steps += AiStepSpec(type = "kitGuard", title = "关闭开屏或干扰弹窗")
@@ -447,11 +347,18 @@ object AiDeviceAgentEngine {
                 AgentActionType.LAUNCH_APP -> {
                     val p = t.targetPkg.ifBlank { resolvedPkg }
                     if (p.isNotBlank()) {
-                        steps += AiStepSpec(
-                            type = "kitLaunch",
-                            title = t.title.ifBlank { "启动应用" },
-                            params = pMap("pkg" to p, "waitMs" to 2500)
-                        )
+                        if (p == resolvedPkg) {
+                            steps += AiStepSpec(
+                                type = "kitLaunch",
+                                title = t.title.ifBlank { "启动应用" }
+                            )
+                        } else {
+                            steps += AiStepSpec(
+                                type = "launchPackage",
+                                title = t.title.ifBlank { "启动应用 $p" },
+                                params = pMap("pkg" to p, "wait" to 2500)
+                            )
+                        }
                     }
                 }
                 AgentActionType.OPEN_URL -> {
@@ -478,28 +385,56 @@ object AiDeviceAgentEngine {
                                 params = pMap("minDwellSec" to 12, "graceSec" to 2)
                             )
                         } else {
-                            // 点击前自动补等待，提升实机抗网络抖动稳定性
-                            steps += AiStepSpec(
-                                type = "kitWaitFor",
-                                title = "等待「${t.selectorValue.take(16)}」出现",
-                                params = pMap(
-                                    "by" to t.selectorBy,
-                                    "match" to "contains",
-                                    "value" to t.selectorValue,
-                                    "timeoutMs" to 8000
-                                )
-                            )
-                            val clickParams = LinkedHashMap<String, JsonPrimitive>()
-                            clickParams["by"] = JsonPrimitive(t.selectorBy)
-                            clickParams["match"] = JsonPrimitive("contains")
-                            clickParams["value"] = JsonPrimitive(t.selectorValue)
-                            if (t.selectorCompass.isNotBlank()) clickParams["compass"] = JsonPrimitive(t.selectorCompass)
+                            val kitBy = when (t.selectorBy) {
+                                "text", "textContains" -> "text"
+                                "desc", "descContains" -> "desc"
+                                else -> null
+                            }
                             val compassTag = if (t.selectorCompass.isNotBlank()) " (${t.selectorCompass})" else ""
-                            steps += AiStepSpec(
-                                type = "kitClick",
-                                title = t.title.ifBlank { "安全点击「${t.selectorValue.take(14)}」$compassTag" },
-                                params = clickParams
-                            )
+                            if (kitBy != null) {
+                                // 点击前自动补等待，提升实机抗网络抖动稳定性
+                                steps += AiStepSpec(
+                                    type = "kitWaitFor",
+                                    title = "等待「${t.selectorValue.take(16)}」出现",
+                                    params = pMap(
+                                        "by" to kitBy,
+                                        "match" to "contains",
+                                        "value" to t.selectorValue,
+                                        "timeoutMs" to 8000
+                                    )
+                                )
+                                val clickParams = LinkedHashMap<String, JsonPrimitive>()
+                                clickParams["by"] = JsonPrimitive(kitBy)
+                                clickParams["match"] = JsonPrimitive("contains")
+                                clickParams["value"] = JsonPrimitive(t.selectorValue)
+                                if (t.selectorCompass.isNotBlank()) clickParams["compass"] = JsonPrimitive(t.selectorCompass)
+                                steps += AiStepSpec(
+                                    type = "kitClick",
+                                    title = t.title.ifBlank { "安全点击「${t.selectorValue.take(14)}」$compassTag" },
+                                    params = clickParams
+                                )
+                            } else {
+                                // id / idMatches / className 等非 text/desc 定位自动使用 waitText + clickNode
+                                steps += AiStepSpec(
+                                    type = "waitText",
+                                    title = "等待「${t.selectorValue.take(16)}」出现",
+                                    params = pMap(
+                                        "by" to t.selectorBy,
+                                        "value" to t.selectorValue,
+                                        "timeout" to 8000
+                                    )
+                                )
+                                val clickParams = LinkedHashMap<String, JsonPrimitive>()
+                                clickParams["by"] = JsonPrimitive(t.selectorBy)
+                                clickParams["value"] = JsonPrimitive(t.selectorValue)
+                                clickParams["timeout"] = JsonPrimitive(4000)
+                                if (t.selectorCompass.isNotBlank()) clickParams["compass"] = JsonPrimitive(t.selectorCompass)
+                                steps += AiStepSpec(
+                                    type = "clickNode",
+                                    title = t.title.ifBlank { "点击「${t.selectorValue.take(14)}」$compassTag" },
+                                    params = clickParams
+                                )
+                            }
                             steps += AiStepSpec(type = "sleep", title = "等待界面响应", params = pMap("ms" to 1200))
                         }
                     } else if (t.clickX != null && t.clickY != null) {
@@ -902,12 +837,48 @@ object AiDeviceAgentEngine {
                 screenNodes = obs.nodes,
                 deepLinks = obs.deepLinks,
                 currentBlocksSummary = AiWorkflowBuilder.summarizeProjectBlocks(current),
-                lastErrorLog = runRes.consoleLog.ifBlank { failReason }.take(1500),
+                projectModulesSummary = AiWorkflowBuilder.summarizeProjectModules(current),
+                diagnosticsSummary = AiWorkflowBuilder.summarizeDiagnostics(current),
+                lastErrorLog = runRes.consoleLog.ifBlank { failReason }.take(3000),
                 provider = provider
             )
-            val plan = generateRepairPlan(repairReq)
+            val plan = try {
+                generateRepairPlan(repairReq)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val errMsg = "第 $round 轮外部模型调用失败，停止自动修复：${e.message ?: e::class.simpleName}"
+                roundLogs += errMsg
+                onProgress("⚠ $errMsg")
+                return AgentRepairLoopOutcome(
+                    succeeded = false,
+                    rounds = round,
+                    finalProject = current,
+                    lastPlan = lastPlan,
+                    summary = errMsg,
+                    roundLogs = roundLogs.toList()
+                )
+            }
             lastPlan = plan
-            val compiled = AiWorkflowBuilder.compileToProject(plan, current, AiGenMode.FIX_CURRENT)
+            if (plan.fallbackFromError.isNotBlank()) {
+                val errMsg = "第 $round 轮外部模型调用失败，停止自动修复：${plan.fallbackFromError}"
+                roundLogs += errMsg
+                onProgress("⚠ $errMsg")
+                return AgentRepairLoopOutcome(
+                    succeeded = false,
+                    rounds = round,
+                    finalProject = current,
+                    lastPlan = plan,
+                    summary = errMsg,
+                    roundLogs = roundLogs.toList()
+                )
+            }
+            val compiled = AiWorkflowBuilder.compileToProject(
+                plan = plan,
+                baseProject = current,
+                mode = AiGenMode.FIX_CURRENT,
+                failedLogHint = runRes.consoleLog.ifBlank { failReason }
+            )
             if (!compiled.accepted) {
                 val guardErr = compiled.errors.joinToString("；")
                 roundLogs += "第 $round 轮修复方案未通过安全护栏：$guardErr"
@@ -982,15 +953,5 @@ object AiDeviceAgentEngine {
             }
         }
         return out
-    }
-
-    private fun extractJsonObjectText(raw: String): String {
-        val trimmed = raw.trim()
-        val fenced = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE).find(trimmed)?.groupValues?.get(1)?.trim()
-        val candidate = fenced ?: trimmed
-        val start = candidate.indexOf('{')
-        val end = candidate.lastIndexOf('}')
-        require(start >= 0 && end > start) { "模型未返回合法的 JSON 决策对象" }
-        return candidate.substring(start, end + 1)
     }
 }

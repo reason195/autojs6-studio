@@ -1,9 +1,7 @@
 package com.autojs6.studio
 
-import com.autojs6.studio.bridge.CallMcpGatewayOptions
 import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpErrorKind
-import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.bridge.McpGatewayResponse
 import com.autojs6.studio.bridge.McpServerId
 import com.autojs6.studio.bridge.ProxyPinBridge
@@ -11,10 +9,7 @@ import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.security.Redaction
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -132,26 +127,6 @@ class ProxyPinFlowTest {
     }
 
     @Test
-    fun `status uses the gateway and current ProxyPin schema`() = runBlocking {
-        val http = HttpClient(CIO)
-        try {
-            val bridge = ProxyPinBridge(http)
-            bridge.configure("http://127.0.0.1:9127/mcp")
-            val status = bridge.getProxyStatus(transport = McpTransport.LOCAL_BRIDGE, devMode = true)
-            assertTrue(status.ok)
-            assertTrue(status.isSynthetic)
-            val payload = status.data.jsonObject
-            assertEquals("true", payload["recording"].toString())
-            assertEquals("true", payload["sslInterception"].toString())
-            assertEquals("9099", payload["proxyPort"].toString())
-            assertEquals("1.0.0", (payload["mcpVersion"] as JsonPrimitive).content)
-            assertFalse(payload.containsKey("sslProxying"), "本地桥接应使用真实 MCP 字段名")
-        } finally {
-            http.close()
-        }
-    }
-
-    @Test
     fun `gateway keeps long detail body when ProxyPin redaction override is used`() {
         val body = buildString {
             append("{\"token\":\"abc123secret\",\"data\":\"")
@@ -197,74 +172,5 @@ class ProxyPinFlowTest {
         val twice = Redaction.redactTrafficPayload(once.redactedPayload)
         assertEquals(0, twice.stats.redactedKeyCount, "二次脱敏不应重复统计敏感键")
         assertEquals(0, twice.stats.maskedPatternCount, "二次脱敏不应重复统计掩码")
-    }
-
-    @Test
-    fun `synthetic gateway covers every proxypin tool and true total`() = runBlocking {
-        val http = HttpClient(CIO)
-        try {
-            val gateway = DualMcpGateway(http)
-            suspend fun call(tool: String, args: JsonObject = JsonObject(emptyMap())) = gateway.call(
-                CallMcpGatewayOptions(
-                    serverId = McpServerId.PROXYPIN,
-                    transport = McpTransport.LOCAL_BRIDGE,
-                    method = "tools/call",
-                    toolName = tool,
-                    args = args,
-                    endpointUrl = "http://127.0.0.1:9127/mcp",
-                    allowLocal = true
-                )
-            )
-
-            // 分页后 total 仍是过滤后的总数，不能变成当前页条数
-            val listed = call("list_flows", buildJsonObject { put("offset", 1); put("limit", 1) })
-            assertTrue(listed.ok)
-            val page = listed.data.jsonObject
-            assertEquals("2", page["total"].toString(), "total 应是过滤后的总数")
-            assertEquals(1, (page["flows"] as JsonArray).size)
-
-            // 未知 id 必须报错，不能静默返回第一条抓包
-            val missing = call("get_flow_detail", buildJsonObject { put("id", "missing") })
-            assertFalse(missing.ok, "未知 flow id 不应返回第一条抓包")
-            assertTrue(missing.errorMessage.orEmpty().contains("未找到抓包"), missing.errorMessage.orEmpty())
-
-            // 合成详情也必须能被 ProxyPinFlow 取出请求体，否则「抓包 → 请求积木」演示仍拿不到正文
-            val detail = call("get_flow_detail", buildJsonObject { put("id", "flow_jr_001") })
-            assertTrue(detail.ok)
-            val body = ProxyPinFlow.requestBody(detail.data)
-            assertTrue(body != null && body.contains("taskId"), "合成详情请求体应可解析: $body")
-
-            // The local bridge must preserve the current mobile ProxyPin schema, so a
-            // project tested offline observes the same fields as a live capture session.
-            val status = call("get_proxy_status")
-            assertTrue(status.ok)
-            val statusPayload = status.data.jsonObject
-            assertEquals("9099", statusPayload["proxyPort"].toString())
-            assertEquals("true", statusPayload["sslInterception"].toString())
-            assertFalse(statusPayload.containsKey("sslProxying"), "不应再输出已废弃字段")
-            assertEquals("1.0.0", (statusPayload["mcpVersion"] as JsonPrimitive).content)
-
-            val sslList = call("get_ssl_proxying_list")
-            assertTrue(sslList.ok)
-            val sslPayload = sslList.data.jsonObject
-            assertEquals("true", sslPayload["sslInterception"].toString())
-            assertTrue(sslPayload["blacklist"]?.jsonObject?.containsKey("domains") == true)
-            assertTrue(sslPayload["whitelist"]?.jsonObject?.containsKey("domains") == true)
-
-            listOf(
-                "list_histories", "search_flows", "get_flow_body", "get_flow_messages",
-                "export_flow_curl"
-            ).forEach { tool ->
-                val args = when (tool) {
-                    "get_flow_body", "export_flow_curl" -> buildJsonObject { put("id", "flow_jr_001") }
-                    "search_flows" -> buildJsonObject { put("keyword", "doTaskReport") }
-                    else -> JsonObject(emptyMap())
-                }
-                val resp = call(tool, args)
-                assertTrue(resp.ok, "$tool 应成功: ${resp.errorMessage}")
-            }
-        } finally {
-            http.close()
-        }
     }
 }

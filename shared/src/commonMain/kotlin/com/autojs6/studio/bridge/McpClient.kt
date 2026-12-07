@@ -874,13 +874,6 @@ class McpClient(
         return JsonObject(merged)
     }
 
-    suspend fun uiDumpText(maxNodes: Int = 120, maxDepth: Int = 20): String =
-        callTool("ui_dump", buildJsonObject {
-            put("format", "text")
-            put("maxNodes", maxNodes)
-            put("maxDepth", maxDepth)
-        }).text
-
     suspend fun uiFind(selector: JsonObject, limit: Int = 20, timeoutMs: Long = 15_000): UiFindResult {
         val r = callTool("ui_find", buildJsonObject {
             put("selector", selector)
@@ -1079,17 +1072,6 @@ class McpClient(
     suspend fun ensureAccessibility(timeoutMs: Long = 15_000): McpToolResult =
         callTool("device_ensure_accessibility", buildJsonObject { }, timeoutMs)
 
-    /** 调用 6.8.x OCR 插件识别当前屏幕文字。 */
-    suspend fun ocrRecognize(engine: String = "auto", timeoutMs: Long = 65_000): String {
-        val safeEngine = engine.trim().takeIf { it in setOf("auto", "mlkit", "paddle", "rapid") } ?: "auto"
-        val toolTimeout = (timeoutMs - 5_000L).coerceIn(5_000L, 300_000L)
-        return callTool("ocr_recognize", buildJsonObject {
-            put("image", "screen")
-            put("engine", safeEngine)
-            put("timeoutMs", toolTimeout)
-        }, timeoutMs).text
-    }
-
     /** 调用 YOLO 插件检测当前屏幕目标，优先返回 structuredContent，兼容纯文本行格式封装为 rawText。 */
     suspend fun yoloDetect(model: String = "models/yolo11n", confidence: Double = 0.25, timeoutMs: Long = 35_000): JsonObject {
         val safeModel = model.trim()
@@ -1100,19 +1082,6 @@ class McpClient(
             put("model", safeModel)
             put("confidence", safeConf)
             put("maxDetections", 20)
-        }, timeoutMs)
-        return r.structuredContent
-            ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
-            ?: buildJsonObject { put("rawText", r.text) }
-    }
-
-    /** 调用 OpenCV 插件在当前屏幕上查找指定颜色。 */
-    suspend fun opencvFindColor(color: String, threshold: Int = 16, timeoutMs: Long = 15_000): JsonObject {
-        val safeColor = color.trim().ifEmpty { throw BridgeException("颜色值不能为空", "INVALID_ARGUMENTS") }
-        val r = callTool("opencv_find_color", buildJsonObject {
-            put("image", "screen")
-            put("color", safeColor)
-            put("threshold", threshold.coerceIn(0, 255))
         }, timeoutMs)
         return r.structuredContent
             ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
@@ -1153,14 +1122,6 @@ class McpClient(
         }
         return DeviceFilesListPage(entries = entries, truncated = truncated)
     }
-
-    /** 列出 AutoJs6 工作区文件/目录（files_list）。 */
-    suspend fun filesList(
-        path: String = "",
-        recursive: Boolean = false,
-        maxEntries: Int = 2000,
-        timeoutMs: Long = 15_000
-    ): List<DeviceScriptEntry> = filesListPage(path, recursive, maxEntries, timeoutMs).entries
 
     /** 写入文本文件到手机 AutoJs6 工作区（files_write；超出单次 Binder 预算时自动分片写入并合并）。 */
     suspend fun filesWrite(path: String, content: String, overwrite: Boolean = true, timeoutMs: Long = 15_000): String {
@@ -1253,27 +1214,6 @@ class McpClient(
             put("captureConsole", true)
             put("timeoutMs", toolTimeout)
         }, timeoutMs).text
-    }
-
-    /** 列出手机侧已注册脚本目录（script_catalog）。 */
-    suspend fun scriptCatalog(query: String = "", timeoutMs: Long = 15_000): List<Pair<String, String>> {
-        val r = callTool("script_catalog", buildJsonObject {
-            val q = query.trim().take(256)
-            if (q.isNotEmpty()) put("query", q)
-            put("limit", 50)
-        }, timeoutMs)
-        val root = r.structuredContent
-            ?: runCatching { json.parseToJsonElement(r.text).jsonObject }.getOrNull()
-            ?: return emptyList()
-        val arr = (root["scripts"] as? JsonArray) ?: (root["items"] as? JsonArray) ?: return emptyList()
-        return arr.mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val name = (o["name"] as? JsonPrimitive)?.contentOrNullSafe()
-                ?: (o["id"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
-            val desc = (o["description"] as? JsonPrimitive)?.contentOrNullSafe()
-                ?: (o["path"] as? JsonPrimitive)?.contentOrNullSafe().orEmpty()
-            if (name.isBlank()) null else name to desc
-        }
     }
 
     /** 读取 MCP 服务端暴露的静态资源列表（resources/list，如 AutoJs6 离线文档目录）。 */

@@ -9,8 +9,6 @@ import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmModelInfo
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.ai.LlmRefineInput
-import com.autojs6.studio.ai.LlmRefineOutput
 import com.autojs6.studio.audit.AuditController
 import com.autojs6.studio.audit.AuditRow
 import com.autojs6.studio.bridge.BridgeException
@@ -19,7 +17,6 @@ import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.bridge.ProxyPinBridge
 import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.security.Redaction
@@ -48,12 +45,6 @@ import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.TemplateActionDef
 import com.autojs6.studio.step.NodeTapStep
-import com.autojs6.studio.runtime.RunControl
-import com.autojs6.studio.runtime.RunEngine
-import com.autojs6.studio.runtime.SimNode
-import com.autojs6.studio.runtime.SimSink
-import com.autojs6.studio.runtime.SimStateView
-import com.autojs6.studio.runtime.TestResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.CoroutineScope
@@ -145,11 +136,7 @@ import kotlinx.serialization.json.put
             proxyPinTestLevel = "run"
             try {
                 proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
-                val tools = proxyPin.listTools(
-                    timeoutMs = 15_000,
-                    transport = effectiveMcpTransport,
-                    devMode = devMode
-                )
+                val tools = proxyPin.listTools(timeoutMs = 15_000)
                 val names = ((tools as? JsonObject)?.get("tools") as? JsonArray)
                     ?.mapNotNull { (it as? JsonObject)?.get("name")?.let { n -> (n as? JsonPrimitive)?.contentOrNull } }
                     .orEmpty()

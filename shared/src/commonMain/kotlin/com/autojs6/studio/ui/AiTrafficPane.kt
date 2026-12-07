@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.sp
 import com.autojs6.studio.ai.AiGenMode
 import com.autojs6.studio.ai.AiStepSpec
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.ui.components.Badge
 import com.autojs6.studio.ui.components.BadgeKind
 import com.autojs6.studio.ui.components.CollapsibleCard
@@ -52,29 +51,27 @@ import com.autojs6.studio.ui.panes.TinyToggle
 /**
  * 零代码 AI 脚本生成 + ProxyPin 全链路抓包工作台：
  *  - 子页 1「🤖 AI 生成脚本」：用自然语言 + 真机控件树（含 compass）+ ProxyPin 深链一键生成整套可运行护栏积木，
- *    支持从零生成、末尾追加与报错自动诊断修复，内置多通道大模型配置（Gemini / OpenAI 兼容 / Ollama / LM Studio / 离线引擎）；
+ *    支持从零生成、末尾追加与报错自动诊断修复，内置多通道大模型配置（Gemini / OpenAI 兼容 / Ollama / LM Studio）；
  *  - 子页 2「🔍 ProxyPin 抓包」：深链抓取、历史会话切换、请求/响应体全文搜索（search_flows）、
  *    HTTPS 解密与黑白名单诊断、任意接口点选详情/重放（replay_flow）/导出脱敏 cURL/生成请求积木。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiTrafficPane(state: StudioState, modifier: Modifier = Modifier) {
-    var activeTab by remember { mutableStateOf("ai") }
-
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SectionTabs(
             tabs = listOf(
-                "ai" to "🤖 AI 一句话生成",
+                "ai" to "🤖 AI 生成与修错",
                 "traffic" to "🔍 ProxyPin 抓包"
             ),
-            selected = activeTab,
-            onSelect = { activeTab = it }
+            selected = state.aiPaneSubTab,
+            onSelect = { state.aiPaneSubTab = it }
         )
 
-        if (activeTab == "ai") {
+        if (state.aiPaneSubTab == "ai") {
             AiWorkflowSubPane(state)
         } else {
             ProxyPinTrafficSubPane(state)
@@ -103,6 +100,35 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 state.aiWorkflowBusy -> Badge("规划中", BadgeKind.RUN)
                 state.aiAgentRunning -> Badge("控机中", BadgeKind.RUN)
                 state.aiWorkflowPlan != null -> Badge("${state.aiWorkflowPlan!!.steps.size} 步", BadgeKind.OK)
+            }
+        }
+
+        // 未配置外部模型时的友好引导条
+        val needsModelKey = when (state.llmProvider) {
+            LlmProviderId.GEMINI -> state.llmConfig.geminiApiKey.isBlank()
+            LlmProviderId.OPENAI_COMPATIBLE -> state.llmConfig.openAiBaseUrl.isBlank() || state.llmConfig.openAiApiKey.isBlank()
+            LlmProviderId.AUTO -> state.llmConfig.geminiApiKey.isBlank() &&
+                (state.llmConfig.openAiBaseUrl.isBlank() || state.llmConfig.openAiApiKey.isBlank())
+            LlmProviderId.OLLAMA, LlmProviderId.LMSTUDIO -> false
+        }
+        if (needsModelKey) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.panelAlt)
+                    .border(1.dp, Palette.warn.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "请先配置外部模型（或改选本机 Ollama / LM Studio），未配置时请点「模型配置」填写。",
+                    fontSize = 10.5.sp,
+                    color = Palette.warn,
+                    modifier = Modifier.weight(1f)
+                )
+                SmallButton("模型配置") { modelConfigOpen = true }
             }
         }
 
@@ -146,13 +172,70 @@ private fun AiWorkflowSubPane(state: StudioState) {
             tabs = AiGenMode.entries.map { it.name to when (it) {
                 AiGenMode.CREATE_FULL -> "全新生成"
                 AiGenMode.APPEND_STEPS -> "追加步骤"
-                AiGenMode.FIX_CURRENT -> "自动修错"
+                AiGenMode.FIX_CURRENT -> "修当前脚本"
             } },
             selected = state.aiWorkflowMode.name,
             onSelect = { name ->
                 AiGenMode.entries.firstOrNull { it.name == name }?.let { state.aiWorkflowMode = it }
             }
         )
+
+        // 「修当前脚本」模式下，直观展示采集到的真实工程、报错日志与静态诊断上下文
+        if (state.aiWorkflowMode == AiGenMode.FIX_CURRENT) {
+            val curSteps = state.repo.current.root.children["body"].orEmpty().size
+            val curModules = state.repo.current.modules.size
+            val activeLogs = state.deviceLog
+            val errLogs = activeLogs.filter {
+                it.level == "error" || it.level == "warn" ||
+                    it.msg.contains("失败") || it.msg.contains("未找到") ||
+                    it.msg.contains("超时") || it.msg.contains("找不到") ||
+                    it.msg.contains("error", ignoreCase = true) ||
+                    it.msg.contains("exception", ignoreCase = true)
+            }
+            val diagCount = state.issues.size
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.panelAlt)
+                    .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    "待修复工程：主流程 $curSteps 步 · 模块 $curModules 个 · 报错日志 ${errLogs.size} 条 · 静态诊断 $diagCount 条",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Palette.text
+                )
+                val latestErr = errLogs.lastOrNull()?.msg?.trim().orEmpty()
+                if (latestErr.isNotBlank()) {
+                    Text(
+                        "最近报错：${latestErr.take(120)}",
+                        fontSize = 10.sp,
+                        color = Palette.warn,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (diagCount > 0) {
+                    val firstDiag = state.issues.first()
+                    val diagDetail = firstDiag.hint.ifBlank { firstDiag.plainReason }
+                    Text(
+                        if (diagDetail.isNotBlank()) "静态诊断：${firstDiag.title} — $diagDetail" else "静态诊断：${firstDiag.title}",
+                        fontSize = 10.sp,
+                        color = Palette.warn,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        "尚未捕获到运行报错；可先到「运行 → 发送到真机」跑一遍再点「🤖 AI 修复」，或直接在下方写明要修的步骤。",
+                        fontSize = 10.sp,
+                        color = Palette.textDim
+                    )
+                }
+            }
+        }
 
         Row(
             Modifier.fillMaxWidth(),
@@ -162,7 +245,11 @@ private fun AiWorkflowSubPane(state: StudioState) {
             InlineField(
                 value = state.aiWorkflowPrompt,
                 onValueChange = { state.aiWorkflowPrompt = it },
-                placeholder = "描述你想让手机做什么，例如：打开京东特价页，点领京豆，逛 15 秒浏览任务并关弹窗",
+                placeholder = when (state.aiWorkflowMode) {
+                    AiGenMode.FIX_CURRENT -> "补充说明哪一步失败或想要怎么修（可留空，默认按报错日志与真机当前控件自动修复）"
+                    AiGenMode.APPEND_STEPS -> "描述要追加到当前流程末尾的下一步操作"
+                    AiGenMode.CREATE_FULL -> "描述具体要操作的 App 页面与步骤，例如：打开京东领京豆，点击去完成并等待倒计时返回"
+                },
                 modifier = Modifier.weight(1f)
             )
             if (state.aiWorkflowPrompt.isNotBlank() && !state.aiWorkflowBusy) {
@@ -170,31 +257,20 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
         }
 
-        // 零门槛场景快捷模板
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            listOf(
-                "每日签到领福利" to "打开当前应用，点击签到或领京豆按钮，自动关闭弹窗并安全结束",
-                "循环浏览任务" to "循环 3 次点击「去完成」，下滑浏览 15 秒等倒计时归零后自动返回",
-                "按当前页点按钮" to "识别当前真机屏幕上的核心任务入口并点击，等待 3 秒后处理弹窗",
-                "修复当前脚本" to "结合最近运行日志与真机当前页面控件，修复找不到节点或执行失败的问题"
-            ).forEach { (chip, preset) ->
-                SmallButton(chip, enabled = !state.aiWorkflowBusy) {
-                    state.aiWorkflowPrompt = preset
-                    if (chip == "修复当前脚本") state.aiWorkflowMode = AiGenMode.FIX_CURRENT
-                }
-            }
-        }
-
-        // 核心主操作区：突出「一键生成 / AI 控机探索」，进阶选项收拢进设置条
+        // 核心主操作区：去掉假大空预设话术，只保留真实可执行的动作与一级模型配置入口
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val primaryLabel = when {
+                state.aiWorkflowBusy && state.aiWorkflowMode == AiGenMode.FIX_CURRENT -> "正在诊断修复…"
+                state.aiWorkflowBusy -> "AI 规划中…"
+                state.aiWorkflowMode == AiGenMode.FIX_CURRENT -> "🔧 诊断并修复当前脚本"
+                state.aiWorkflowMode == AiGenMode.APPEND_STEPS -> "➕ 生成追加步骤"
+                else -> "✨ 生成积木步骤"
+            }
             SmallButton(
-                if (state.aiWorkflowBusy) "AI 规划中…" else "✨ 一键生成脚本",
+                primaryLabel,
                 primary = true,
                 enabled = !state.aiWorkflowBusy && !state.aiAgentRunning
             ) {
@@ -212,7 +288,10 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     state.requestAiDeviceAgentExplore()
                 }
             }
-            SmallButton(if (advancedOptionsOpen) "⚙️ 收起选项" else "⚙️ 更多选项") {
+            SmallButton(if (modelConfigOpen) "🔧 收起模型" else "🔧 模型配置") {
+                modelConfigOpen = !modelConfigOpen
+            }
+            SmallButton(if (advancedOptionsOpen) "⚙️ 收起选项" else "⚙️ 上下文选项") {
                 advancedOptionsOpen = !advancedOptionsOpen
             }
         }
@@ -274,9 +353,6 @@ private fun AiWorkflowSubPane(state: StudioState) {
                             state.requestAiAutoVerifyRepair()
                         }
                     }
-                    SmallButton("🔧 ${if (modelConfigOpen) "收起" else "配置"}大模型") {
-                        modelConfigOpen = !modelConfigOpen
-                    }
                 }
             }
         }
@@ -286,8 +362,8 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 state.aiWorkflowStatus,
                 fontSize = 11.sp,
                 color = when {
+                    state.aiWorkflowStatus.startsWith("⚠") || state.aiWorkflowStatus.contains("失败") || state.aiWorkflowStatus.contains("拦截") -> Palette.warn
                     state.aiWorkflowStatus.startsWith("✓") -> Palette.ok
-                    state.aiWorkflowStatus.contains("失败") || state.aiWorkflowStatus.contains("拦截") -> Palette.warn
                     else -> Palette.info
                 }
             )
@@ -460,19 +536,39 @@ private fun AiWorkflowSubPane(state: StudioState) {
     val plan = state.aiWorkflowPlan
     if (plan == null && !state.aiWorkflowBusy && !state.aiAgentRunning) {
         Text(
-            "💡 提示：输入需求后点「✨ 一键生成脚本」，步骤会以通俗人话清单显示在这里，审阅无误后再写入画布。",
+            "💡 提示：输入具体需求或切换到「修当前脚本」后点击主按钮，生成的步骤清单会显示在这里，审阅无误后再写入画布。",
             fontSize = 11.sp,
             color = Palette.textDim,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
     }
     plan?.let { p ->
-        StudioCard(accentBorder = Palette.ok.copy(alpha = 0.45f)) {
+        val isFallbackDraft = p.fallbackFromError.isNotBlank()
+        val isFixPlan = state.aiWorkflowPlanMode == AiGenMode.FIX_CURRENT
+        StudioCard(accentBorder = if (isFallbackDraft) Palette.warn.copy(alpha = 0.6f) else Palette.ok.copy(alpha = 0.45f)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("📋 ${p.projectName}", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text, modifier = Modifier.weight(1f))
-                Badge(p.providerUsed.label.substringBefore("（"), BadgeKind.OK)
+                Text(
+                    if (isFixPlan) "🔧 修复方案 · ${p.projectName}" else "📋 ${p.projectName}",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Palette.text,
+                    modifier = Modifier.weight(1f)
+                )
+                Badge(
+                    if (isFallbackDraft) "离线兜底" else p.providerUsed.label.substringBefore("（"),
+                    if (isFallbackDraft) BadgeKind.WARN else BadgeKind.OK
+                )
             }
             Text(p.summary, fontSize = 11.5.sp, color = Palette.textDim)
+            if (isFixPlan) {
+                val oldCount = state.repo.current.root.children["body"].orEmpty().size
+                val modCount = state.repo.current.modules.size
+                Text(
+                    "改动预览：主流程 $oldCount 步 → 修复后 ${p.steps.size} 步（自动保留 $modCount 个模块与安全护栏）",
+                    fontSize = 10.5.sp,
+                    color = Palette.info
+                )
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 p.steps.forEachIndexed { idx, step ->
@@ -499,20 +595,26 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SmallButton("✅ 写入画布并去试跑", primary = true) {
-                    state.applyAiWorkflowPlan(replaceCurrent = true)
-                }
-                SmallButton("➕ 追加到当前流程") {
-                    state.applyAiWorkflowPlan(replaceCurrent = false)
+                if (isFixPlan) {
+                    SmallButton("✅ 应用修复（保留模块）并去试跑", primary = true) {
+                        state.applyAiWorkflowPlan(AiGenMode.FIX_CURRENT)
+                    }
+                } else {
+                    SmallButton("✅ 替换画布并去试跑", primary = true) {
+                        state.applyAiWorkflowPlan(AiGenMode.CREATE_FULL)
+                    }
+                    SmallButton("➕ 追加到当前流程") {
+                        state.applyAiWorkflowPlan(AiGenMode.APPEND_STEPS)
+                    }
                 }
             }
         }
     }
 
-    // 3. 大模型通道与密钥配置（折叠，支持 Gemini / OpenAI 兼容 / Ollama / LM Studio / 离线引擎）
+    // 3. 大模型通道与密钥配置（折叠，支持 Gemini / OpenAI 兼容 / Ollama / LM Studio）
     CollapsibleCard(
         title = "大模型引擎配置",
-        subtitle = "当前：${state.llmProvider.label}（不配置 Key 也能离线生成）",
+        subtitle = "当前：${state.llmProvider.label}（请先配置外部模型，未配置时点此展开填写）",
         expanded = modelConfigOpen,
         onToggle = { modelConfigOpen = !modelConfigOpen }
     ) {
@@ -636,8 +738,31 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 }
                 ModelChipsRow(state, LlmProviderId.LMSTUDIO)
             }
-            LlmProviderId.DETERMINISTIC_RULES -> {
-                Text("当前使用离线确定性规则引擎，无需联网与 API Key，可直接生成带安全护栏的完整积木流程。", fontSize = 11.sp, color = Palette.textDim)
+        }
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SmallButton(
+                if (state.llmTestBusy) "测试中…" else "🔌 测试模型连通",
+                primary = true,
+                enabled = !state.llmTestBusy
+            ) {
+                state.testLlmConnection(state.llmProvider)
+            }
+            if (state.llmTestStatus.isNotBlank()) {
+                Text(
+                    state.llmTestStatus,
+                    fontSize = 10.5.sp,
+                    color = when {
+                        state.llmTestStatus.startsWith("✓") -> Palette.ok
+                        state.llmTestStatus.startsWith("⚠") -> Palette.warn
+                        else -> Palette.info
+                    },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -909,7 +1034,6 @@ private fun ModelChipsRow(state: StudioState, pid: LlmProviderId) {
 @Composable
 private fun ProxyPinTrafficSubPane(state: StudioState) {
     var apiCardOpen by remember { mutableStateOf(true) }
-    var advancedOpen by remember { mutableStateOf(false) }
     var onlyCustomScheme by remember { mutableStateOf(false) }
 
     val allLinks = state.stepDeepLinks
@@ -1089,17 +1213,11 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SmallButton("拉取并脱敏流量", primary = true, enabled = !state.aiBusy) {
-                state.fetchProxyPinTraffic()
-            }
-            SmallButton("自动解析接口", enabled = !state.aiBusy) {
+            SmallButton("拉取并解析接口", primary = true, enabled = !state.aiBusy) {
                 state.autoAnalyzeProxyPin()
             }
             SmallButton("历史会话", enabled = !state.proxyPinActionBusy) {
                 state.loadProxyPinHistories()
-            }
-            SmallButton("采集设备状态", enabled = !state.aiBusy) {
-                state.fetchAutoJsDeviceState()
             }
         }
 
@@ -1123,20 +1241,11 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
             }
         }
 
-        state.lastAutoJsStateReport?.let { devRep ->
-            val synTag = if (state.lastAutoJsIsSynthetic) "【合成】" else ""
-            Text(
-                "${synTag}AutoJs6 状态已就绪（脱敏 ${devRep.stats.redactedKeyCount} 键 / 掩码 ${devRep.stats.maskedPatternCount} 处）",
-                fontSize = 11.sp,
-                color = if (state.lastAutoJsIsSynthetic) Palette.warn else Palette.ok
-            )
-        }
         state.lastTrafficReport?.let { rep ->
-            val synTag = if (state.lastTrafficIsSynthetic) "【合成】" else ""
             Text(
-                "${synTag}ProxyPin 流量已就绪（脱敏 ${rep.stats.redactedKeyCount} 键 / 掩码 ${rep.stats.maskedPatternCount} 处）",
+                "ProxyPin 流量已就绪（脱敏 ${rep.stats.redactedKeyCount} 键 / 掩码 ${rep.stats.maskedPatternCount} 处）",
                 fontSize = 11.sp,
-                color = if (state.lastTrafficIsSynthetic) Palette.warn else Palette.ok
+                color = Palette.ok
             )
         }
         if (state.trafficStatus.isNotBlank()) {
@@ -1159,7 +1268,7 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
         // 可点选的抓包条目列表（支持合并同名接口、方法/关键词即时筛选与静态噪音过滤）
         if (state.trafficFlows.isEmpty()) {
             Text(
-                "点击「拉取并脱敏流量」或「自动解析接口」，即可自动去重埋点、筛选关键业务接口并生成请求积木。",
+                "点击「拉取并解析接口」，即可自动去重埋点、筛选关键业务接口并生成请求积木。",
                 fontSize = 11.sp,
                 color = Palette.textDim
             )
@@ -1350,31 +1459,6 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
                     state.exportSelectedFlowCurl()
                 }
             }
-        }
-    }
-
-    CollapsibleCard(
-        title = "高级采集设置",
-        subtitle = "传输协议与开发者调测",
-        expanded = advancedOpen,
-        onToggle = { advancedOpen = !advancedOpen }
-    ) {
-        val visibleTransports = if (state.devMode) {
-            McpTransport.entries
-        } else {
-            listOf(McpTransport.HTTP_JSONRPC)
-        }
-        if (visibleTransports.size > 1) {
-            SectionTabs(
-                tabs = visibleTransports.map { it.name to it.label },
-                selected = state.mcpTransport.name,
-                onSelect = { name ->
-                    McpTransport.entries.firstOrNull { it.name == name }?.let { state.updateMcpTransport(it) }
-                }
-            )
-        }
-        TinyToggle("开启开发者合成调测模式", state.devMode) {
-            state.toggleDevMode(it)
         }
     }
 }

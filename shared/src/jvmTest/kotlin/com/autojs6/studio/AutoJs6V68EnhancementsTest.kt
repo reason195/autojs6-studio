@@ -12,7 +12,6 @@ import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.runtime.Runner
 import com.autojs6.studio.ui.filterDeviceJsScripts
 import com.autojs6.studio.ui.formatDeviceDocContent
 import com.autojs6.studio.ui.formatExplainSelectorResult
@@ -95,7 +94,7 @@ class AutoJs6V68EnhancementsTest {
     }
 
     @Test
-    fun `new 6_8 blocks run cleanly in Rhino simulator`() {
+    fun `new 6_8 blocks generate syntactically valid JS`() {
         val proj = Samples.emptyProject("v68").copy(
             root = Project.rootBlock().copy(
                 children = mapOf(
@@ -119,8 +118,15 @@ class AutoJs6V68EnhancementsTest {
                 )
             )
         )
-        val res = Runner.run(proj)
-        assertEquals("finished", res.status, "6.8+ 新积木在模拟器应无异常跑完: ${res.error}")
+        val code = CodeGen.code(proj, markers = false)
+        assertTrue(code.contains("pangu.spacingText"), code)
+        assertTrue(code.contains("ocr.mode(\"paddle\")"), code)
+        assertTrue(code.contains("images.findColor"), code)
+        assertTrue(code.contains("images.findMultiColors"), code)
+        assertTrue(code.contains("barcode.detect"), code)
+        assertTrue(code.contains("yolo.load("), code)
+        assertTrue(code.contains(".detect("), code)
+        JsSyntaxTestHelper.assertParses(code, "v68_blocks.js")
     }
 
     @Test
@@ -230,8 +236,7 @@ class AutoJs6V68EnhancementsTest {
         assertTrue(!secCode.contains("exit();"), "ocrSelect engine 参数不得注入任意 JS: $secCode")
         assertTrue(!secCode.contains("images.recycle"), "yoloDetect 不得回收 captureScreen 复用对象: $secCode")
         assertTrue(!secCode.contains("confidence: NaN"), "yoloDetect 置信度不得输出 NaN: $secCode")
-        val simRes = Runner.run(secProj)
-        assertEquals("finished", simRes.status, "安全加固与 compass 模拟桩应无异常跑完: ${simRes.error}")
+        JsSyntaxTestHelper.assertParses(secCode, "sec_p0.js")
 
         // P0-7 & P0-8: const 检查不误报箭头函数、覆盖 for(const i) 与 +=；缺少 yolo 条目时告警
         val devNoYolo = DeviceInfo(

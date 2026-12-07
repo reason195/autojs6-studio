@@ -93,13 +93,6 @@ data class StudioModule(
 )
 
 @Serializable
-data class TestCase(
-    val id: String,
-    val name: String,
-    val code: String
-)
-
-@Serializable
 data class DeviceEntry(
     val url: String,
     val name: String = ""
@@ -118,7 +111,6 @@ data class Project(
     val name: String = "未命名项目",
     val root: Block = rootBlock(),
     val modules: List<StudioModule> = emptyList(),
-    val tests: List<TestCase> = emptyList(),
     val bridge: BridgeSettings = BridgeSettings(),
     @SerialName("createdAt") val createdAt: Long = 0L,
     /**

@@ -3,7 +3,6 @@ package com.autojs6.studio.ui
 import com.autojs6.studio.ai.AiGenMode
 import com.autojs6.studio.ai.AiWorkflowBuilder
 import com.autojs6.studio.ai.AiWorkflowRequest
-import com.autojs6.studio.bridge.McpTransport
 import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.ParamValue
@@ -46,8 +45,8 @@ fun StudioState.requestAiWorkflowGenerate(
         aiWorkflowStatus = "正在汇总真机画面与抓包上下文…"
         try {
             var nodes = stepAllBoundsNodes.ifEmpty { stepLayoutNodes }
-            var pkg = stepTargetPkg.ifBlank { autoPkg }
-            var appName = stepTargetApp.ifBlank { autoPkgLabel }
+            var pkg = stepTargetPkg
+            var appName = stepTargetApp
 
             // 勾选了读取真机画面时，尝试实时抓取一次最新前台窗口与控件树（失败容错不阻断生成）
             if (aiIncludeScreenContext && bridgeUrl.isNotBlank()) {
@@ -76,11 +75,37 @@ fun StudioState.requestAiWorkflowGenerate(
                 pkg = boot?.params?.get("pkg")?.asText().orEmpty()
             }
 
-            // 汇总最近运行/真机日志中的异常或未命中线索（供「自动诊断修复」模式使用）
-            val errLogs = (deviceLog + runLogs)
-                .filter { it.level == "error" || it.level == "warn" || it.msg.contains("失败") || it.msg.contains("未找到") || it.msg.contains("超时") }
-                .takeLast(8)
-                .joinToString("\n") { "[${it.level}] ${it.msg}" }
+            // 汇总最近真机日志中的完整上下文与报错（修错模式额外补拉一次真机控制台尾行）
+            val activeLogs = deviceLog
+            val errEntries = activeLogs.filter { entry ->
+                entry.level == "error" || entry.level == "warn" ||
+                    entry.msg.contains("失败") || entry.msg.contains("未找到") ||
+                    entry.msg.contains("超时") || entry.msg.contains("找不到") ||
+                    entry.msg.contains("异常") || entry.msg.contains("error", ignoreCase = true) ||
+                    entry.msg.contains("exception", ignoreCase = true) ||
+                    entry.msg.contains("timeout", ignoreCase = true)
+            }.takeLast(12)
+            val recentTail = activeLogs.takeLast(25)
+            val liveConsoleTail = if (mode == AiGenMode.FIX_CURRENT && bridgeUrl.isNotBlank()) {
+                runSuspendCatching {
+                    withContext(Dispatchers.Default) { bridge.consoleTail(40) }
+                }.getOrDefault("").trim()
+            } else ""
+            val errLogs = buildString {
+                if (errEntries.isNotEmpty()) {
+                    appendLine("【报错与警告摘要】")
+                    errEntries.forEach { appendLine("[${it.level}] ${it.msg}") }
+                }
+                if (recentTail.isNotEmpty()) {
+                    appendLine("【最近执行日志（最后 ${recentTail.size} 条）】")
+                    recentTail.forEach { appendLine("[${it.level}] ${it.msg}") }
+                }
+                if (liveConsoleTail.isNotBlank()) {
+                    appendLine("【真机控制台尾行】")
+                    append(liveConsoleTail.takeLast(1200))
+                }
+            }.trim()
+            aiLastFixErrorLog = errLogs
 
             val req = AiWorkflowRequest(
                 prompt = prompt,
@@ -91,6 +116,8 @@ fun StudioState.requestAiWorkflowGenerate(
                 deepLinks = if (aiIncludeTrafficContext) stepDeepLinks else emptyList(),
                 trafficEndpoints = if (aiIncludeTrafficContext) trafficEndpoints else emptyList(),
                 currentBlocksSummary = AiWorkflowBuilder.summarizeProjectBlocks(repo.current),
+                projectModulesSummary = AiWorkflowBuilder.summarizeProjectModules(repo.current),
+                diagnosticsSummary = AiWorkflowBuilder.summarizeDiagnostics(repo.current),
                 lastErrorLog = if (mode == AiGenMode.FIX_CURRENT) errLogs else "",
                 provider = llmProvider
             )
@@ -147,38 +174,92 @@ fun StudioState.cancelAiWorkflowCloudSend() {
 }
 
 private suspend fun StudioState.executeAiWorkflowGenerate(req: AiWorkflowRequest) {
-    aiWorkflowStatus = "正在由 ${llmProvider.label} 规划可视化积木流程…"
-    val plan = withContext(Dispatchers.Default) {
-        llmClient.generateWorkflow(req, llmConfig)
+    aiWorkflowStatus = if (req.mode == AiGenMode.FIX_CURRENT) {
+        "正在由 ${llmProvider.label} 诊断当前工程报错并生成修复方案…"
+    } else {
+        "正在由 ${llmProvider.label} 规划可视化积木流程…"
+    }
+    val plan = try {
+        withContext(Dispatchers.Default) {
+            llmClient.generateWorkflow(req, llmConfig)
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        aiWorkflowPlan = null
+        val errMsg = safeErrorMessage(e)
+        aiWorkflowStatus = "⚠ 外部模型调用失败：$errMsg。请展开「模型配置」检查地址/Key 并点「测试连通」后重试。"
+        toast("外部模型调用失败")
+        return
     }
     aiWorkflowPlan = plan
-    aiWorkflowStatus = "✓ ${plan.routingNote}（共 ${plan.steps.size} 步，点下方一键写入画布）"
-    toast("AI 流程已生成：${plan.steps.size} 步")
+    aiWorkflowPlanMode = req.mode
+    aiWorkflowStatus = "✓ ${plan.routingNote}（共 ${plan.steps.size} 步，审阅后写入画布）"
+    toast(if (req.mode == AiGenMode.FIX_CURRENT) "AI 修复方案已生成（${plan.steps.size} 步）" else "AI 流程已生成：${plan.steps.size} 步")
 }
 
 /** 将 AI 生成的蓝图经安全护栏编译写入画布，并自动跳转到运行页供试跑。 */
 fun StudioState.applyAiWorkflowPlan(replaceCurrent: Boolean) {
-    val plan = aiWorkflowPlan ?: return
     val mode = if (replaceCurrent) AiGenMode.CREATE_FULL else AiGenMode.APPEND_STEPS
-    val res = AiWorkflowBuilder.compileToProject(plan, repo.current, mode)
+    applyAiWorkflowPlan(mode)
+}
+
+/** 按明确模式（全新替换 / 末尾追加 / 修复当前工程并保留模块）将 AI 蓝图写入画布。 */
+fun StudioState.applyAiWorkflowPlan(mode: AiGenMode) {
+    val plan = aiWorkflowPlan ?: return
+    val res = AiWorkflowBuilder.compileToProject(
+        plan = plan,
+        baseProject = repo.current,
+        mode = mode,
+        failedLogHint = aiLastFixErrorLog
+    )
     if (!res.accepted) {
-        aiWorkflowStatus = "护栏拦截：${res.errors.joinToString("；")}"
+        aiWorkflowStatus = "⚠ 护栏拦截：${res.errors.joinToString("；")}"
         toast(aiWorkflowStatus)
         return
     }
-    repo.snapshot(if (replaceCurrent) "AI 生成整套脚本" else "AI 追加步骤")
+    val snapLabel = when (mode) {
+        AiGenMode.CREATE_FULL -> "AI 生成整套脚本"
+        AiGenMode.APPEND_STEPS -> "AI 追加步骤"
+        AiGenMode.FIX_CURRENT -> "AI 自动修复当前脚本"
+    }
+    repo.snapshot(snapLabel)
     repo.setProjectDirect(res.project)
     refreshAll()
     val warnSuffix = if (res.warnings.isNotEmpty()) "（提示：${res.warnings.first()}）" else ""
-    aiWorkflowStatus = "✓ 已写入画布（${res.addedCount} 个积木）$warnSuffix，可直接点「▶ 运行」试跑"
-    toast("已写入画布，点「▶ 运行」即可试跑")
+    aiWorkflowStatus = when (mode) {
+        AiGenMode.FIX_CURRENT ->
+            "✓ 已应用修复（主流程 ${res.addedCount} 步，已保留 ${res.project.modules.size} 个模块）$warnSuffix，可直接点「▶ 运行」复测"
+        else ->
+            "✓ 已写入画布（${res.addedCount} 个积木）$warnSuffix，可直接点「▶ 运行」试跑"
+    }
+    toast(if (mode == AiGenMode.FIX_CURRENT) "修复已应用，点「▶ 运行」复测" else "已写入画布，点「▶ 运行」即可试跑")
     showPane(Pane.RUN)
 }
 
 /** 一键把当前运行/真机报错交由 AI 诊断并生成修复方案。 */
 fun StudioState.openAiFixCurrentProject() {
+    val activeLogs = deviceLog
+    val firstErr = activeLogs.lastOrNull { entry ->
+        entry.level == "error" || entry.level == "warn" ||
+            entry.msg.contains("失败") || entry.msg.contains("未找到") ||
+            entry.msg.contains("超时") || entry.msg.contains("找不到") ||
+            entry.msg.contains("error", ignoreCase = true) ||
+            entry.msg.contains("exception", ignoreCase = true)
+    }?.msg?.trim().orEmpty()
+    val firstDiag = com.autojs6.studio.diagnose.Diagnose.scan(repo.current).firstOrNull()?.let {
+        val hintText = it.hint.ifBlank { it.plainReason }
+        if (hintText.isNotBlank()) "${it.title}：$hintText" else it.title
+    }.orEmpty()
+    val clue = firstErr.ifBlank { firstDiag }
+
+    aiPaneSubTab = "ai"
     aiWorkflowMode = AiGenMode.FIX_CURRENT
-    aiWorkflowPrompt = "结合当前工程积木、最近运行日志与真机当前页面控件，修复找不到节点或执行失败的问题，并补齐防弹窗/防跳出护栏"
+    aiWorkflowPrompt = if (clue.isNotBlank()) {
+        "修复当前脚本报错「${clue.take(120)}」，保留原有正常步骤和模块，结合真机当前页面控件修正失败节点"
+    } else {
+        "检查当前工程积木与真机当前页面控件，修复找不到节点或执行失败的步骤并保留原有模块"
+    }
     showPane(Pane.AI)
     mobileSheet = MobileSheet.PANE
     requestAiWorkflowGenerate(aiWorkflowPrompt, AiGenMode.FIX_CURRENT)
@@ -186,12 +267,8 @@ fun StudioState.openAiFixCurrentProject() {
 
 // ---- ProxyPin 1.4+ 全链路 MCP 深度能力 ----
 
-private fun StudioState.ensureProxyPinConfigured(): McpTransport {
-    val tr = effectiveMcpTransport
-    if (tr == McpTransport.HTTP_JSONRPC) {
-        proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
-    }
-    return tr
+private fun StudioState.ensureProxyPinConfigured() {
+    proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
 }
 
 /** 读取 ProxyPin 已保存的历史抓包会话列表（`list_histories`）。 */
@@ -201,9 +278,9 @@ fun StudioState.loadProxyPinHistories() {
         proxyPinActionBusy = true
         trafficStatus = "正在读取 ProxyPin 历史抓包会话…"
         try {
-            val tr = ensureProxyPinConfigured()
+            ensureProxyPinConfigured()
             val resp = withContext(Dispatchers.Default) {
-                proxyPin.listHistories(transport = tr, devMode = devMode)
+                proxyPin.listHistories()
             }
             if (!resp.ok) {
                 trafficStatus = "读取历史会话失败：${resp.errorMessage}"
@@ -245,15 +322,13 @@ fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQ
         proxyPinActionBusy = true
         trafficStatus = "正在 ProxyPin 请求/响应体全文搜索「$kw」…"
         try {
-            val tr = ensureProxyPinConfigured()
+            ensureProxyPinConfigured()
             val resp = withContext(Dispatchers.Default) {
                 proxyPin.searchFlows(
                     keyword = kw,
                     side = side,
                     limit = 30,
-                    historyId = selectedProxyPinHistoryId,
-                    transport = tr,
-                    devMode = devMode
+                    historyId = selectedProxyPinHistoryId
                 )
             }
             if (!resp.ok) {
@@ -261,7 +336,6 @@ fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQ
                 return@launch
             }
             lastTrafficReport = resp.redactionReport
-            lastTrafficIsSynthetic = resp.isSynthetic
             val flowsArr = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
             val parsed = parseTrafficFlowsArray(flowsArr)
             trafficFlows = parsed
@@ -287,9 +361,9 @@ fun StudioState.inspectTrafficFlow(flow: TrafficFlow) {
         proxyPinActionBusy = true
         selectedTrafficDetailText = "正在读取 ${flow.method} ${flow.path} 详情…"
         try {
-            val tr = ensureProxyPinConfigured()
+            ensureProxyPinConfigured()
             val detail = withContext(Dispatchers.Default) {
-                proxyPin.getFlowDetail(flow.flowId, historyId = selectedProxyPinHistoryId, transport = tr, devMode = devMode)
+                proxyPin.getFlowDetail(flow.flowId, historyId = selectedProxyPinHistoryId)
             }
             if (!detail.ok) {
                 selectedTrafficDetailText = "读取详情失败：${detail.errorMessage}"
@@ -357,9 +431,9 @@ fun StudioState.replaySelectedTrafficFlow() {
         proxyPinActionBusy = true
         trafficStatus = "正在重放 ${flow.method} ${flow.path} …"
         try {
-            val tr = ensureProxyPinConfigured()
+            ensureProxyPinConfigured()
             val resp = withContext(Dispatchers.Default) {
-                proxyPin.replayFlow(flow.flowId, historyId = selectedProxyPinHistoryId, transport = tr, devMode = devMode)
+                proxyPin.replayFlow(flow.flowId, historyId = selectedProxyPinHistoryId)
             }
             if (!resp.ok) {
                 trafficStatus = "重放失败：${resp.errorMessage}"
@@ -395,9 +469,9 @@ fun StudioState.exportSelectedFlowCurl() {
     scope.launch {
         proxyPinActionBusy = true
         try {
-            val tr = ensureProxyPinConfigured()
+            ensureProxyPinConfigured()
             val resp = withContext(Dispatchers.Default) {
-                proxyPin.exportFlowCurl(flow.flowId, historyId = selectedProxyPinHistoryId, transport = tr, devMode = devMode)
+                proxyPin.exportFlowCurl(flow.flowId, historyId = selectedProxyPinHistoryId)
             }
             if (!resp.ok) {
                 trafficStatus = "导出 cURL 失败：${resp.errorMessage}"
@@ -426,9 +500,9 @@ fun StudioState.diagnoseProxyPinSsl() {
         proxyPinActionBusy = true
         proxyPinSslDiagnosis = "正在检查 ProxyPin HTTPS 解密与黑白名单配置…"
         try {
-            val tr = ensureProxyPinConfigured()
+            ensureProxyPinConfigured()
             val resp = withContext(Dispatchers.Default) {
-                proxyPin.getSslProxyingList(transport = tr, devMode = devMode)
+                proxyPin.getSslProxyingList()
             }
             proxyPinSslDiagnosis = if (!resp.ok) {
                 "诊断失败：${resp.errorMessage}"

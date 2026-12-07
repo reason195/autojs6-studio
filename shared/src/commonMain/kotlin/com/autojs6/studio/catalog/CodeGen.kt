@@ -52,7 +52,7 @@ object CodeGen {
      * its own `{ }` scope. The first stays unwrapped, so single-use output is unchanged and the
      * legacy parity fixtures still match.
      */
-    private val fixedNameTypes = setOf("dumpUi", "jdSign", "jdOpenPanel", "jdTaskLoop", "jdFinishGuard")
+    private val fixedNameTypes = setOf("dumpUi")
 
     /**
      * 顶层语句级 `let <name>`（列 0，无前置空格）；子积木经 c.body() 缩进，
