@@ -284,7 +284,10 @@ fun SectionTabs(
                 modifier = (if (fill && !scrollable) Modifier.weight(1f) else Modifier)
                     .height(30.dp),
                 shape = RoundedCornerShape(7.dp),
-                color = if (active) Palette.card else Color.Transparent,
+                color = androidx.compose.animation.animateColorAsState(
+                    if (active) Palette.card else Color.Transparent,
+                    androidx.compose.animation.core.tween(180), label = "tab"
+                ).value,
                 shadowElevation = if (active) 1.5.dp else 0.dp,
                 border = if (active) BorderStroke(0.5.dp, Palette.borderSoft) else null
             ) {
@@ -318,7 +321,7 @@ fun SectionTabs(
                         ) {
                             Text(
                                 if (count > 99) "99+" else count.toString(),
-                                fontSize = 9.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )

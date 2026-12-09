@@ -11,6 +11,8 @@ import androidx.compose.ui.window.rememberWindowState
 import com.autojs6.studio.model.DesktopProjectStorage
 import com.autojs6.studio.platform.Platform
 import com.autojs6.studio.ui.DesktopStyle
+import com.autojs6.studio.ui.DesktopDarkStyle
+import com.autojs6.studio.ui.resolveDark
 import com.autojs6.studio.ui.StudioApp
 import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.StudioTheme
@@ -189,7 +191,7 @@ fun main() = application {
         state = windowState
     ) {
         window.minimumSize = java.awt.Dimension(1024, 680)
-        StudioTheme(style = DesktopStyle) {
+        StudioTheme(style = if (state.themeMode.resolveDark()) DesktopDarkStyle else DesktopStyle) {
             StudioApp(state)
         }
     }

@@ -1,73 +1,22 @@
 package com.autojs6.studio.ui
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.autojs6.studio.ai.BlockPatch
-import com.autojs6.studio.ai.BlockPatchOp
-import com.autojs6.studio.ai.LlmClient
-import com.autojs6.studio.ai.LlmConfig
-import com.autojs6.studio.ai.LlmModelInfo
-import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.audit.AuditController
-import com.autojs6.studio.audit.AuditRow
 import com.autojs6.studio.bridge.BRIDGE_SAFE_CHUNK_BYTES
 import com.autojs6.studio.bridge.BridgeException
-import com.autojs6.studio.bridge.CallMcpGatewayOptions
-import com.autojs6.studio.bridge.DeviceInfo
-import com.autojs6.studio.bridge.DualMcpGateway
-import com.autojs6.studio.bridge.McpClient
-import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.ProxyPinBridge
-import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.bridge.estimateJsonStringBytes
-import com.autojs6.studio.security.Redaction
-import com.autojs6.studio.security.RedactionReport
-import com.autojs6.studio.security.UrlSecurity
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.diagnose.Diagnose
-import com.autojs6.studio.diagnose.Issue
-import com.autojs6.studio.model.ParamValue
-import com.autojs6.studio.model.Block
-import com.autojs6.studio.model.Project
-import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.store.ProjectRepo
-import com.autojs6.studio.model.Samples
-import com.autojs6.studio.picker.PickKind
-import com.autojs6.studio.picker.PickTarget
-import com.autojs6.studio.picker.PickerController
-import com.autojs6.studio.picker.PickerState
-import com.autojs6.studio.platform.Platform
 import com.autojs6.studio.platform.nowMillis
-import com.autojs6.studio.recorder.RecorderController
-import com.autojs6.studio.recorder.RecorderState
-import com.autojs6.studio.runtime.LogEntry
 import com.autojs6.studio.runtime.RunResult
-import com.autojs6.studio.step.StepEntry
-import com.autojs6.studio.step.StepTemplates
-import com.autojs6.studio.step.TemplateActionDef
-import com.autojs6.studio.step.NodeTapStep
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.HttpClientEngineFactory
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.put
 
     // ---- run (真机运行) ------------------------------------------------------
     fun StudioState.run() {
@@ -119,6 +68,13 @@ import kotlinx.serialization.json.put
         return if (isBizToolError) DeviceBridgeFailureKind.BIZ_TOOL_ERROR else DeviceBridgeFailureKind.DISCONNECTED
     }
 
+    private suspend fun StudioState.pullTailBaseline(seen: MutableSet<String>) {
+        val tail = bridge.consoleTail(120)
+        val obj = Json.parseToJsonElement(tail) as? kotlinx.serialization.json.JsonObject ?: return
+        val entries = (obj["entries"] ?: obj["lines"]) as? kotlinx.serialization.json.JsonArray ?: return
+        entries.forEach { seen.add(it.toString()) }
+    }
+
     internal fun StudioState.runOnDevice() {
         running = true
         val script = CodeGen.code(repo.current)
@@ -136,19 +92,31 @@ import kotlinx.serialization.json.put
                     appendDevice("sys", "正在发送脚本到真机执行…")
                 }
                 val name = (repo.current.name.ifBlank { "a6studio" }) + "_" + nowMillis()
-                val r = bridge.runScript(script, name)
-                appendDevice("sys", "真机返回：${r.take(800)}")
-                val tail = bridge.consoleTail(120)
-                val obj = runCatching { Json.parseToJsonElement(tail) as? kotlinx.serialization.json.JsonObject }.getOrNull()
-                val entries = (obj?.get("entries") ?: obj?.get("lines")) as? kotlinx.serialization.json.JsonArray
-                entries?.forEach { el ->
-                    val o = el as? kotlinx.serialization.json.JsonObject
-                    val level = (o?.get("level") as? JsonPrimitive)?.contentOrNull ?: "info"
-                    val msg = (o?.get("message") as? JsonPrimitive)?.contentOrNull
-                        ?: (o?.get("msg") as? JsonPrimitive)?.contentOrNull
-                        ?: el.toString()
-                    appendDevice(level, msg)
+                // C4：运行期间每 2.5 秒增量拉取真机日志（按原始条目去重），结束后再补一次。
+                val seen = LinkedHashSet<String>()
+                suspend fun pullTail() {
+                    val tail = runCatching { bridge.consoleTail(120) }.getOrDefault("")
+                    val obj = runCatching { Json.parseToJsonElement(tail) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+                    val entries = (obj?.get("entries") ?: obj?.get("lines")) as? kotlinx.serialization.json.JsonArray
+                    entries?.forEach { el ->
+                        if (!seen.add(el.toString())) return@forEach
+                        val o = el as? kotlinx.serialization.json.JsonObject
+                        val level = (o?.get("level") as? JsonPrimitive)?.contentOrNull ?: "info"
+                        val msg = (o?.get("message") as? JsonPrimitive)?.contentOrNull
+                            ?: (o?.get("msg") as? JsonPrimitive)?.contentOrNull
+                            ?: el.toString()
+                        appendDevice(level, msg)
+                    }
                 }
+                // 先记下运行前已有的日志，避免把上一次运行的尾巴当成本次输出
+                runCatching { pullTailBaseline(seen) }
+                val poller = launch {
+                    kotlinx.coroutines.delay(2_000)
+                    while (true) { pullTail(); kotlinx.coroutines.delay(2_500) }
+                }
+                val r = try { bridge.runScript(script, name) } finally { poller.cancel() }
+                appendDevice("sys", "真机返回：${r.take(800)}")
+                pullTail()
                 runStatus = "真机 · 完成"
                 runStatusLevel = "ok"
                 deviceStatusText = "真机：已连接"

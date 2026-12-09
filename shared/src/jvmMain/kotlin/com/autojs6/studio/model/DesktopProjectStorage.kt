@@ -17,4 +17,15 @@ class DesktopProjectStorage(private val platform: Platform) : ProjectStorage {
 
     /** Keeps unreadable content beside the project so a bad read cannot destroy the user's work. */
     override fun backupBroken(raw: String): String? = runCatching { AtomicFiles.backupBroken(file, raw) }.getOrNull()
+
+    private val libDir get() = File(file.absoluteFile.parentFile, "projects")
+    private fun slotFile(slot: String) = File(libDir, slot.filter { it.isLetterOrDigit() || it == '_' || it == '-' } + ".json")
+    override fun librarySlots(): List<String> =
+        libDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.map { it.name.removeSuffix(".json") }.orEmpty()
+    override fun libraryRead(slot: String): String? = AtomicFiles.readOrNull(slotFile(slot))
+    override fun libraryWrite(slot: String, json: String) { libDir.mkdirs(); AtomicFiles.write(slotFile(slot), json) }
+    override fun libraryDelete(slot: String) { slotFile(slot).delete() }
+
+    override fun loadBackupRaw(): String? =
+        runCatching { File(file.absoluteFile.parentFile, "${file.name}.bak").takeIf { it.isFile }?.readText() }.getOrNull()
 }

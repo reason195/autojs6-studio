@@ -2,7 +2,7 @@
 
 可视化、模块化编写 AutoJs6 脚本的工作台。**一套 Kotlin 代码，两个原生 App**：
 Windows / macOS / Linux 桌面端用 Compose Desktop，Android 用 Jetpack Compose。
-界面、积木库、代码生成、模拟运行时、MCP 桥接、拾取器、体检、录制全部共享同一份 `shared` 模块。
+界面、积木库、代码生成、静态体检、MCP 真机桥接、拾取器、录制全部共享同一份 `shared` 模块。本工具**真机优先**：不内置模拟器，脚本一律在连接的 AutoJs6 真机上运行。
 
 > 旧的纯前端版本（`index.html` + 浏览器 / Electron / PWA）完整保留在 [`legacy-web/`](legacy-web/)，
 > 功能对等，可继续使用；本仓库根目录现在是原生工程。
@@ -124,8 +124,7 @@ androidApp/                 Jetpack Compose 壳（SAF 文件读写 + 剪贴板�
 legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转发 + Mock）
 ```
 
-关键点：**模拟运行用 Rhino**（AutoJs6 本身就是 Rhino 引擎），模拟器执行的是真正生成的脚本，
-而不是手写的解释器。注意版本差异：AutoJs6 6.8.0 用 Rhino `2.0.0-SNAPSHOT`，Maven Central 上
+关键点：**Rhino 只用于解析，不用于运行**——导入 `.js` 转积木（`JsAstImporter`）和脚本级静态体检（`ScriptLint`：语法错误、const 重赋值、不可达代码、无出口死循环、图片未 `recycle()`）都基于 Rhino Parser；脚本执行全部在真机上。注意版本差异：AutoJs6 6.8.0 用 Rhino `2.0.0-SNAPSHOT`，Maven Central 上
 最新正式版是 `1.9.2`，因此本工程用的是 1.9.2 —— 它支持 `let`/`const`/箭头函数/模板字符串/
 可选链/解构/`for…let of`，但**不支持** `class`、`async/await`、`for (const x of …)`。
 `GeneratedSyntaxTest` 会逐个编译积木生成的代码，防止生成这些引擎不认的语法。
@@ -140,8 +139,8 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
 - **参数有解释**：`1800000` 旁边就写「保持多久，1800000 = 30 分钟」。
 - **报错翻译成怎么办**：诊断结果和技术日志都改写成可操作的话，例如
   `未找到控件: text("关闭") ← 屏幕上看不到这个文字，可能已经变了`；
-  运行状态直接显示「跑完了（模拟用了 40s）」而不是 `完成 · 模拟 40s`。
-- **点「运行」自动跳到结果**：手机上不用自己去翻面板，跑完就看得到模拟手机和日志。
+  运行状态用人话显示（如「跑完了」），而不是内部状态码。
+- **点「运行」自动跳到结果**：脚本在真机执行，运行期间每 2.5 秒增量回读真机日志，日志行能「定位 →」到对应积木。
 - **页签只留三个**：运行 / 检查问题 / 帮助。代码、测试、体检、录制、真机都移到完整模式。
 
 需要切换时点「⋯」→「切换到完整模式 / 切换到简单模式」，选择会被记住。所有新手文案集中在
@@ -164,11 +163,11 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
    （曾收进 `⋯` 菜单、要连点两下，已改回常显）。
 2. **积木库**：顶部搜索，下面 8 个「常用」积木一点即加，再往下是分类列表——分类默认收起，
    点一下才展开。简单模式只列 10 个起步积木，底部给一条「想看全部 77 个」的入口。
-3. **运行**：默认在内置模拟设备上执行生成的脚本，手机屏幕跟着动、日志逐行输出；
-   勾选「发送到真机」则通过 MCP 把脚本发给 AutoJs6。
+3. **运行**：通过 MCP 把生成的脚本发给已连接的 AutoJs6 真机执行，运行中实时增量回读日志。
+   从手机拉取或推送过的脚本会记住路径，代码页顶栏「↑ 同步到 xxx.js」一键写回。
 4. **测试**：每个用例是一段可执行断言，可用 `$setScreen` / `$state` / `$run` / `$log` / `assert`。
-5. **诊断**：静态规则（空定位、无 `auto.waitFor()`、无收工判定、缺弹窗重读、网络无异常保护等）
-   + 运行日志回放。
+5. **诊断**：积木级静态规则（空定位、无 `auto.waitFor()`、无收工判定等）+ 脚本级 AST 静态线索（带代码行号，点代码行可反选积木）
+   + 真机运行日志回放。
 6. **拾取**：参数旁 `⌖` 连真机取控件，按 `id → id 正则 → text → desc → textContains` 合成候选，
    逐个 `ui_find` 验唯一并评分；可写 `by/value`、单表达式、或 `A.exists() ? A : B` 兜底链。
    截图视图按控件 bounds 叠热区，点空白取坐标，点两下取滑动起止点，拖拽框选区域下钻。
@@ -199,9 +198,11 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
 
 > 标注「⚠ 依赖插件」的能力（如 YOLO 检测）未内置积木，避免生成不存在的 API。
 
-## 内置示例
+## 历史示例说明（已移除）
 
-示例项目按 `https://www.dumate.cn/s/LTkRUX1b` 里三个 go.dshtui.com 分享会话（同一次
+> 自 `dccae14` 起内置京东示例与模拟器均已删除，以下仅保留当时沉淀的真机实测规则供参考。
+
+示例项目曾按 `https://www.dumate.cn/s/LTkRUX1b` 里三个 go.dshtui.com 分享会话（同一次
 `jd_频道_领券中心.js` 调试的第 2/3/4 段）沉淀的实测规则搭成：
 
 - 入口固定深链 `pro.m.jd.com/mall/active/VAjs3vpayA513UwxL5XC4eGBXqY/index.html`；
@@ -210,9 +211,6 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
 - 浮层首屏可能全是抽奖/券，0 任务要下滑扫描（最多 12 轮）后再判收工；
 - 跨 app 任务跳到京东金融后立即手势右滑切回，在京东落地页等倒计时。
 
-模拟器把主要状态机做进去了，点「运行」能走完：签到 → 浮层 → 3 个任务 → 收工。
-注意两处简化：① 模拟器**不模拟任务自动跨到京东金融**（`Task.crossApp` 预留未接）；② 任务完成用 `back()` 退页，`jdClosePopup` 在模拟器里通常已是空操作——真机上「先关弹窗再重读」才是关键。
-三个内置测试用例也全部通过（`./gradlew :shared:jvmTest` 覆盖）。
 
 ## 与 AutoJs6 6.8.0 的实测对齐
 
@@ -221,7 +219,7 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
 
 | 实测结论 | 本项目中的落点 |
 | --- | --- |
-| AutoJs6 用 Rhino `2.0.0-SNAPSHOT`（支持 class / async / optional chaining） | 桌面与 Android 共用同一 Rhino 引擎跑模拟，但**实际依赖是 1.9.2，不支持 `class`/`async`，与真机 2.0.0 有差异**；`GeneratedSyntaxTest` 保证每个积木生成的代码都能被本引擎解析 |
+| AutoJs6 用 Rhino `2.0.0-SNAPSHOT`（支持 class / async / optional chaining） | 桌面与 Android 共用同一 Rhino Parser 做导入与静态体检，但**实际依赖是 1.9.2，不支持 `class`/`async`，与真机 2.0.0 有差异**；`GeneratedSyntaxTest` 保证每个积木生成的代码都能被本引擎解析 |
 | `for (const x of …)` 在 Rhino 1.9.x 里**解析失败**，`for (let x of …)` 正常 | `forOf` 积木改为生成 `let`；这就是新增语法守卫发现的真实缺陷 |
 | 魅族触摸事件按 **1/100 像素**上报（`7606,30482` → `1080x2340` 屏） | 设备侧脚本先归一化再判点击/滑动，导入侧 `normalizeEvents` 再兜一次（两层保险） |
 | `files_read` 的 `encoding` 只接受 `utf-8` / `base64`，`utf8`（无连字符）会报 `INVALID_ARGUMENTS` | 桥接固定传 `utf-8`，并把 `INVALID_ARGUMENTS` 翻译成可读提示 |
@@ -317,7 +315,13 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
 - 示例项目全部用表达式定位京东页面，因此「体检」对示例项目显示 0 个可体检项——这是预期行为，
   自己拖入 `clickNode` 这类用 `by/value` 的积木后才有体检对象。
 
-## 模拟器的边界（安全设计，不是缺陷）
+## 安全边界
+
+- 电脑端**从不执行**导入或生成的脚本（只做 Rhino 语法解析），导入来历不明的 `.js` 不会在电脑上执行代码。
+- 真机工具页对 `shell_exec`、`files_write`、`app_kill` 等高危 MCP 工具，一键执行前会弹确认。
+- AI 系统提示词把控件文本、抓包内容和日志一律当作不可信数据；遇到 429/5xx 最多退避重试 2 次。
+
+### 旧模拟器说明（已移除，仅存档）
 
 模拟运行在电脑上执行脚本，所以它**不提供 Java 互操作**：**所有** Java 类（含 `java.*` / `javax.*` / `jdk.*` /
 `com.sun.*` 以及第三方库）一律被 Rhino 的 ClassShutter 拦下，`importClass` / `importPackage` 会记录一条

@@ -10,6 +10,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import com.autojs6.studio.ui.deviceSyncLabel
+import com.autojs6.studio.ui.syncToDevice
+import com.autojs6.studio.ui.locateBlockForLog
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -105,6 +109,11 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(8.dp))
+            val syncLabel = state.deviceSyncLabel
+            if (syncLabel.isNotEmpty()) {
+                SmallButton(syncLabel, primary = true) { state.syncToDevice() }
+                Spacer(Modifier.width(6.dp))
+            }
             SmallButton("复制代码") { state.copyCode() }
         }
         Divider()
@@ -117,6 +126,10 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
                 if (cols > widestCols) widestCols = cols
             }
             widestCols
+        }
+        val syntax = if (P.isDark) com.autojs6.studio.ui.code.SyntaxColors.Dark else com.autojs6.studio.ui.code.SyntaxColors.Light
+        val styled = remember(lines, syntax) {
+            com.autojs6.studio.ui.code.JsSyntaxHighlighter.highlightLines(lines.map { it.text }, syntax)
         }
         val lineNumbers = remember(lines) {
             var n = 0
@@ -137,20 +150,31 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
                         Modifier
                             .widthIn(min = 420.dp)
                             .width((widest * 7.8f + 68).dp.coerceAtLeast(420.dp))
+                            // C2：点代码行反选产生它的积木（代码 → 画布）
+                            .then(
+                                line.blockId?.let { id -> Modifier.clickable { state.repo.select(id) } } ?: Modifier
+                            )
                             .background(if (isHl) P.codeHl else Color.Transparent)
-                            .padding(horizontal = 10.dp, vertical = 1.5.dp)
+                            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
                     ) {
+                        // 选中积木对应行：左侧 3dp accent 指示条
+                        Box(Modifier.width(3.dp).fillMaxHeight().background(if (isHl) P.accent else Color.Transparent))
+                        Spacer(Modifier.width(7.dp))
                         Text(
                             lineNumbers[i].toString().padStart(3, ' '),
                             fontSize = 10.5.sp,
                             color = P.textDim.copy(alpha = 0.45f),
                             fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.width(32.dp)
+                            modifier = Modifier.width(32.dp).padding(vertical = 1.5.dp)
                         )
+                        // gutter 分隔线
+                        Box(Modifier.width(1.dp).fillMaxHeight().background(P.borderSoft))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            line.text.ifEmpty { " " },
+                            if (line.text.isEmpty()) androidx.compose.ui.text.AnnotatedString(" ") else styled[i],
                             fontSize = 11.5.sp,
                             color = P.text,
+                            modifier = Modifier.padding(vertical = 1.5.dp),
                             fontFamily = FontFamily.Monospace,
                             softWrap = false,
                             maxLines = 1
@@ -395,6 +419,8 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
             logs = visibleLogs,
             modifier = Modifier.weight(1f),
             beginner = beginner,
+            locate = { msg -> state.locateBlockForLog(msg) },
+            onLocate = { id -> state.repo.select(id) },
             emptyHintText = when {
                 logFilter == RunLogFilter.PROBLEMS && activeLogs.isNotEmpty() ->
                     "当前没有错误或警告日志，运行一切正常。"
@@ -447,7 +473,10 @@ fun LogList(
     logs: List<LogEntry>,
     modifier: Modifier = Modifier,
     beginner: Boolean = false,
-    emptyHintText: String = "暂无日志"
+    emptyHintText: String = "暂无日志",
+    /** C4：日志 → 积木定位；返回 blockId 或 null。 */
+    locate: ((String) -> String?)? = null,
+    onLocate: (String) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(logs.size) {
@@ -471,11 +500,25 @@ fun LogList(
                 "debug" -> P.textDim
                 else -> P.text
             }
-            Row(Modifier.padding(vertical = 1.5.dp)) {
+            val soft = when (l.level) {
+                "error" -> P.errSoft
+                "warn" -> P.warnSoft
+                else -> Color.Transparent
+            }
+            // 结构化日志行：左侧 2.5dp 级别条 + 错误/警告极淡底色 + 格式化时间
+            Row(
+                Modifier.fillMaxWidth()
+                    .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(soft)
+            ) {
+                Box(Modifier.width(2.5.dp).fillMaxHeight().background(if (l.level == "info" || l.level.isBlank()) P.borderSoft else color))
+                Spacer(Modifier.width(6.dp))
                 if (l.t > 0) {
                     Text(
-                        "[${l.t}]",
-                        fontSize = 10.sp,
+                        formatLogTime(l.t),
+                        modifier = Modifier.padding(vertical = 1.5.dp),
+                        fontSize = 10.5.sp,
                         lineHeight = 16.sp,
                         color = P.textDim.copy(alpha = 0.6f),
                         fontFamily = FontFamily.Monospace
@@ -487,11 +530,32 @@ fun LogList(
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
                     color = color,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.weight(1f).padding(vertical = 1.5.dp)
                 )
+                val target = remember(l.msg) { locate?.invoke(l.msg) }
+                if (target != null) {
+                    Text(
+                        "定位 →",
+                        fontSize = 10.5.sp,
+                        color = P.accent,
+                        modifier = Modifier.clickable { onLocate(target) }.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                    )
+                }
             }
         }
     }
+}
+
+/** 时间戳格式化：≥1e12 视为 epoch 毫秒，显示 UTC 日内 HH:mm:ss；否则视为相对毫秒，显示 +1.2s。 */
+internal fun formatLogTime(t: Long): String {
+    if (t < 1_000_000_000_000L) {
+        val s = t / 1000.0
+        return "+" + ((s * 10).toLong() / 10.0).toString() + "s"
+    }
+    val day = (t % 86_400_000L) / 1000
+    fun two(v: Long) = v.toString().padStart(2, '0')
+    return "${two(day / 3600)}:${two(day / 60 % 60)}:${two(day % 60)}"
 }
 
 @Composable

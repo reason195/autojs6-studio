@@ -4,9 +4,6 @@ import com.autojs6.studio.ai.AiGenMode
 import com.autojs6.studio.ai.AiWorkflowBuilder
 import com.autojs6.studio.ai.AiWorkflowRequest
 import com.autojs6.studio.bridge.ProxyPinFlow
-import com.autojs6.studio.model.Block
-import com.autojs6.studio.model.ParamValue
-import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.security.Redaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

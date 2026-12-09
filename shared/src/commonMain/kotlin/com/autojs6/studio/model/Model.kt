@@ -15,7 +15,9 @@ data class Block(
     val id: String,
     val type: String,
     val params: Map<String, ParamValue> = emptyMap(),
-    val children: Map<String, List<Block>> = emptyMap()
+    val children: Map<String, List<Block>> = emptyMap(),
+    /** C1：跳过（禁用）此积木；生成代码时只留一行注释。旧文件无此字段按 false 读取。 */
+    val disabled: Boolean = false
 )
 
 /**
@@ -118,7 +120,9 @@ data class Project(
      * 真机运行前必须先确认。默认 false，旧工程文件无此字段时按 false 读取（向后兼容）。
      * 撤销到补丁前的快照时会自然恢复为 false。
      */
-    @SerialName("externalPatchPending") val externalPatchPending: Boolean = false
+    @SerialName("externalPatchPending") val externalPatchPending: Boolean = false,
+    /** C4：关联的手机工作区脚本路径（拉取/推送成功后记住，用于一键同步）。旧文件无此字段按空串读取。 */
+    @SerialName("deviceScriptPath") val deviceScriptPath: String = ""
 ) {
     companion object {
         fun rootBlock() = Block(

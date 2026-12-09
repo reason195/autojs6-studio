@@ -21,9 +21,14 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         platform = AndroidPlatform(app),
         storage = AndroidProjectStorage(app),
         engineFactory = OkHttp
-    ).also { it.init() }
+    ).also {
+        it.init()
+        // 与 StudioState 的真实生命周期绑定：Activity 转屏/后台销毁时悬浮条服务仍能拿到状态。
+        StudioRuntime.state = it
+    }
 
     override fun onCleared() {
+        if (StudioRuntime.state === state) StudioRuntime.state = null
         // Releases the coroutine scope and the OkHttp pool; otherwise the old state keeps
         // holding sockets after the last screen is gone.
         state.dispose()

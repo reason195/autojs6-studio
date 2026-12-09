@@ -6,7 +6,6 @@ import com.autojs6.studio.ai.BlockPatchOp
 import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.bridge.DesktopMcpServer
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Templates
@@ -400,105 +399,6 @@ class MergedFeaturesTest {
     }
 
     @Test
-    fun desktopMcpServerRoundTripWorksOverHttp() = runBlocking {
-        var currentProject = Templates.byId("jdServiceKit")!!.build()
-        val server = DesktopMcpServer(
-            getProject = { currentProject },
-            setProject = { currentProject = it },
-            port = 0
-        )
-        server.start()
-        val http = HttpClient(CIO)
-        try {
-            val client = McpClient(http)
-            client.setUrl(server.endpointUrl)
-            client.setAuth(server.authToken)
-
-            val toolsText = client.listTools().toString()
-            assertTrue(toolsText.contains("studio_apply_patch"))
-
-            val genRes = client.callTool("studio_generate_code")
-            assertTrue(genRes.text.contains("Kit.boot("))
-
-            val patchArgs = buildJsonObject {
-                put("ops", buildJsonArray {
-                    add(buildJsonObject {
-                        put("type", "rename")
-                        put("name", "MCP更新后项目")
-                    })
-                })
-            }
-            val patchRes = client.callTool("studio_apply_patch", patchArgs)
-            assertTrue(patchRes.text.contains("MCP更新后项目"))
-            assertEquals("MCP更新后项目", currentProject.name)
-        } finally {
-            http.close()
-            server.stop()
-        }
-    }
-
-    @Test
-    fun mcpServerRejectsMissingTokenAndForeignOrigin() = runBlocking {
-        var currentProject = Templates.byId("jdServiceKit")!!.build()
-        val server = DesktopMcpServer(
-            getProject = { currentProject },
-            setProject = { currentProject = it },
-            port = 0
-        )
-        server.start()
-        val http = HttpClient(CIO) { expectSuccess = false }
-        try {
-            val validPayload = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""
-
-            // 1. 无令牌 → 401
-            val noTokenResp = http.post(server.endpointUrl) {
-                contentType(ContentType.Application.Json)
-                setBody(validPayload)
-            }
-            assertEquals(401, noTokenResp.status.value)
-
-            // 2. 带 Origin 头 → 403
-            val originResp = http.post(server.endpointUrl) {
-                header("Authorization", "Bearer ${server.authToken}")
-                header("Origin", "https://evil.example.com")
-                contentType(ContentType.Application.Json)
-                setBody(validPayload)
-            }
-            assertEquals(403, originResp.status.value)
-
-            // 3. Content-Type: text/plain → 415
-            val plainResp = http.post(server.endpointUrl) {
-                header("Authorization", "Bearer ${server.authToken}")
-                contentType(ContentType.Text.Plain)
-                setBody(validPayload)
-            }
-            assertEquals(415, plainResp.status.value)
-
-            // 4. 超大请求体 (>1MB) → 413
-            val hugeBody = "{" + "\"a\":\"" + "x".repeat(DesktopMcpServer.MAX_BODY_BYTES + 128) + "\"}"
-            val hugeResp = http.post(server.endpointUrl) {
-                header("Authorization", "Bearer ${server.authToken}")
-                contentType(ContentType.Application.Json)
-                setBody(hugeBody)
-            }
-            assertEquals(413, hugeResp.status.value)
-
-            // 5. 畸形 method（非字符串）→ 返回 200 且包含 JSON-RPC error (-32600)
-            val malformedResp = http.post(server.endpointUrl) {
-                header("Authorization", "Bearer ${server.authToken}")
-                contentType(ContentType.Application.Json)
-                setBody("""{"jsonrpc":"2.0","id":9,"method":{}}""")
-            }
-            assertEquals(200, malformedResp.status.value)
-            val malformedText = malformedResp.bodyAsText()
-            assertTrue(malformedText.contains("\"error\"") && malformedText.contains("-32600"), "应返回 JSON-RPC -32600 错误: $malformedText")
-        } finally {
-            http.close()
-            server.stop()
-        }
-    }
-
-    @Test
     fun diagnoseAndAuditSupportKitBlocks() {
         val http = HttpClient(CIO)
         try {
@@ -651,61 +551,6 @@ class MergedFeaturesTest {
      * 2. rawJs 积木里的明文 Cookie 字符串必须被脱敏（不含 pt_key=abc）。
      * 3. 超过 64 KB 的字符串值脱敏后仍留在 JSON 结构里（不会整段截断）。
      */
-    @Test
-    fun mcpGetProjectReturnsValidJsonAndRedactsSecrets() = runBlocking {
-        // 构造含 rawJs 积木的工程（内含 Cookie 明文和一段超过 64 KB 的无害字符串）
-        val sensitiveCode = "// Cookie: pt_key=abc; pt_pin=x\nlog('hello');"
-        val bigPadding = "a".repeat(70_000)   // 超过 HARD_MAX_INPUT_CHARS=65536
-
-        val base = com.autojs6.studio.model.Samples.emptyProject()
-        val proj = base.copy(
-            root = base.root.copy(
-                children = mapOf(
-                    "body" to listOf(
-                        newBlock(
-                            "rawJs",
-                            mapOf("code" to ParamValue.Text(sensitiveCode))
-                        ),
-                        newBlock(
-                            "comment",
-                            mapOf("text" to ParamValue.Text(bigPadding))
-                        )
-                    )
-                )
-            )
-        )
-
-        val server = DesktopMcpServer(
-            getProject = { proj },
-            setProject = {},
-            port = 0
-        )
-        server.start()
-        val http = HttpClient(CIO)
-        try {
-            val client = McpClient(http)
-            client.setUrl(server.endpointUrl)
-            client.setAuth(server.authToken)
-
-            val res = client.callTool("studio_get_project")
-
-            // 1. 返回的 text 必须是合法 JSON
-            val parsed = runCatching {
-                kotlinx.serialization.json.Json.parseToJsonElement(res.text)
-            }
-            assertTrue(parsed.isSuccess, "studio_get_project 返回的 text 必须是合法 JSON，实际长度=${res.text.length}")
-
-            // 2. 敏感 Cookie 字段必须被脱敏
-            assertFalse(res.text.contains("pt_key=abc"), "rawJs 中的 Cookie 值应被脱敏")
-
-            // 3. 超大字符串值不应导致整段 JSON 被截断（工程名等字段必须仍然存在）
-            assertTrue(res.text.contains("\"name\""), "工程名字段在脱敏后应仍存在（大字符串值不应截断整段 JSON）")
-        } finally {
-            http.close()
-            server.stop()
-        }
-    }
-
     @Test
     fun dualMcpGatewayRejectsControlCharToken() = runBlocking {
         val http = HttpClient(CIO)

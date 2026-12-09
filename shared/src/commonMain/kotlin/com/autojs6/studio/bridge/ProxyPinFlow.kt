@@ -1,6 +1,5 @@
 package com.autojs6.studio.bridge
 
-import com.autojs6.studio.ui.ProxyPinHistorySession
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement

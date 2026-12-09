@@ -3,48 +3,31 @@ package com.autojs6.studio.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.autojs6.studio.ai.BlockPatch
-import com.autojs6.studio.ai.BlockPatchOp
 import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmModelInfo
 import com.autojs6.studio.ai.LlmProviderId
 import com.autojs6.studio.audit.AuditController
 import com.autojs6.studio.audit.AuditRow
-import com.autojs6.studio.bridge.BridgeException
-import com.autojs6.studio.bridge.CallMcpGatewayOptions
 import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpClient
-import com.autojs6.studio.bridge.McpServerId
 import com.autojs6.studio.bridge.ProxyPinBridge
-import com.autojs6.studio.bridge.ProxyPinFlow
-import com.autojs6.studio.security.Redaction
 import com.autojs6.studio.security.RedactionReport
-import com.autojs6.studio.security.UrlSecurity
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.diagnose.Issue
-import com.autojs6.studio.model.ParamValue
-import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Project
-import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.store.ProjectRepo
-import com.autojs6.studio.model.Samples
-import com.autojs6.studio.picker.PickKind
-import com.autojs6.studio.picker.PickTarget
 import com.autojs6.studio.picker.PickerController
 import com.autojs6.studio.picker.PickerState
 import com.autojs6.studio.platform.Platform
-import com.autojs6.studio.platform.nowMillis
 import com.autojs6.studio.recorder.RecorderController
 import com.autojs6.studio.recorder.RecorderState
 import com.autojs6.studio.runtime.LogEntry
 import com.autojs6.studio.runtime.RunResult
 import com.autojs6.studio.step.StepEntry
-import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.TemplateActionDef
-import com.autojs6.studio.step.NodeTapStep
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.CoroutineScope
@@ -52,17 +35,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -136,7 +113,7 @@ class StudioState(
         internal set
     var llmTestStatus by mutableStateOf("")
         internal set
-    /** AI·抓包面板当前激活子页（"ai" / "traffic"），供「🤖 AI 修复」精准切换。 */
+    /** AI·抓包面板当前激活子页（"ai" / "traffic"），供「AI 修复」精准切换。 */
     var aiPaneSubTab by mutableStateOf("ai")
     var proxyPinUrl by mutableStateOf("http://127.0.0.1:9127/mcp")
     var proxyPinToken by mutableStateOf("")
@@ -222,6 +199,8 @@ class StudioState(
      */
     var beginnerMode by mutableStateOf(true)
     var showGuide by mutableStateOf(false)
+    /** 主题模式：默认跟随系统；更多菜单一键切换并持久化到 [THEME_PATH]。 */
+    var themeMode by mutableStateOf(ThemeMode.SYSTEM)
     var showTemplatePicker by mutableStateOf(false)
     /** 「新建项目」确认：清空当前画布不可见地替换，误触代价高，先确认。 */
     var showNewProjectConfirm by mutableStateOf(false)
@@ -511,6 +490,7 @@ class StudioState(
      */
     fun dispose() {
         if (disposed) return
+        flushSave()
         disposed = true
         diagJob?.cancel()
         scope.cancel()
@@ -533,6 +513,8 @@ class StudioState(
         // would then be saved over the user's file on the next edit. `load()` returns a message
         // when that happened (and keeps a backup when the host supports it).
         val loadWarning = repo.load()
+        repo.deferSave = true
+        repo.onDirty = { scheduleSave() }
         val savedBridge = readSavedBridgeConfig()
         rememberToken = platform.readTextFile(rememberMarkerPath()) != "0"
         if (rememberToken) loadRememberedTokens()
@@ -610,6 +592,7 @@ class StudioState(
         val seenGuide = platform.readTextFile(GUIDE_MARKER) == "1"
         // 直接显示完整模式：默认不再进入简单模式（老用户仍可在「更多」里手动切换）
         beginnerMode = platform.readTextFile(BEGINNER_MARKER) == "1"
+        themeMode = ThemeMode.parse(platform.readTextFile(THEME_PATH))
         restoreUiState()
         if (!seenGuide) {
             // 一键上手：首次打开直接停在「快速开始」整页入口（第一次跑 / 空项目时都先看到它），
@@ -644,6 +627,7 @@ class StudioState(
         const val AI_CONFIG_PATH = "a6studio.ai.v1"
         const val AI_TOKENS_PATH = "a6studio.tokens.ai.v1"
         const val UI_STATE_PATH = "a6studio.ui.v1"
+        const val THEME_PATH = "a6studio.theme.v1"
     }
 
     /**
@@ -690,6 +674,14 @@ class StudioState(
         showGuide = false
         overlay = Overlay.GUIDE
     }
+
+    fun changeThemeMode(mode: ThemeMode) {
+        themeMode = mode
+        platform.writeTextFile(THEME_PATH, mode.name)
+    }
+
+    /** 跟随系统 → 浅色 → 暗色 循环切换。 */
+    fun cycleThemeMode() = changeThemeMode(themeMode.next())
 
     fun changeBeginnerMode(on: Boolean) {
         beginnerMode = on
@@ -794,13 +786,20 @@ class StudioState(
 
     // ---- code / diagnostics -------------------------------------------------
     fun refreshCode() {
+        // 只生成一次带标记的代码；干净代码 = 去掉 //@id 标记行，行数/字节由此派生。
         val marked = CodeGen.code(repo.current, markers = true)
+        var lines = 0
+        var bytes = 0
         codeMarkers = marked.split('\n').map { line ->
-            val m = Regex("""^[ \t]*//@([A-Za-z0-9_]+)$""").find(line)
-            if (m != null) CodeLine("", m.groupValues[1], true) else CodeLine(line, null, false)
+            val m = MARKER_LINE_RE.find(line)
+            if (m != null) CodeLine("", m.groupValues[1], true) else {
+                if (lines > 0) bytes += 1
+                lines++
+                bytes += line.encodeToByteArray().size
+                CodeLine(line, null, false)
+            }
         }
-        val clean = CodeGen.code(repo.current, markers = false)
-        cleanCodeInfo = "${clean.split('\n').size} 行 · ${clean.toByteArray().size} B"
+        cleanCodeInfo = "$lines 行 · $bytes B"
     }
 
     fun recomputeDiag() {
@@ -814,8 +813,28 @@ class StudioState(
     fun commit() {
         refreshCode()
         recomputeDiag()
-        repo.save()
+        scheduleSave()
+    }
+
+    internal var saveJob: Job? = null
+
+    /** 击键热路径只标脏：300ms 内的连续编辑合并为一次落盘。 */
+    fun scheduleSave() {
+        if (disposed) return
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            delay(300)
+            flushSave()
+        }
+    }
+
+    /** 同步落盘；退出、运行、导出、切项目前以及单测里调用。 */
+    fun flushSave(): Boolean {
+        saveJob?.cancel()
+        saveJob = null
+        val ok = repo.save()
         reportSaveFailure()
+        return ok
     }
 
     /** Shown once per distinct failure: commits happen on every keystroke. */
@@ -866,6 +885,14 @@ class StudioState(
         } else toast("没有可撤销的操作")
     }
 
+    fun redo() {
+        val label = repo.redo()
+        if (label != null) {
+            commit()
+            toast("重做：$label")
+        } else toast("没有可重做的操作")
+    }
+
     // ---- 从原分组文件迁入的状态字段（含后备字段/委托，不能声明为扩展属性） ----
     internal var stepPendingWaitAction: TemplateActionDef? = null
     internal var deviceToolParamHistory = mutableMapOf<String, MutableList<String>>()
@@ -888,6 +915,8 @@ class StudioState(
     val platformRef: Platform get() = platform
 }
 
+private val MARKER_LINE_RE = Regex("""^[ \t]*//@([A-Za-z0-9_]+)$""")
+
 /** 取消在途单步助手任务并安全复位状态锁（递增代次，阻止旧协程 finally 误解新任务锁）。 */
 internal fun StudioState.cancelStepper() {
     stepperToken++
@@ -900,9 +929,22 @@ internal fun StudioState.cancelStepper() {
 
 /** 单步助手的协程统一出入口：新任务先取消上一个，保证关闭面板能真正停手且旧任务 finally 不踩踏新任务锁。 */
 internal fun StudioState.launchStepper(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
-    stepperToken++
+    val token = ++stepperToken
     stepperJob?.cancel()
-    stepperJob = scope.launch(block = block)
+    stepBusy = true
+    stepperJob = scope.launch {
+        try {
+            block()
+        } finally {
+            // 只有仍是最新一代任务才复位锁，旧协程的 finally 不会击穿新任务的互斥。
+            if (stepperToken == token) {
+                stepBusy = false
+                stepYoloBusy = false
+                stepWaitInProgress = false
+                stepperJob = null
+            }
+        }
+    }
 }
 
 /** 协程安全的 runCatching：始终透传 CancellationException，避免取消失效或旧任务写回脏状态。 */

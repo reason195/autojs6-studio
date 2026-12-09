@@ -78,9 +78,12 @@ class FloatingControlService : Service() {
         override fun onOpChanged(op: String?, packageName: String?) {
             if (op != AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW) return
             if (packageName != null && packageName != this@FloatingControlService.packageName) return
-            if (!Settings.canDrawOverlays(this@FloatingControlService)) {
-                report(false, "悬浮条已关闭：悬浮窗权限已被撤销")
-                stopSelf()
+            // 回调发生在 Binder 线程；Compose 状态与 stopSelf 都切回主线程执行。
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (!Settings.canDrawOverlays(this@FloatingControlService)) {
+                    report(false, "悬浮条已关闭：悬浮窗权限已被撤销")
+                    stopSelf()
+                }
             }
         }
     }
@@ -172,8 +175,8 @@ class FloatingControlService : Service() {
             minimumWidth = panelTargetWidthPx()
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(0xF2161A22.toInt())
-                setStroke(dp(1), 0x4DF5B06B.toInt())
+                setColor(0xF20D1117.toInt())
+                setStroke(dp(1), 0x4D5896FF.toInt())
             }
             elevation = dp(8).toFloat()
             setPadding(dp(10), dp(8), dp(10), dp(9))
@@ -188,13 +191,13 @@ class FloatingControlService : Service() {
 
         val badge = TextView(this).apply {
             text = "A6"
-            setTextColor(0xFF1A1410.toInt())
+            setTextColor(0xFF0B1220.toInt())
             setTypeface(null, Typeface.BOLD)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0xFFE09F5A.toInt())
+                setColor(0xFF5896FF.toInt())
             }
             layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply {
                 marginEnd = dp(7)
@@ -326,7 +329,7 @@ class FloatingControlService : Service() {
 
     private fun buildDotBackground(): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
-        setColor(if (recordToScript) 0xCC34C77B.toInt() else 0xCCE09F5A.toInt())
+        setColor(if (recordToScript) 0xCC34C77B.toInt() else 0xCC5896FF.toInt())
         setStroke(dp(2), 0xE6FFFFFF.toInt())
     }
 

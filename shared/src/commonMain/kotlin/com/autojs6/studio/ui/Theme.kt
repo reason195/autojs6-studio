@@ -3,6 +3,8 @@ package com.autojs6.studio.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,7 +46,35 @@ data class StudioColors(
     val scrim: Color = Color(0x59101418),
     /** Card / overlay surface that floats above [panel] (dialogs, sheets, selected tab). */
     val card: Color = Color(0xFFFFFFFF),
+    /** True for the dark palette: drives darkColorScheme and contrast-sensitive call sites. */
+    val isDark: Boolean = false,
+    /** Semantic soft fills (chips, selected rows, status banners) — replaces ad-hoc alpha copies. */
+    val accentSoft: Color = accent.copy(alpha = if (isDark) 0.18f else 0.10f),
+    val okSoft: Color = ok.copy(alpha = if (isDark) 0.18f else 0.10f),
+    val warnSoft: Color = warn.copy(alpha = if (isDark) 0.18f else 0.10f),
+    val errSoft: Color = err.copy(alpha = if (isDark) 0.18f else 0.10f),
+    /** Pointer-hover background for desktop buttons / list items. */
+    val hoverBg: Color = text.copy(alpha = if (isDark) 0.07f else 0.045f),
 )
+
+/** 主题模式：默认跟随系统，可在「更多」里一键切浅色 / 暗色并持久化。 */
+enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"), LIGHT("浅色"), DARK("暗色");
+
+    fun next(): ThemeMode = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun parse(raw: String?): ThemeMode = entries.firstOrNull { it.name == raw?.trim() } ?: SYSTEM
+    }
+}
+
+/** 把模式解析为是否暗色；SYSTEM 读取系统设置。 */
+@Composable
+fun ThemeMode.resolveDark(): Boolean = when (this) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
 
 /** Desktop – 清爽现代工作室浅色主题（柔和画布底 + 纯白浮起卡片 + 克制细描边）. */
 val DesktopColors = StudioColors(
@@ -88,6 +118,30 @@ val AndroidColors = StudioColors(
     card       = Color(0xFFFFFFFF),
 )
 
+/** 暗夜「Obsidian Studio」：靠明度阶梯分层（bg < panel < card），1dp 微亮描边。 */
+val DesktopDarkColors = StudioColors(
+    bg         = Color(0xFF0D1117),
+    panel      = Color(0xFF141923),
+    panelAlt   = Color(0xFF1A2130),
+    border     = Color(0xFF283244),
+    borderSoft = Color(0xFF1F2836),
+    text       = Color(0xFFE6EDF3),
+    textDim    = Color(0xFF8B949E),
+    accent     = Color(0xFF5896FF),
+    onAccent   = Color(0xFF0B1220),
+    ok         = Color(0xFF3FB950),
+    warn       = Color(0xFFE3A341),
+    err        = Color(0xFFF26D6D),
+    info       = Color(0xFF4FB3E8),
+    codeBg     = Color(0xFF10151D),
+    codeHl     = Color(0xFF1C2F4F),
+    scrim      = Color(0x99000000),
+    card       = Color(0xFF1B2230),
+    isDark     = true,
+)
+
+val AndroidDarkColors = DesktopDarkColors
+
 // ─────────────────────────────────────────────────────────────────
 // StudioStyle — colours + shape + feature flags passed into StudioTheme.
 // ─────────────────────────────────────────────────────────────────
@@ -127,6 +181,9 @@ val AndroidStyle = StudioStyle(
     fontScale   = 1.0f,
 )
 
+val DesktopDarkStyle = DesktopStyle.copy(colors = DesktopDarkColors, canvasDotsColor = Color(0xFF222B39))
+val AndroidDarkStyle = AndroidStyle.copy(colors = AndroidDarkColors)
+
 // ─────────────────────────────────────────────────────────────────
 // Palette – thin singleton that every call-site addresses as
 // Palette.xxx or (aliased) P.xxx.  All properties just delegate to
@@ -160,6 +217,12 @@ object Palette {
     val codeHl     get() = _colors.codeHl
     val scrim      get() = _colors.scrim
     val card       get() = _colors.card
+    val isDark     get() = _colors.isDark
+    val accentSoft get() = _colors.accentSoft
+    val okSoft     get() = _colors.okSoft
+    val warnSoft   get() = _colors.warnSoft
+    val errSoft    get() = _colors.errSoft
+    val hoverBg    get() = _colors.hoverBg
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -169,6 +232,22 @@ object Palette {
 
 private var _currentStyle: StudioStyle by mutableStateOf(DesktopStyle)
 val currentStudioStyle: StudioStyle get() = _currentStyle
+
+// ─────────────────────────────────────────────────────────────────
+// 6 档语义字阶：全应用字号下限 10.5sp，行高约 1.4x。新代码请用 StudioType.xxx，
+// 不再手写 fontSize。
+// ─────────────────────────────────────────────────────────────────
+
+object StudioType {
+    val pageTitle    = TextStyle(fontSize = 16.sp,   lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+    val sectionTitle = TextStyle(fontSize = 13.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+    val cardTitle    = TextStyle(fontSize = 13.sp,   lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+    val body         = TextStyle(fontSize = 12.5.sp, lineHeight = 18.sp)
+    val caption      = TextStyle(fontSize = 11.5.sp, lineHeight = 16.sp)
+    val micro        = TextStyle(fontSize = 10.5.sp, lineHeight = 14.sp)
+    /** 全应用最小字号。 */
+    val MIN_SP = 10.5f
+}
 
 // ─────────────────────────────────────────────────────────────────
 // MonoStyle – @Composable getter so it always reads current Palette.
@@ -192,7 +271,26 @@ fun StudioTheme(style: StudioStyle = DesktopStyle, content: @Composable () -> Un
     _currentStyle = style
 
     val c = style.colors
-    val scheme = lightColorScheme(
+    val scheme = if (c.isDark) darkColorScheme(
+        primary             = c.accent,
+        onPrimary           = c.onAccent,
+        primaryContainer    = c.codeHl,
+        onPrimaryContainer  = c.text,
+        secondary           = c.ok,
+        onSecondary         = c.onAccent,
+        background          = c.bg,
+        onBackground        = c.text,
+        surface             = c.panel,
+        onSurface           = c.text,
+        surfaceVariant      = c.panelAlt,
+        onSurfaceVariant    = c.textDim,
+        surfaceContainer    = c.card,
+        surfaceContainerHigh = c.card,
+        outline             = c.border,
+        outlineVariant      = c.borderSoft,
+        error               = c.err,
+        onError             = c.onAccent,
+    ) else lightColorScheme(
         primary             = c.accent,
         onPrimary           = c.onAccent,
         primaryContainer    = c.codeHl,

@@ -19,6 +19,15 @@ interface ProjectStorage {
      * Returns null when the host cannot write a backup.
      */
     fun backupBroken(raw: String): String? = null
+
+    /** C1/恢复：读取上一份正常版本的 `.bak`（AtomicFiles 写入时保留）；没有则返回 null。 */
+    fun loadBackupRaw(): String? = null
+
+    // ---- C5：本机多项目库（projects/<slot>.json）；不支持的宿主保持默认空实现 ----
+    fun librarySlots(): List<String> = emptyList()
+    fun libraryRead(slot: String): String? = null
+    fun libraryWrite(slot: String, json: String) {}
+    fun libraryDelete(slot: String) {}
 }
 
 /** In-memory fallback for tests and first-run scenarios. */

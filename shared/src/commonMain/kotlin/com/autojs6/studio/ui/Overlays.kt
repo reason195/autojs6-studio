@@ -320,7 +320,7 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
         Column(modifier.padding(12.dp)) {
             Text("连接真机失败：${s.error}", fontSize = 11.sp, color = Palette.err)
             Spacer(Modifier.height(6.dp))
-            Text("检查「真机」页的 MCP 地址；跨域被拦时先启动 bridge 代理。", fontSize = 10.sp, color = Palette.textDim)
+            Text("检查「真机」页的 MCP 地址；跨域被拦时先启动 bridge 代理。", fontSize = 10.5.sp, color = Palette.textDim)
             Spacer(Modifier.height(8.dp))
             SmallButton("去真机页") {
                 state.closeOverlay()
@@ -349,7 +349,7 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
                     .padding(horizontal = 4.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(PickerLogic.shortClass(n.className), fontSize = 9.5.sp, color = Palette.textDim, modifier = Modifier.widthIn(min = 60.dp))
+                Text(PickerLogic.shortClass(n.className), fontSize = 10.5.sp, color = Palette.textDim, modifier = Modifier.widthIn(min = 60.dp))
                 Spacer(Modifier.width(5.dp))
                 Text(
                     n.text.ifEmpty { n.desc.ifEmpty { "—" } },
@@ -361,7 +361,7 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
                 )
                 if (n.id.isNotEmpty()) {
                     Spacer(Modifier.width(5.dp))
-                    Text("#" + PickerLogic.shortId(n.id), fontSize = 9.sp, color = Palette.info)
+                    Text("#" + PickerLogic.shortId(n.id), fontSize = 10.5.sp, color = Palette.info)
                 }
                 if (n.clickable) { Spacer(Modifier.width(4.dp)); Chip("可点", Palette.ok) }
                 if (n.editable) { Spacer(Modifier.width(4.dp)); Chip("输入", Palette.warn) }
@@ -556,7 +556,7 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
                             .background(if (i == 0) Palette.warn else Palette.ok),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (i == 0) "①" else "②", fontSize = 8.sp, color = Color.White)
+                        Text(if (i == 0) "①" else "②", fontSize = 10.5.sp, color = Color.White)
                     }
                 }
             }
@@ -655,10 +655,10 @@ private fun PickerDetail(state: StudioState) {
     Spacer(Modifier.height(4.dp))
     // 原来 id / desc / bounds / center 各占一行（四行都是短值），压成两行：
     // 判重主要看哪个控件，位置只要够判断「是不是它」。
-    Text("id ${sel.id.ifEmpty { "—" }}", fontSize = 10.sp, color = Palette.textDim, fontFamily = FontFamily.Monospace)
+    Text("id ${sel.id.ifEmpty { "—" }}", fontSize = 10.5.sp, color = Palette.textDim, fontFamily = FontFamily.Monospace)
     Text(
         "desc ${sel.desc.ifEmpty { "—" }} · ${sel.left},${sel.top} → ${sel.right},${sel.bottom} · 中心 ${sel.centerX},${sel.centerY}",
-        fontSize = 10.sp, color = Palette.textDim, fontFamily = FontFamily.Monospace
+        fontSize = 10.5.sp, color = Palette.textDim, fontFamily = FontFamily.Monospace
     )
     Spacer(Modifier.height(8.dp))
 
@@ -693,11 +693,11 @@ private fun PickerDetail(state: StudioState) {
         if (best != null) {
             Text(
                 "没有唯一选择器：最高分候选 ${best.score}（${best.count ?: "?"} 个命中）。强制写入可能点错，建议改用 id、缩小区域，或直接取坐标。",
-                fontSize = 10.sp, color = Palette.warn
+                fontSize = 10.5.sp, color = Palette.warn
             )
         }
     } else if (chosen != null && chosen.score < 60) {
-        Text("评分 ${chosen.score}：换版本或换分辨率可能失效，建议优先用 id。", fontSize = 10.sp, color = Palette.warn)
+        Text("评分 ${chosen.score}：换版本或换分辨率可能失效，建议优先用 id。", fontSize = 10.5.sp, color = Palette.warn)
     }
 
     Spacer(Modifier.height(10.dp))
@@ -735,13 +735,13 @@ private fun PickerDetail(state: StudioState) {
         Spacer(Modifier.height(6.dp))
         Text(
             state.pickerExplainResult,
-            fontSize = 10.sp,
+            fontSize = 10.5.sp,
             color = if (state.pickerExplainResult.contains("失败") || state.pickerExplainResult.contains("命中 0")) Palette.warn else Palette.info
         )
     }
     if (more) {
         Spacer(Modifier.height(6.dp))
-        Text("备选填法", fontSize = 10.sp, color = Palette.textDim)
+        Text("备选填法", fontSize = 10.5.sp, color = Palette.textDim)
         Spacer(Modifier.height(4.dp))
         SmallButton("填入为表达式") {
             val expr = chosen?.let { PickerLogic.toExpr(it) }
@@ -797,7 +797,7 @@ private fun CandidateRow(c: Candidate, chosen: Boolean, onApply: () -> Unit) {
             else -> Chip("${c.count} 个", Palette.warn)
         }
         Spacer(Modifier.width(6.dp))
-        Text("${c.score}", fontSize = 10.sp, color = Palette.textDim)
+        Text("${c.score}", fontSize = 10.5.sp, color = Palette.textDim)
     }
 }
 
@@ -843,10 +843,10 @@ fun AuditOverlay(state: StudioState) {
                             Spacer(Modifier.width(6.dp))
                             Text(r.name, fontSize = 11.5.sp, color = Palette.text)
                             Spacer(Modifier.width(6.dp))
-                            Text(r.scope, fontSize = 9.5.sp, color = Palette.textDim)
+                            Text(r.scope, fontSize = 10.5.sp, color = Palette.textDim)
                             r.score?.let {
                                 Spacer(Modifier.width(6.dp))
-                                Text("评分 $it", fontSize = 9.5.sp, color = Palette.textDim)
+                                Text("评分 $it", fontSize = 10.5.sp, color = Palette.textDim)
                             }
                             Spacer(Modifier.weight(1f))
                             SmallButton("拾取器") {
@@ -858,12 +858,12 @@ fun AuditOverlay(state: StudioState) {
                             state.auditController.selText(r.by, r.value) + if (r.expr.isNotEmpty()) "  [fx]" else "",
                             fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = Palette.info
                         )
-                        if (r.note.isNotEmpty()) Text(r.note, fontSize = 10.sp, color = Palette.textDim)
+                        if (r.note.isNotEmpty()) Text(r.note, fontSize = 10.5.sp, color = Palette.textDim)
                         val fix = r.fix
                         if (fix != null) {
                             Text(
                                 "可改为 " + state.auditController.selText(fix.first, fix.second),
-                                fontSize = 10.sp, color = Palette.ok
+                                fontSize = 10.5.sp, color = Palette.ok
                             )
                         }
                     }
@@ -929,9 +929,9 @@ fun RecorderOverlay(state: StudioState) {
                     ) {
                         kind
                         Spacer(Modifier.width(6.dp))
-                        Text("#${i + 1}", fontSize = 10.sp, color = Palette.textDim, modifier = Modifier.width(30.dp))
+                        Text("#${i + 1}", fontSize = 10.5.sp, color = Palette.textDim, modifier = Modifier.width(30.dp))
                         if (e.pkg.isNotEmpty()) {
-                            Text(e.pkg, fontSize = 9.5.sp, color = Palette.textDim)
+                            Text(e.pkg, fontSize = 10.5.sp, color = Palette.textDim)
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(

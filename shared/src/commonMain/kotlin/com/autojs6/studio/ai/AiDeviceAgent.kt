@@ -4,7 +4,7 @@ import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.picker.NodeSelectorEngine
 import com.autojs6.studio.security.Redaction
-import com.autojs6.studio.ui.LayoutNode
+import com.autojs6.studio.model.LayoutNode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

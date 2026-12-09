@@ -532,7 +532,8 @@ fun QuickStart(state: StudioState) {
                         tag = "最快上手",
                         hint = "内置多个现成护栏脚本骨架，载入后按真机页面微调文字即可运行。",
                         actionLabel = "打开模板库",
-                        primary = true,
+                        // 唯一主焦点：已连真机时推荐分步搭建，否则推荐模板
+                        primary = !connected,
                         accent = Palette.accent,
                         cardPad = cardPad,
                         onClick = { state.openFromQuickStart { state.openTemplates() } }
@@ -546,7 +547,7 @@ fun QuickStart(state: StudioState) {
                         else
                             "连接 AutoJs6 后自动采集屏幕控件，一步步带你搭出可运行脚本。",
                         actionLabel = if (connected) "开始分步搭建" else "去连接真机",
-                        primary = !connected,
+                        primary = connected,
                         accent = Palette.info,
                         cardPad = cardPad,
                         onClick = { state.openFromQuickStart { state.openDeviceGuide() } }

@@ -1,7 +1,7 @@
 package com.autojs6.studio.picker
 
 import com.autojs6.studio.catalog.Js
-import com.autojs6.studio.ui.LayoutNode
+import com.autojs6.studio.model.LayoutNode
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive

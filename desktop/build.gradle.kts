@@ -12,6 +12,7 @@ kotlin {
         jvmMain.dependencies {
             implementation(project(":shared"))
             implementation(compose.desktop.currentOs)
+            // ktor-client-cio 由 :shared 的 jvmMain 提供（Main.kt 直接用 CIO 时需要 api 传递）。
             implementation(libs.ktor.client.cio)
         }
     }
@@ -29,10 +30,9 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
-            // jlink 只打进显式列出的 JDK 模块。DesktopMcpServer 用 com.sun.net.httpserver（jdk.httpserver），
-            // 漏掉它在 IDE 里正常、MSI 里会 NoClassDefFoundError（N-M10）。
-            // 其余模块请用 `./gradlew :desktop:suggestRuntimeModules` 核对后补进这里。
-            modules("java.instrument", "java.management", "jdk.dynalink", "jdk.httpserver", "jdk.unsupported")
+            // jlink 只打进显式列出的 JDK 模块；漏掉的模块在 IDE 里正常、MSI 里会 NoClassDefFoundError（N-M10）。
+            // 新增依赖后请用 `./gradlew :desktop:suggestRuntimeModules` 核对后补进这里。
+            modules("java.instrument", "java.management", "jdk.dynalink", "jdk.unsupported")
             packageName = "AutoJs6 Studio"
             // jpackage 与版本号的关系：MSI 文件名和升级判断都来自这里，必须与 Android 一致地取自
             // gradle.properties，否则两处手改迟早对不上。

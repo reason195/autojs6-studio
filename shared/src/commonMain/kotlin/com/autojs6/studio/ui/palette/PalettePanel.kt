@@ -331,7 +331,7 @@ private fun PaletteItem(
                 overflow = TextOverflow.Ellipsis
             )
             if (def.slots.isNotEmpty()) {
-                Text("容器积木", fontSize = 10.sp, color = c.copy(alpha = 0.9f))
+                Text("容器积木", fontSize = 10.5.sp, color = c.copy(alpha = 0.9f))
             } else if (beginner) {
                 val hint = Friendly.describe(def.type)
                 if (hint.isNotEmpty()) {

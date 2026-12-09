@@ -2,6 +2,8 @@
 
 package com.autojs6.studio.ui.panes
 
+import com.autojs6.studio.ui.verifyStepAnchor
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -555,24 +557,24 @@ private fun StageTargetApp(state: StudioState) {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("当前：", fontSize = 10.sp, color = P.textDim)
+                    Text("当前：", fontSize = 10.5.sp, color = P.textDim)
                     Text(
                         state.stepTargetApp.ifBlank { state.stepTargetPkg },
                         fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.text,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                     )
-                    Text(state.stepTargetPkg, fontSize = 8.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(state.stepTargetPkg, fontSize = 10.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             // 从已装应用选
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 SmallButton("从已装应用选", primary = true) { state.loadInstalledApps() }
-                if (state.appsLoading) Text("读取中…", fontSize = 9.5.sp, color = P.textDim)
+                if (state.appsLoading) Text("读取中…", fontSize = 10.5.sp, color = P.textDim)
             }
             if (state.installedApps.isEmpty() && state.stepTargetPkg.isBlank() && !state.appsLoading) {
                 Text(
                     "点「从已装应用选」加载列表，或直接点「下一步」自动识别当前前台 App。",
-                    fontSize = 9.5.sp,
+                    fontSize = 10.5.sp,
                     color = P.textDim
                 )
             }
@@ -598,7 +600,7 @@ private fun StageTargetApp(state: StudioState) {
                         }
                 }
                 if (filteredApps.size > 12) {
-                    Text("（还有 ${filteredApps.size - 12} 个，搜关键词过滤）", fontSize = 8.5.sp, color = P.textDim)
+                    Text("（还有 ${filteredApps.size - 12} 个，搜关键词过滤）", fontSize = 10.5.sp, color = P.textDim)
                 }
             }
             Row(
@@ -606,8 +608,8 @@ private fun StageTargetApp(state: StudioState) {
                     .clickable { advancedTargetOpen = !advancedTargetOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("高级：ProxyPin 深链", fontSize = 10.sp, color = P.textDim, modifier = Modifier.weight(1f))
-                Text(if (advancedTargetOpen) "▴ 收起" else "▾ 展开", fontSize = 9.sp, color = P.accent)
+                Text("高级：ProxyPin 深链", fontSize = 10.5.sp, color = P.textDim, modifier = Modifier.weight(1f))
+                Text(if (advancedTargetOpen) "▴ 收起" else "▾ 展开", fontSize = 10.5.sp, color = P.accent)
             }
             if (advancedTargetOpen) {
                 // 深链来自 ProxyPin 抓到的当前页面；点候选即插入打开深链积木。
@@ -618,12 +620,12 @@ private fun StageTargetApp(state: StudioState) {
                 }
                 if (state.stepDeepLinkStatus.isNotBlank()) {
                     Text(
-                        state.stepDeepLinkStatus, fontSize = 9.sp,
+                        state.stepDeepLinkStatus, fontSize = 10.5.sp,
                         color = if (state.stepDeepLinkStatus.startsWith("✓")) P.ok else P.info
                     )
                 }
                 if (state.stepDeepLinks.isNotEmpty()) {
-                    Text("点选深链即可插入「打开深链」步骤：", fontSize = 9.sp, color = P.textDim)
+                    Text("点选深链即可插入「打开深链」步骤：", fontSize = 10.5.sp, color = P.textDim)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -636,7 +638,7 @@ private fun StageTargetApp(state: StudioState) {
                 } else if (state.stepDeepLinkStatus.isBlank()) {
                     Text(
                         "先在真机打开目标页并让 ProxyPin 抓到请求，再点击上方抓取深链。",
-                        fontSize = 8.5.sp, color = P.textDim
+                        fontSize = 10.5.sp, color = P.textDim
                     )
                 }
             }
@@ -646,7 +648,7 @@ private fun StageTargetApp(state: StudioState) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("已有脚本？", fontSize = 10.sp, color = P.textDim)
+                Text("已有脚本？", fontSize = 10.5.sp, color = P.textDim)
                 StepImportMenuButton(state, label = "导入已有脚本 ▾")
             }
         }
@@ -673,7 +675,7 @@ private fun StepImportMenuButton(state: StudioState, label: String = "导入 ▾
                             fontWeight = FontWeight.Medium,
                             color = if (canvasBlockCount > 0) P.text else P.textDim
                         )
-                        Text("把当前画布流程拆成可换锚点的步骤", fontSize = 10.sp, color = P.textDim)
+                        Text("把当前画布流程拆成可换锚点的步骤", fontSize = 10.5.sp, color = P.textDim)
                     }
                 },
                 enabled = canvasBlockCount > 0,
@@ -686,7 +688,7 @@ private fun StepImportMenuButton(state: StudioState, label: String = "导入 ▾
                 text = {
                     Column {
                         Text("从模板库导入", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = P.text)
-                        Text("打开模板库，点「进分步编辑」导入", fontSize = 10.sp, color = P.textDim)
+                        Text("打开模板库，点「进分步编辑」导入", fontSize = 10.5.sp, color = P.textDim)
                     }
                 },
                 onClick = {
@@ -698,7 +700,7 @@ private fun StepImportMenuButton(state: StudioState, label: String = "导入 ▾
                 text = {
                     Column {
                         Text("导入本地 JS / 工程文件", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = P.text)
-                        Text("选择手机/电脑里的 .js 或 .a6proj.json", fontSize = 10.sp, color = P.textDim)
+                        Text("选择手机/电脑里的 .js 或 .a6proj.json", fontSize = 10.5.sp, color = P.textDim)
                     }
                 },
                 onClick = {
@@ -710,7 +712,7 @@ private fun StepImportMenuButton(state: StudioState, label: String = "导入 ▾
                 text = {
                     Column {
                         Text("从手机脚本导入", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = P.text)
-                        Text("打开手机工作区，点「分步编辑」拉取", fontSize = 10.sp, color = P.textDim)
+                        Text("打开手机工作区，点「分步编辑」拉取", fontSize = 10.5.sp, color = P.textDim)
                     }
                 },
                 onClick = {
@@ -747,8 +749,8 @@ private fun StageRecognize(state: StudioState) {
                     .clickable { advancedRecognitionOpen = !advancedRecognitionOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("高级识别（OCR 文字 / YOLO 视觉框）", fontSize = 10.sp, color = P.textDim, modifier = Modifier.weight(1f))
-                Text(if (advancedRecognitionOpen) "▴ 收起" else "▾ 展开", fontSize = 9.sp, color = P.accent)
+                Text("高级识别（OCR 文字 / YOLO 视觉框）", fontSize = 10.5.sp, color = P.textDim, modifier = Modifier.weight(1f))
+                Text(if (advancedRecognitionOpen) "▴ 收起" else "▾ 展开", fontSize = 10.5.sp, color = P.accent)
             }
             if (advancedRecognitionOpen) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -790,14 +792,14 @@ private fun StageRecognize(state: StudioState) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             "已识别 $locatableCount 个可定位节点（$clickableCount 个可点）",
-                            fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = P.text
+                            fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.text
                         )
-                        Text("去「③ 选择节点」点布局框即可真机点击并记步", fontSize = 8.5.sp, color = P.textDim)
+                        Text("去「③ 选择节点」点布局框即可真机点击并记步", fontSize = 10.5.sp, color = P.textDim)
                     }
                     SmallButton("去选节点 →", primary = true) { state.stepperGoToStage(2) }
                 }
             } else if (!state.stepBusy) {
-                Text("点「界面树识别」读取当前真机画面与控件树。", fontSize = 9.5.sp, color = P.textDim)
+                Text("点「界面树识别」读取当前真机画面与控件树。", fontSize = 10.5.sp, color = P.textDim)
             }
             // 原始界面树属于高级调试信息。
             if (advancedRecognitionOpen && state.stepLayoutsText.isNotBlank()) {
@@ -807,13 +809,13 @@ private fun StageRecognize(state: StudioState) {
                         .clickable { layoutsOpen = !layoutsOpen }.padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("界面树（${state.stepLayoutsText.lines().size} 行）", fontSize = 10.sp, color = P.textDim, modifier = Modifier.weight(1f))
-                    Text(if (layoutsOpen) "▴ 收起" else "▾ 展开", fontSize = 9.sp, color = P.accent)
+                    Text("界面树（${state.stepLayoutsText.lines().size} 行）", fontSize = 10.5.sp, color = P.textDim, modifier = Modifier.weight(1f))
+                    Text(if (layoutsOpen) "▴ 收起" else "▾ 展开", fontSize = 10.5.sp, color = P.accent)
                 }
                 if (layoutsOpen) {
                     Text(
                         state.stepLayoutsText.take(6000),
-                        fontSize = 8.sp, color = P.textDim, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        fontSize = 10.5.sp, color = P.textDim, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                         maxLines = 300, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(8.dp)
                     )
@@ -864,7 +866,7 @@ private fun LazyListScope.stagePickNodes(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("● 可点 · ↑pN 父可点 · ↓ 子可点 · ○ 文本", fontSize = 10.sp, color = P.textDim)
+                Text("● 可点 · ↑pN 父可点 · ↓ 子可点 · ○ 文本", fontSize = 10.5.sp, color = P.textDim)
                 TinyToggle("仅看可点", onlyClickable, onOnlyClickableChange)
             }
         }
@@ -988,7 +990,7 @@ private fun CandidateNodeRow(state: StudioState, row: CandidateRow) {
                 )
                 Text(
                     "${row.node.selectorBy} · ${row.node.shortClass} · y=${row.node.top}",
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
                     color = P.textDim,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1041,7 +1043,7 @@ private fun LazyListScope.stageReview(
                     Text(
                         if (target.isNotBlank()) "目标：$target · 按住右侧 ⋮⋮ 可拖动排序，点卡片可后插动作/积木/模块"
                         else "按住右侧 ⋮⋮ 可拖动排序，点击卡片可换锚点或后插动作/积木/模块",
-                        fontSize = 9.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        fontSize = 10.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1067,20 +1069,20 @@ private fun LazyListScope.stageReview(
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
-                            "🔁 监测到重复动作（出现 ${repeatedPattern.occurrences.size} 次，可精简 ${repeatedPattern.savedSteps} 步）",
+                            "监测到重复动作（出现 ${repeatedPattern.occurrences.size} 次，可精简 ${repeatedPattern.savedSteps} 步）",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = P.text
                         )
                         Text(
                             repeatedPattern.previewSummary,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.5.sp,
                             color = P.textDim,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SmallButton("✨ 生成模块并替换", primary = true) {
+                            SmallButton("生成模块并替换", primary = true) {
                                 state.stepperExtractRepeatedToModule(repeatedPattern)
                             }
                             SmallButton("忽略") {
@@ -1123,7 +1125,7 @@ private fun LazyListScope.stageReview(
     item(key = "review-note") {
         Text(
             "选中任意步骤可在其后插入动作、积木或模块；点「换锚点」可重选记忆锚点。审查完毕后在下方生成脚本。",
-            fontSize = 9.sp, color = P.textDim
+            fontSize = 10.5.sp, color = P.textDim
         )
     }
     item(key = "review-bottom-actions") {
@@ -1133,12 +1135,12 @@ private fun LazyListScope.stageReview(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SmallButton("✨ 生成脚本", primary = true, enabled = !state.stepBusy) {
+                SmallButton("生成脚本", primary = true, enabled = !state.stepBusy) {
                     state.stepperGenerateAndClose()
                 }
-                SmallButton("🎬 录制我的操作") { state.openRecorder() }
+                SmallButton("录制我的操作") { state.openRecorder() }
             }
-            if (state.recorderState.note.isNotBlank()) Text(state.recorderState.note, fontSize = 9.5.sp, color = P.info)
+            if (state.recorderState.note.isNotBlank()) Text(state.recorderState.note, fontSize = 10.5.sp, color = P.info)
         }
     }
 }
@@ -1206,10 +1208,10 @@ private fun StepEntryRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("#${index + 1}", fontSize = 9.5.sp, color = if (selected || isDragging) P.accent else P.textDim, fontWeight = if (selected || isDragging) FontWeight.Bold else FontWeight.Normal)
+            Text("#${index + 1}", fontSize = 10.5.sp, color = if (selected || isDragging) P.accent else P.textDim, fontWeight = if (selected || isDragging) FontWeight.Bold else FontWeight.Normal)
             Text(
                 if (tapEntry != null) "点击" else "动作",
-                fontSize = 8.5.sp, fontWeight = FontWeight.Medium,
+                fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
                 color = if (tapEntry != null) P.ok else P.info
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -1220,6 +1222,16 @@ private fun StepEntryRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                // C1：审查页单步验活结果
+                com.autojs6.studio.ui.stepVerifyResults[entry.id]?.let { r ->
+                    val (txt, col) = when {
+                        r == "run" -> "检查中…" to P.textDim
+                        r.startsWith("ok:") -> "✓ " + r.removePrefix("ok:") to P.ok
+                        r.startsWith("warn:") -> r.removePrefix("warn:") to P.warn
+                        else -> r.removePrefix("err:") to P.err
+                    }
+                    Text(txt, fontSize = 10.5.sp, color = col, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 if (tapEntry != null) {
                     val byLabel = if (tapEntry.by == "desc") "desc" else "text"
                     val matchLabel = when (tapEntry.match) {
@@ -1230,7 +1242,7 @@ private fun StepEntryRow(
                     val compassLabel = if (tapEntry.compass.isBlank()) "直点" else "寻父:${tapEntry.compass}"
                     Text(
                         "$byLabel · $matchLabel · $compassLabel · 记忆 ${anchorOptions.size} 个锚点",
-                        fontSize = 8.5.sp,
+                        fontSize = 10.5.sp,
                         color = P.textDim,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1238,7 +1250,10 @@ private fun StepEntryRow(
                 }
             }
             if (selected) {
-                Text("已选中", fontSize = 8.5.sp, fontWeight = FontWeight.SemiBold, color = P.accent)
+                Text("已选中", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.accent)
+            }
+            if (tapEntry != null) {
+                SmallButton("测一下") { state.verifyStepAnchor(tapEntry) }
             }
             // 按住直接上下拖动排序手柄（稳定绑定 entry.id，换位重组不断手势）
             Box(
@@ -1331,7 +1346,7 @@ private fun StepEntryRow(
             ) {
                 Text(
                     "在第 ${index + 1} 步后插入",
-                    fontSize = 9.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = P.accent
                 )
@@ -1402,7 +1417,7 @@ private fun StepEntryRow(
                                     text = {
                                         Column {
                                             Text("当前画布暂无自定义模块", fontSize = 12.sp, color = P.textDim)
-                                            Text("在画布顶栏点「+ 模块」创建子流程后即可插入", fontSize = 9.5.sp, color = P.textDim)
+                                            Text("在画布顶栏点「+ 模块」创建子流程后即可插入", fontSize = 10.5.sp, color = P.textDim)
                                         }
                                     },
                                     enabled = false,
@@ -1418,7 +1433,7 @@ private fun StepEntryRow(
                                                     "含 ${mod.children["body"].orEmpty().size} 块积木" +
                                                         if (mod.args.isNotBlank()) " · 参数 ${mod.args}" else ""
                                                 }
-                                                Text(sub, fontSize = 9.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(sub, fontSize = 10.5.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         },
                                         onClick = {
@@ -1450,14 +1465,14 @@ private fun StepEntryRow(
                 ) {
                     Text(
                         "重选记忆锚点（点击即替换本步）",
-                        fontSize = 9.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = P.accent,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
                         if (manualOpen) "收起微调 ▴" else "✎ 手动微调",
-                        fontSize = 9.sp,
+                        fontSize = 10.5.sp,
                         color = P.info,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
@@ -1480,7 +1495,7 @@ private fun StepEntryRow(
                 if (manualOpen) {
                     Divider()
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("手动微调定位参数", fontSize = 9.5.sp, fontWeight = FontWeight.Medium, color = P.text)
+                        Text("手动微调定位参数", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.text)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -1558,14 +1573,14 @@ private fun StepAnchorOptionRow(
     ) {
         Text(
             if (active) "✓" else "○",
-            fontSize = 10.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold,
             color = if (active) P.ok else P.textDim
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 option.title.ifBlank { "「${option.value.trim()}」" },
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (active) P.ok else P.text,
                 maxLines = 2,
@@ -1582,7 +1597,7 @@ private fun StepAnchorOptionRow(
             }
             Text(
                 sub,
-                fontSize = 8.5.sp,
+                fontSize = 10.5.sp,
                 color = P.textDim,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -1590,7 +1605,7 @@ private fun StepAnchorOptionRow(
         }
         Text(
             badge,
-            fontSize = 8.5.sp,
+            fontSize = 10.5.sp,
             fontWeight = FontWeight.Medium,
             color = if (active) P.ok else P.accent,
             modifier = Modifier
@@ -1605,9 +1620,9 @@ private fun StepAnchorOptionRow(
 private fun StepMiniToggle(label: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         label,
-        fontSize = 9.sp,
+        fontSize = 10.5.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (selected) P.bg else P.text,
+        color = if (selected) P.onAccent else P.text,
         modifier = Modifier
             .clip(RoundedCornerShape(5.dp))
             .background(if (selected) P.accent else P.codeBg)
@@ -1649,7 +1664,7 @@ internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, com
                     ) {
                         Text(
                             "${index + 1}.$title",
-                            fontSize = 10.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = when {
                                 active -> P.accent
@@ -1691,7 +1706,7 @@ internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, com
                             } else {
                                 Text(
                                     "${index + 1}",
-                                    fontSize = 10.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (active) P.onAccent else P.textDim
                                 )
@@ -1699,7 +1714,7 @@ internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, com
                         }
                         Text(
                             title,
-                            fontSize = 10.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (active) P.text else P.textDim,
                             maxLines = 1,
@@ -1727,7 +1742,7 @@ internal fun StepTargetMismatchBar(state: StudioState) {
     ) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("检测到前台是「$label」", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.warn)
-            Text("当前目标仍是「$current」。请切回目标 App 后重新识别，或切换目标。", fontSize = 9.sp, color = P.textDim)
+            Text("当前目标仍是「$current」。请切回目标 App 后重新识别，或切换目标。", fontSize = 10.5.sp, color = P.textDim)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallButton("切换为 ${label.take(12)}", primary = true) { state.stepperSwitchToForegroundTarget() }
                 SmallButton("重新识别") { state.stepperRecheckTarget() }

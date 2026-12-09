@@ -565,6 +565,12 @@ object Diagnose {
             if (m.children["body"].isNullOrEmpty()) add(Level.INFO, "模块「$name」是空的", "空模块可以占位，但调用它什么也不做")
         }
 
+        // C2：脚本级 AST 静态线索（与积木级 rawjs_const_reassign 去重）
+        issues += ScriptLint.scan(project).filterNot { l ->
+            l.ruleId == "lint_const_reassign" &&
+                issues.any { it.ruleId == "rawjs_const_reassign" && it.blockId == l.blockId }
+        }
+
         return issues.sortedBy { it.level.ordinal }
     }
 

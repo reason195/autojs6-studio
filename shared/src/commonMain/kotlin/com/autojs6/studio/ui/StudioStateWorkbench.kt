@@ -1,61 +1,23 @@
 package com.autojs6.studio.ui
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.autojs6.studio.ai.BlockPatch
-import com.autojs6.studio.ai.BlockPatchOp
-import com.autojs6.studio.ai.LlmClient
 import com.autojs6.studio.ai.LlmConfig
-import com.autojs6.studio.ai.LlmModelInfo
 import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.audit.AuditController
-import com.autojs6.studio.audit.AuditRow
 import com.autojs6.studio.bridge.BridgeException
 import com.autojs6.studio.bridge.CallMcpGatewayOptions
-import com.autojs6.studio.bridge.DeviceInfo
-import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.ProxyPinBridge
 import com.autojs6.studio.bridge.ProxyPinFlow
-import com.autojs6.studio.security.Redaction
-import com.autojs6.studio.security.RedactionReport
-import com.autojs6.studio.security.UrlSecurity
-import com.autojs6.studio.catalog.CodeGen
-import com.autojs6.studio.diagnose.Diagnose
-import com.autojs6.studio.diagnose.Issue
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Block
-import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.model.Ids
-import com.autojs6.studio.store.ProjectRepo
-import com.autojs6.studio.model.Samples
-import com.autojs6.studio.picker.PickKind
-import com.autojs6.studio.picker.PickTarget
-import com.autojs6.studio.picker.PickerController
-import com.autojs6.studio.picker.PickerState
-import com.autojs6.studio.platform.Platform
-import com.autojs6.studio.platform.nowMillis
-import com.autojs6.studio.recorder.RecorderController
-import com.autojs6.studio.recorder.RecorderState
 import com.autojs6.studio.runtime.LogEntry
-import com.autojs6.studio.runtime.RunResult
 import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.TemplateStep
-import com.autojs6.studio.step.StepTemplates
-import com.autojs6.studio.step.TemplateActionDef
-import com.autojs6.studio.step.NodeTapStep
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.HttpClientEngineFactory
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -109,7 +71,6 @@ import kotlinx.serialization.json.put
             } catch (e: Exception) {
                 stepStatus = "启动失败：${e.message}"
             } finally {
-                stepBusy = false
             }
         }
     }
@@ -374,7 +335,6 @@ import kotlinx.serialization.json.put
             } catch (e: Exception) {
                 stepStatus = "OCR 识别失败：${e.message}"
             } finally {
-                stepBusy = false
             }
         }
     }
@@ -411,7 +371,6 @@ import kotlinx.serialization.json.put
             } catch (e: Exception) {
                 stepStatus = "抓取 layouts 失败：${e.message}"
             } finally {
-                stepBusy = false
             }
         }
     }

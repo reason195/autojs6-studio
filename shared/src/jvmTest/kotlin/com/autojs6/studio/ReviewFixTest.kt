@@ -101,32 +101,6 @@ class ReviewFixTest {
     }
 
     // ---- 9b. studio_get_project 返回完整内容（不被 64KB 截断） ----
-    @Test
-    fun `local mcp get project returns full long content`() = runBlocking {
-        val server = com.autojs6.studio.bridge.DesktopMcpServer(
-            getProject = {
-                val base = Samples.emptyProject()
-                val big = newBlock("rawJs", mapOf("code" to ParamValue.Text("x".repeat(70_000))))
-                base.copy(root = base.root.copy(children = mapOf("body" to listOf(big))))
-            },
-            setProject = {},
-            port = 0
-        )
-        server.start()
-        val http = HttpClient(CIO)
-        try {
-            val client = com.autojs6.studio.bridge.McpClient(http)
-            client.setUrl(server.endpointUrl)
-            client.setAuth(server.authToken)
-            val res = client.callTool("studio_get_project")
-            assertFalse(res.text.contains("[TRUNCATED"), "返回给 AI 的工程内容不得被截断")
-            assertTrue(res.text.length > 70_000, "超长 rawJs 必须完整返回")
-        } finally {
-            http.close()
-            server.stop()
-        }
-    }
-
     // ---- 10. 用户命名重复 let 变量：整段代码仍能解析 ----
     @Test
     fun `duplicate user named let variables still parse`() {

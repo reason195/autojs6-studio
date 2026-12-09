@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.autojs6.studio.ui.AndroidColors
@@ -98,9 +99,15 @@ class MainActivity : ComponentActivity() {
         const val MAX_OPEN_BYTES = 10 * 1024 * 1024
     }
 
+    override fun onStop() {
+        // 进程可能在后台被直接杀掉、dispose 不会执行：离开前台时把防抖窗口里的编辑同步落盘。
+        vm.state.flushSave()
+        super.onStop()
+    }
+
     override fun onDestroy() {
         SafBridge.detach(safHost)
-        if (StudioRuntime.state === vm.state) StudioRuntime.state = null
+        // StudioRuntime.state 由 StudioViewModel.onCleared 解绑；这里置空会让存活的悬浮条在转屏后失灵。
         super.onDestroy()
     }
 
@@ -188,11 +195,11 @@ class MainActivity : ComponentActivity() {
         // On Android 12+ (API 31+) pull the system dynamic palette and map it onto StudioColors
         // so the app feels native to the user's wallpaper colour.
         // Below Android 12 use the fixed Material You purple fallback (AndroidColors).
-        val androidStyle: StudioStyle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val dyn = dynamicLightColorScheme(this)
+        fun buildAndroidStyle(dark: Boolean): StudioStyle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val dyn = if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
             val dynColors = StudioColors(
-                bg         = dyn.background,
-                panel      = dyn.surface,
+                bg         = if (dark) dyn.surfaceContainerLowest else dyn.surfaceContainerLow,
+                panel      = if (dark) dyn.surfaceContainer else dyn.surfaceContainerLowest,
                 panelAlt   = dyn.surfaceVariant,
                 border     = dyn.outline,
                 borderSoft = dyn.outlineVariant,
@@ -206,18 +213,21 @@ class MainActivity : ComponentActivity() {
                 info       = AndroidColors.info,
                 codeBg     = dyn.surfaceContainer,
                 codeHl     = dyn.primaryContainer,
-                scrim      = AndroidColors.scrim,
-                card       = dyn.surfaceContainerHigh,
+                scrim      = if (dark) AndroidDarkColors.scrim else AndroidColors.scrim,
+                card       = if (dark) dyn.surfaceContainerHigh else dyn.surfaceContainerLowest,
+                isDark     = dark,
             )
             AndroidStyle.copy(colors = dynColors)
         } else {
-            AndroidStyle
+            if (dark) AndroidDarkStyle else AndroidStyle
         }
 
         setContent {
             // State lives in the ViewModel: rotation / dark-mode / font-size changes keep the
             // project, undo stack, tokens, a running simulation and an open panel.
             val state = vm.state
+            val dark = state.themeMode.resolveDark()
+            val androidStyle = androidx.compose.runtime.remember(dark) { buildAndroidStyle(dark) }
             StudioTheme(style = androidStyle) {
                 Surface(Modifier.fillMaxSize(), color = Palette.bg) {
                     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().imePadding().padding(0.dp)) {

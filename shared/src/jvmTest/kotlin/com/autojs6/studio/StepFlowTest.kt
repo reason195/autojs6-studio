@@ -120,7 +120,7 @@ class StepFlowTest {
             assertEquals(originalProject, s.repo.current, "确认前不能替换工程")
             s.stepperConfirmReplaceCurrent()
             assertEquals("com.jingdong.app.mall", s.stepTargetPkg)
-            assertTrue(s.stepEntries.isEmpty(), "确认替换后应清空已录步骤")
+            assertTrue(s.stepEntries.isNotEmpty(), "C1：确认替换后应保留步骤草稿与锚点记忆")
             assertTrue(s.stepCandidates.isEmpty(), "确认替换后应清空候选按钮")
             assertTrue("已替换当前工程" in s.stepStatus, "应给出生成成功提示：${s.stepStatus}")
 
@@ -419,7 +419,7 @@ class StepFlowTest {
             assertEquals(originalProject, s.repo.current, "保存新脚本不能替换当前工程")
             assertTrue(!platform.lastSavedText.isNullOrBlank(), "应导出生成的 JS 代码")
             assertTrue("已保存新脚本" in s.stepStatus)
-            assertTrue(s.stepEntries.isEmpty(), "成功保存后清理已生成步骤")
+            assertTrue(s.stepEntries.isNotEmpty(), "C1：成功保存后应保留步骤草稿与锚点记忆")
         } finally {
             s.dispose()
         }

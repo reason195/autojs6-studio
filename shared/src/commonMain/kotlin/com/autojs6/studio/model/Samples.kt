@@ -1,6 +1,7 @@
 package com.autojs6.studio.model
 
 import com.autojs6.studio.config.AppConfig
+import com.autojs6.studio.platform.nowMillis
 
 /** Factory for creating blank projects wired with configured device defaults. */
 object Samples {
@@ -13,6 +14,6 @@ object Samples {
             url = AppConfig.devices.firstOrNull()?.url ?: "",
             devices = AppConfig.devices
         ),
-        createdAt = currentTimeMillis()
+        createdAt = nowMillis()
     )
 }

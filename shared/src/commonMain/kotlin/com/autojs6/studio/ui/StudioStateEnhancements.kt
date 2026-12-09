@@ -344,6 +344,7 @@ private fun validateWorkspaceRelativePath(raw: String): String? {
 
 fun StudioState.openDeviceScriptsDialog() {
     deviceScriptsDialogOpen = true
+    if (devicePushPath.isBlank()) devicePushPath = repo.current.deviceScriptPath
     if (devicePushPath.isBlank()) {
         val base = repo.current.name.ifBlank { "autojs6_studio" }.replace(UNSAFE_FILENAME_RE, "_")
         devicePushPath = "$base.js"
@@ -410,7 +411,7 @@ fun StudioState.importDeviceScript(path: String) {
             val result = withContext(Dispatchers.Default) { ScriptImporter.import(content, name) }
             if (!deviceScriptsDialogOpen || normUrl(bridgeUrl) != targetNorm) return@launch
             repo.snapshot("从手机导入脚本")
-            repo.setProjectDirect(result.project)
+            repo.setProjectDirect(result.project.copy(deviceScriptPath = path))
             devicePushPath = path
             refreshAll()
             deviceScriptsDialogOpen = false
@@ -447,7 +448,7 @@ fun StudioState.importDeviceScriptToStepper(path: String) {
             if (!deviceScriptsDialogOpen || normUrl(bridgeUrl) != targetNorm) return@launch
             devicePushPath = path
             deviceScriptsDialogOpen = false
-            stepperImportProject(result.project, "手机脚本：$name")
+            stepperImportProject(result.project.copy(deviceScriptPath = path), "手机脚本：$name")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -505,6 +506,9 @@ fun StudioState.pushCurrentProjectToDevice(targetPath: String) {
             withContext(Dispatchers.Default) { bridge.filesWrite(cleanPath, code, overwrite = true) }
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             devicePushPath = cleanPath
+            if (repo.current.deviceScriptPath != cleanPath) {
+                repo.setProject(repo.current.copy(deviceScriptPath = cleanPath), "关联手机脚本", snapshot = false)
+            }
             deviceScriptsStatus = "✓ 已保存到手机 AutoJs6 工作区：$cleanPath"
             toast("已推送保存到手机：$cleanPath")
             val scan = runSuspendCatching {

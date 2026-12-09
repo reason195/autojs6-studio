@@ -50,9 +50,9 @@ import com.autojs6.studio.ui.panes.TinyToggle
 
 /**
  * 零代码 AI 脚本生成 + ProxyPin 全链路抓包工作台：
- *  - 子页 1「🤖 AI 生成脚本」：用自然语言 + 真机控件树（含 compass）+ ProxyPin 深链一键生成整套可运行护栏积木，
+ *  - 子页 1「AI 生成脚本」：用自然语言 + 真机控件树（含 compass）+ ProxyPin 深链一键生成整套可运行护栏积木，
  *    支持从零生成、末尾追加与报错自动诊断修复，内置多通道大模型配置（Gemini / OpenAI 兼容 / Ollama / LM Studio）；
- *  - 子页 2「🔍 ProxyPin 抓包」：深链抓取、历史会话切换、请求/响应体全文搜索（search_flows）、
+ *  - 子页 2「ProxyPin 抓包」：深链抓取、历史会话切换、请求/响应体全文搜索（search_flows）、
  *    HTTPS 解密与黑白名单诊断、任意接口点选详情/重放（replay_flow）/导出脱敏 cURL/生成请求积木。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -64,8 +64,8 @@ fun AiTrafficPane(state: StudioState, modifier: Modifier = Modifier) {
     ) {
         SectionTabs(
             tabs = listOf(
-                "ai" to "🤖 AI 生成与修错",
-                "traffic" to "🔍 ProxyPin 抓包"
+                "ai" to "AI 生成与修错",
+                "traffic" to "ProxyPin 抓包"
             ),
             selected = state.aiPaneSubTab,
             onSelect = { state.aiPaneSubTab = it }
@@ -93,7 +93,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(Modifier.weight(1f)) {
-                Text("🤖 AI 零代码脚本生成", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Text("AI 零代码脚本生成", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Text("描述需求 → 生成/控机探索 → 审阅人话步骤 → 一键写入画布", fontSize = 11.sp, color = Palette.textDim)
             }
             when {
@@ -161,7 +161,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 if (state.stepDeepLinks.isNotEmpty()) add("${state.stepDeepLinks.size} 条深链")
             }
             Text(
-                "📱 已连接真机（已感知${ctxParts.joinToString(" · ")}）",
+                "已连接真机（已感知${ctxParts.joinToString(" · ")}）",
                 fontSize = 10.5.sp,
                 color = Palette.ok
             )
@@ -212,7 +212,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 if (latestErr.isNotBlank()) {
                     Text(
                         "最近报错：${latestErr.take(120)}",
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         color = Palette.warn,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -222,15 +222,15 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     val diagDetail = firstDiag.hint.ifBlank { firstDiag.plainReason }
                     Text(
                         if (diagDetail.isNotBlank()) "静态诊断：${firstDiag.title} — $diagDetail" else "静态诊断：${firstDiag.title}",
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         color = Palette.warn,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 } else {
                     Text(
-                        "尚未捕获到运行报错；可先到「运行 → 发送到真机」跑一遍再点「🤖 AI 修复」，或直接在下方写明要修的步骤。",
-                        fontSize = 10.sp,
+                        "尚未捕获到运行报错；可先到「运行 → 发送到真机」跑一遍再点「AI 修复」，或直接在下方写明要修的步骤。",
+                        fontSize = 10.5.sp,
                         color = Palette.textDim
                     )
                 }
@@ -265,9 +265,9 @@ private fun AiWorkflowSubPane(state: StudioState) {
             val primaryLabel = when {
                 state.aiWorkflowBusy && state.aiWorkflowMode == AiGenMode.FIX_CURRENT -> "正在诊断修复…"
                 state.aiWorkflowBusy -> "AI 规划中…"
-                state.aiWorkflowMode == AiGenMode.FIX_CURRENT -> "🔧 诊断并修复当前脚本"
+                state.aiWorkflowMode == AiGenMode.FIX_CURRENT -> "诊断并修复当前脚本"
                 state.aiWorkflowMode == AiGenMode.APPEND_STEPS -> "➕ 生成追加步骤"
-                else -> "✨ 生成积木步骤"
+                else -> "生成积木步骤"
             }
             SmallButton(
                 primaryLabel,
@@ -282,13 +282,13 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 }
             } else {
                 SmallButton(
-                    "🕹️ AI 控机探索",
+                    "AI 控机探索",
                     enabled = !state.aiWorkflowBusy
                 ) {
                     state.requestAiDeviceAgentExplore()
                 }
             }
-            SmallButton(if (modelConfigOpen) "🔧 收起模型" else "🔧 模型配置") {
+            SmallButton(if (modelConfigOpen) "收起模型" else "模型配置") {
                 modelConfigOpen = !modelConfigOpen
             }
             SmallButton(if (advancedOptionsOpen) "⚙️ 收起选项" else "⚙️ 上下文选项") {
@@ -308,7 +308,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
         }
         Text(
             "当前配置：$optionSummary",
-            fontSize = 10.sp,
+            fontSize = 10.5.sp,
             color = Palette.textDim,
             modifier = Modifier
                 .fillMaxWidth()
@@ -347,7 +347,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     }
                     if (!state.aiAgentRunning) {
                         SmallButton(
-                            "🔁 真机试跑并修错",
+                            "真机试跑并修错",
                             enabled = !state.aiWorkflowBusy
                         ) {
                             state.requestAiAutoVerifyRepair()
@@ -392,7 +392,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("🔒 AI 控机云端外发与授权确认", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Text("AI 控机云端外发与授权确认", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Text(note, fontSize = 10.5.sp, color = Palette.textDim)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallButton("确认授权并启动", primary = true, enabled = !state.aiAgentRunning) {
@@ -437,7 +437,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "🕹️ AI 控机轨迹（已执行 ${state.aiAgentTraces.size} 步）",
+                        "AI 控机轨迹（已执行 ${state.aiAgentTraces.size} 步）",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Palette.text,
@@ -464,10 +464,10 @@ private fun AiWorkflowSubPane(state: StudioState) {
                                 color = if (t.ok) Palette.ok else Palette.warn
                             )
                             Text(t.title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text, modifier = Modifier.weight(1f))
-                            Text(t.action.label, fontSize = 9.5.sp, color = Palette.textDim)
+                            Text(t.action.label, fontSize = 10.5.sp, color = Palette.textDim)
                         }
                         if (t.thought.isNotBlank()) {
-                            Text("思考：${t.thought}", fontSize = 10.sp, color = Palette.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("思考：${t.thought}", fontSize = 10.5.sp, color = Palette.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         val locInfo = buildString {
                             if (t.selectorValue.isNotBlank()) {
@@ -478,7 +478,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                             }
                         }
                         if (locInfo.isNotBlank()) {
-                            Text(locInfo, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace, color = Palette.info, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(locInfo, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = Palette.info, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -495,7 +495,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text("🔁 真机自动试跑修复记录", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Text("真机自动试跑修复记录", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 state.aiAgentRepairLogs.forEach { line ->
                     Text("• $line", fontSize = 10.5.sp, color = Palette.textDim)
                 }
@@ -513,10 +513,10 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("🔒 云端外发前脱敏确认", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Text("云端外发前脱敏确认", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Text(
                     preview,
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = Palette.textDim,
                     maxLines = 12,
@@ -536,7 +536,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
     val plan = state.aiWorkflowPlan
     if (plan == null && !state.aiWorkflowBusy && !state.aiAgentRunning) {
         Text(
-            "💡 提示：输入具体需求或切换到「修当前脚本」后点击主按钮，生成的步骤清单会显示在这里，审阅无误后再写入画布。",
+            "提示：输入具体需求或切换到「修当前脚本」后点击主按钮，生成的步骤清单会显示在这里，审阅无误后再写入画布。",
             fontSize = 11.sp,
             color = Palette.textDim,
             modifier = Modifier.padding(horizontal = 4.dp)
@@ -548,7 +548,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
         StudioCard(accentBorder = if (isFallbackDraft) Palette.warn.copy(alpha = 0.6f) else Palette.ok.copy(alpha = 0.45f)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    if (isFixPlan) "🔧 修复方案 · ${p.projectName}" else "📋 ${p.projectName}",
+                    if (isFixPlan) "修复方案 · ${p.projectName}" else "${p.projectName}",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Palette.text,
@@ -568,6 +568,25 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     fontSize = 10.5.sp,
                     color = Palette.info
                 )
+                // C3：步骤级 Diff 审阅
+                val diff = remember(p, state.repo.current) {
+                    com.autojs6.studio.ai.AiPlanDiff.diff(state.repo.current.root.children["body"].orEmpty(), p.steps)
+                }
+                Text(diff.badge, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                diff.changes.take(12).forEach { c ->
+                    val (sign, color) = when (c.kind) {
+                        com.autojs6.studio.ai.StepChange.Kind.ADDED -> "+" to Palette.ok
+                        com.autojs6.studio.ai.StepChange.Kind.MODIFIED -> "~" to Palette.warn
+                        com.autojs6.studio.ai.StepChange.Kind.REMOVED -> "-" to Palette.err
+                    }
+                    val detail = when (c.kind) {
+                        com.autojs6.studio.ai.StepChange.Kind.MODIFIED -> "${c.before} → ${c.after}"
+                        com.autojs6.studio.ai.StepChange.Kind.ADDED -> c.after
+                        com.autojs6.studio.ai.StepChange.Kind.REMOVED -> c.before
+                    }
+                    Text("$sign ${c.type}  $detail", fontSize = 10.5.sp, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (diff.changes.size > 12) Text("…另有 ${diff.changes.size - 12} 处改动", fontSize = 10.5.sp, color = Palette.textDim)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -586,7 +605,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     p.tips.forEach { tip ->
-                        Text("💡 $tip", fontSize = 10.5.sp, color = Palette.textDim)
+                        Text("$tip", fontSize = 10.5.sp, color = Palette.textDim)
                     }
                 }
             }
@@ -636,7 +655,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 Text("Google Gemini（推荐，支持多模态看图控机）", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text)
                 Text(
                     "额度说明：走独立 Gemini API（Google AI Studio 免费层可直接试用；Google AI Pro 会员可在 AI Studio 领取月度 Cloud Credits 抵扣，固化后的脚本完全离线运行不耗额度）。",
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
                     color = Palette.textDim
                 )
                 InlineField(
@@ -746,7 +765,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             SmallButton(
-                if (state.llmTestBusy) "测试中…" else "🔌 测试模型连通",
+                if (state.llmTestBusy) "测试中…" else "测试模型连通",
                 primary = true,
                 enabled = !state.llmTestBusy
             ) {
@@ -825,10 +844,10 @@ private fun AiStepPreviewRow(index: Int, step: AiStepSpec, indent: Int) {
             Column(Modifier.weight(1f)) {
                 Text(label, fontSize = 11.5.sp, color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (summaryParam.isNotBlank()) {
-                    Text(summaryParam, fontSize = 9.5.sp, color = Palette.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(summaryParam, fontSize = 10.5.sp, color = Palette.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Text(step.type, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = Palette.textDim)
+            Text(step.type, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = Palette.textDim)
         }
         step.children.forEachIndexed { cIdx, child ->
             AiStepPreviewRow(index = cIdx + 1, step = child, indent = indent + 1)
@@ -840,7 +859,7 @@ private fun AiStepPreviewRow(index: Int, step: AiStepSpec, indent: Int) {
 private fun ModelChipsRow(state: StudioState, pid: LlmProviderId) {
     val err = state.llmModelsError[pid]
     if (!err.isNullOrBlank()) {
-        Text("拉取失败：$err", fontSize = 10.sp, color = Palette.warn)
+        Text("拉取失败：$err", fontSize = 10.5.sp, color = Palette.warn)
     }
     val models = state.llmModelOptions[pid].orEmpty()
     if (models.isEmpty()) return
@@ -942,7 +961,7 @@ private fun ModelChipsRow(state: StudioState, pid: LlmProviderId) {
                             if (m.displayName.isNotBlank() && !m.displayName.equals(m.id, ignoreCase = true)) {
                                 Text(
                                     m.displayName,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 10.5.sp,
                                     color = Palette.textDim,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -950,7 +969,7 @@ private fun ModelChipsRow(state: StudioState, pid: LlmProviderId) {
                             }
                         }
                         if (active) {
-                            Text("✓ 当前", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Palette.ok)
+                            Text("✓ 当前", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.ok)
                         }
                     }
                 }
@@ -1011,7 +1030,7 @@ private fun ModelChipsRow(state: StudioState, pid: LlmProviderId) {
                                             color = if (active) Palette.accent else Palette.text
                                         )
                                         if (m.displayName.isNotBlank() && !m.displayName.equals(m.id, ignoreCase = true)) {
-                                            Text(m.displayName, fontSize = 10.sp, color = Palette.textDim)
+                                            Text(m.displayName, fontSize = 10.5.sp, color = Palette.textDim)
                                         }
                                     }
                                     if (active) {
@@ -1046,7 +1065,7 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
     StudioCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("🔍 深链抓取（ProxyPin）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                Text("深链抓取（ProxyPin）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Text("自动识别 App Scheme（如 openapp://、tbopen://）与活动页 URL，支持 HTTPS 解密自检", fontSize = 11.sp, color = Palette.textDim)
             }
             if (state.stepDeepLinkBusy) {
@@ -1078,13 +1097,13 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             SmallButton(
-                if (state.stepDeepLinkBusy) "抓取中…" else "🔍 一键抓取深链",
+                if (state.stepDeepLinkBusy) "抓取中…" else "一键抓取深链",
                 primary = true,
                 enabled = !state.stepDeepLinkBusy
             ) {
                 state.stepperFetchDeepLinksFromProxyPin()
             }
-            SmallButton("🔐 诊断 HTTPS 解密", enabled = !state.proxyPinActionBusy) {
+            SmallButton("诊断 HTTPS 解密", enabled = !state.proxyPinActionBusy) {
                 state.diagnoseProxyPinSsl()
             }
             if (allLinks.isNotEmpty()) {
@@ -1146,7 +1165,7 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
                             )
                             Text(
                                 link.substringBefore("://").ifBlank { "url" } + "://",
-                                fontSize = 10.sp,
+                                fontSize = 10.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = Palette.textDim,
                                 maxLines = 1,
@@ -1373,7 +1392,7 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(f.method, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Palette.accent, fontFamily = FontFamily.Monospace)
+                            Text(f.method, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Palette.accent, fontFamily = FontFamily.Monospace)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
                                     f.path.ifBlank { f.url },
@@ -1386,7 +1405,7 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
                                 if (f.domain.isNotBlank()) {
                                     Text(
                                         f.domain,
-                                        fontSize = 9.5.sp,
+                                        fontSize = 10.5.sp,
                                         fontFamily = FontFamily.Monospace,
                                         color = Palette.textDim,
                                         maxLines = 1,
@@ -1398,10 +1417,10 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
                                 Badge("×${group.count}", BadgeKind.RUN)
                             }
                             if (f.status > 0) {
-                                Text("${f.status}", fontSize = 9.5.sp, color = if (f.status in 200..299) Palette.ok else Palette.warn, fontFamily = FontFamily.Monospace)
+                                Text("${f.status}", fontSize = 10.5.sp, color = if (f.status in 200..299) Palette.ok else Palette.warn, fontFamily = FontFamily.Monospace)
                             }
                             if (f.isWebSocket) {
-                                Text("WS", fontSize = 9.sp, color = Palette.info)
+                                Text("WS", fontSize = 10.5.sp, color = Palette.info)
                             }
                         }
                     }
@@ -1411,7 +1430,7 @@ private fun ProxyPinTrafficSubPane(state: StudioState) {
             if (state.selectedTrafficDetailText.isNotBlank()) {
                 Text(
                     state.selectedTrafficDetailText,
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = Palette.text,
                     maxLines = 16,

@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
@@ -309,6 +312,8 @@ private fun BlockCard(
             .fillMaxWidth()
             .zIndex(if (isDragging) 10f else 0f)
             .graphicsLayer {
+                // C1：被跳过的积木半透明显示
+                alpha = if (block.disabled) 0.5f else 1f
                 translationY = dragOffsetY
                 if (isDragging) {
                     scaleX = 1.015f
@@ -337,6 +342,7 @@ private fun BlockCard(
         Column(
             Modifier
                 .fillMaxWidth()
+                .animateContentSize(androidx.compose.animation.core.spring(stiffness = 500f, dampingRatio = 0.85f))
                 .then(if (selected) Modifier.background(accent.copy(alpha = 0.035f)) else Modifier)
                 .clickable { repo.select(block.id) }
                 .padding(horizontal = 13.dp, vertical = 11.dp)
@@ -347,6 +353,14 @@ private fun BlockCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
+                // 步骤序号徽章（同层顺序 01、02…）
+                Text(
+                    (index + 1).toString().padStart(2, '0'),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    color = P.textDim.copy(alpha = 0.7f)
+                )
                 Box(
                     Modifier
                         .size(
@@ -361,6 +375,7 @@ private fun BlockCard(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = P.text,
+                    textDecoration = if (block.disabled) TextDecoration.LineThrough else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -368,7 +383,7 @@ private fun BlockCard(
                 if (block.params["expr"]?.asText()?.isNotBlank() == true) {
                     Text(
                         "fx",
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = P.accent,
                         modifier = Modifier
@@ -491,12 +506,12 @@ private fun BlockCard(
                             drag.registerContainer(DropContainer(block.id, slotDef.key, kids.size, it.boundsInRoot()))
                         } else Modifier)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(P.bg.copy(alpha = 0.65f))
-                        .border(
-                            width = if (hot) 1.5.dp else 1.dp,
-                            color = if (hot) P.accent else P.borderSoft,
-                            shape = RoundedCornerShape(10.dp)
-                        )
+                        // 缩进引导线：左侧 2dp 分类色 + 极淡底色，取代灰框套灰框
+                        .background(accent.copy(alpha = 0.03f))
+                        .drawBehind {
+                            drawRect(accent.copy(alpha = 0.55f), size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height))
+                        }
+                        .then(if (hot) Modifier.border(1.5.dp, P.accent, RoundedCornerShape(10.dp)) else Modifier)
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -552,6 +567,7 @@ private fun BlockActionBar(block: Block, repo: ProjectRepo, onCommit: () -> Unit
         ActionPill(Icons.Filled.KeyboardArrowUp, "上移") { repo.shiftBlock(block.id, -1); onCommit() }
         ActionPill(Icons.Filled.KeyboardArrowDown, "下移") { repo.shiftBlock(block.id, 1); onCommit() }
         ActionPill(Icons.Filled.AddCircle, "复制") { repo.duplicateBlock(block.id); onCommit() }
+        ActionPill(Icons.Filled.Clear, if (block.disabled) "启用" else "跳过") { repo.toggleDisabled(block.id); onCommit() }
         Spacer(Modifier.weight(1f))
         ActionPill(Icons.Filled.Delete, "删除", danger = true) { repo.removeBlock(block.id); onCommit() }
     }

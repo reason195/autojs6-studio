@@ -11,7 +11,7 @@ import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.security.Redaction
-import com.autojs6.studio.ui.LayoutNode
+import com.autojs6.studio.model.LayoutNode
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject

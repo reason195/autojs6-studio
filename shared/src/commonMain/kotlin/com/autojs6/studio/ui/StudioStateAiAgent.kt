@@ -5,7 +5,6 @@ import com.autojs6.studio.ai.AgentDeviceDriver
 import com.autojs6.studio.ai.AgentObservation
 import com.autojs6.studio.ai.AgentScriptRunResult
 import com.autojs6.studio.ai.AiDeviceAgentEngine
-import com.autojs6.studio.ai.LlmProviderId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers

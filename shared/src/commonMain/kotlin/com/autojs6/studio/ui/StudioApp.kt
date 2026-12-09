@@ -55,6 +55,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -135,12 +139,15 @@ private fun StudioAppContent(state: StudioState) {
                         if (state.pane == Pane.DEVICE && state.deviceTab == "guide") {
                             GuideStatusBar(state)
                         }
+                        // 可拖拽三栏：左 196~340dp、右 320~560dp；拖到下限以下即折叠（画布专注），再往外拖即展开。
+                        var leftW by remember { mutableStateOf(248f) }
+                        var rightW by remember { mutableStateOf(412f) }
                         Row(Modifier.weight(1f).fillMaxWidth()) {
-                            PaletteColumn(state, Modifier.width(248.dp).fillMaxHeight(), wideLayout = true)
-                            Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.borderSoft))
+                            if (leftW > 0f) PaletteColumn(state, Modifier.width(leftW.dp).fillMaxHeight(), wideLayout = true)
+                            ResizeHandle { d -> leftW = resizePanel(leftW, d, 196f, 340f) }
                             CanvasColumn(state, Modifier.weight(1f).fillMaxHeight(), wideLayout = true)
-                            Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.borderSoft))
-                            PaneColumn(state, Modifier.width(412.dp).fillMaxHeight())
+                            ResizeHandle { d -> rightW = resizePanel(rightW, -d, 320f, 560f) }
+                            if (rightW > 0f) PaneColumn(state, Modifier.width(rightW.dp).fillMaxHeight())
                         }
                     }
                 } else {
@@ -405,7 +412,7 @@ private fun TopBar(state: StudioState) {
 
                     QuietTextAction("撤销") { state.undo() }
                     QuietTextAction("保存") { state.saveNow() }
-                    MoreMenu(state)
+                    MoreMenu(state, wide = true)
 
                     // 唯一视觉焦点主按钮：运行 / 停止
                     RunPrimaryButton(state, compact = false)
@@ -433,6 +440,19 @@ private fun RunPrimaryButton(state: StudioState, compact: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            if (running) {
+                // 运行中呼吸点：真机执行中的直观信号
+                val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "run")
+                val a by pulse.animateFloat(
+                    0.35f, 1f,
+                    androidx.compose.animation.core.infiniteRepeatable(
+                        androidx.compose.animation.core.tween(800),
+                        androidx.compose.animation.core.RepeatMode.Reverse
+                    ),
+                    label = "runDot"
+                )
+                Box(Modifier.size(7.dp).clip(CircleShape).background(Palette.onAccent.copy(alpha = a)))
+            }
             Icon(
                 imageVector = if (running) Icons.Filled.Close else Icons.Filled.PlayArrow,
                 contentDescription = null,
@@ -562,8 +582,9 @@ private fun PlainNameField(value: String, onChange: (String) -> Unit) {
 /** 分组清晰的操作菜单抽屉（避免 DropdownMenu 在窄屏和滚动容器中崩溃）。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MoreMenu(state: StudioState) {
+private fun MoreMenu(state: StudioState, wide: Boolean = false) {
     var open by remember { mutableStateOf(false) }
+    if (LibraryUi.open) ProjectLibraryDialog(state)
 
     Box(
         Modifier
@@ -581,10 +602,7 @@ private fun MoreMenu(state: StudioState) {
     }
 
     if (open) {
-        ModalBottomSheet(
-            onDismissRequest = { open = false },
-            containerColor = Palette.panel
-        ) {
+        MenuContainer(wide = wide, onDismiss = { open = false }) {
             LazyColumn(
                 Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = 64.dp)
@@ -644,6 +662,9 @@ private fun MoreMenu(state: StudioState) {
                     MenuActionRow("模板库", "套用现成脚本快速上手", Icons.AutoMirrored.Filled.List) {
                         open = false; state.openTemplates()
                     }
+                    MenuActionRow("项目库", "切换 / 新建 / 复制 / 删除本机项目", Icons.AutoMirrored.Filled.List) {
+                        open = false; state.openProjectLibrary()
+                    }
                     MenuActionRow("快速开始主页", "选模板、真机搭建或空画布", Icons.Filled.Home) {
                         open = false; state.openQuickStart()
                     }
@@ -660,6 +681,13 @@ private fun MoreMenu(state: StudioState) {
                     Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
                     MenuGroupTitle("偏好与帮助")
                     MenuActionRow(
+                        "主题：${state.themeMode.label}",
+                        "点击切换为「${state.themeMode.next().label}」（跟随系统 → 浅色 → 暗色）",
+                        Icons.Filled.Settings
+                    ) {
+                        state.cycleThemeMode()
+                    }
+                    MenuActionRow(
                         if (state.beginnerMode) "切换到完整模式" else "切换到简单模式",
                         if (state.beginnerMode) "显示代码、真机与全部积木" else "隐藏高级项，只保留入门常用功能",
                         Icons.Filled.Settings
@@ -672,6 +700,111 @@ private fun MoreMenu(state: StudioState) {
                 }
             }
         }
+    }
+}
+
+/** 拖拽调宽：折叠态（0）向外拖超过 40dp 即恢复到下限；低于下限 - 60dp 则折叠。 */
+internal fun resizePanel(cur: Float, deltaDp: Float, min: Float, max: Float): Float {
+    val next = cur + deltaDp
+    return when {
+        cur == 0f -> if (next >= 40f) min else 0f
+        next < min - 60f -> 0f
+        else -> next.coerceIn(min, max)
+    }
+}
+
+/** 6dp 隐形热区的分隔条：静止 1dp 细线，悬停/拖动时高亮为 2dp accent 线。 */
+@Composable
+private fun ResizeHandle(onDragDp: (Float) -> Unit) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    var dragging by remember { mutableStateOf(false) }
+    val active = hovered || dragging
+    Box(
+        Modifier
+            .width(6.dp)
+            .fillMaxHeight()
+            .hoverable(interaction)
+            .draggable(
+                orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
+                state = androidx.compose.foundation.gestures.rememberDraggableState { px ->
+                    onDragDp(with(density) { px.toDp().value })
+                },
+                onDragStarted = { dragging = true },
+                onDragStopped = { dragging = false }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier.width(if (active) 2.dp else 1.dp).fillMaxHeight()
+                .background(if (active) Palette.accent else Palette.borderSoft)
+        )
+    }
+}
+
+/** C5 项目库：当前项目置顶，其余可切换 / 删除（二次确认）。 */
+@Composable
+private fun ProjectLibraryDialog(state: StudioState) {
+    var confirmDelete by remember { mutableStateOf<String?>(null) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.closeProjectLibrary() },
+        containerColor = Palette.card,
+        title = { Text("项目库", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("当前：${state.repo.current.name}", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Palette.accent)
+                if (LibraryUi.entries.isEmpty()) Text("库里还没有其他项目。", fontSize = 11.5.sp, color = Palette.textDim)
+                LibraryUi.entries.forEach { e ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${e.name} · ${e.blockCount} 块", fontSize = 12.sp, color = Palette.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (e.deviceScriptPath.isNotBlank()) Text(e.deviceScriptPath, fontSize = 10.5.sp, color = Palette.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (confirmDelete == e.slot) {
+                            com.autojs6.studio.ui.panes.SmallButton("确认删除", com.autojs6.studio.ui.panes.ButtonVariant.Danger) {
+                                state.deleteLibraryProject(e.slot); confirmDelete = null
+                            }
+                            com.autojs6.studio.ui.panes.SmallButton("取消") { confirmDelete = null }
+                        } else {
+                            com.autojs6.studio.ui.panes.SmallButton("切换", primary = true) { state.switchProject(e.slot) }
+                            com.autojs6.studio.ui.panes.SmallButton("删除", com.autojs6.studio.ui.panes.ButtonVariant.Ghost) { confirmDelete = e.slot }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                com.autojs6.studio.ui.panes.SmallButton("新建项目", primary = true) { state.newLibraryProject() }
+                com.autojs6.studio.ui.panes.SmallButton("复制当前") { state.duplicateCurrentProject() }
+                com.autojs6.studio.ui.panes.SmallButton("关闭") { state.closeProjectLibrary() }
+            }
+        }
+    )
+}
+
+/** 宽屏：锚定右上角的悬浮面板（鼠标动线）；窄屏/手机：底部抽屉。 */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun MenuContainer(wide: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    if (wide) {
+        androidx.compose.ui.window.Popup(
+            alignment = Alignment.TopEnd,
+            offset = androidx.compose.ui.unit.IntOffset(0, 40),
+            onDismissRequest = onDismiss,
+            properties = androidx.compose.ui.window.PopupProperties(focusable = true)
+        ) {
+            Surface(
+                modifier = Modifier.width(340.dp).heightIn(max = 560.dp),
+                shape = RoundedCornerShape(currentStudioStyle.shapeLg),
+                color = Palette.card,
+                shadowElevation = 12.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Palette.borderSoft)
+            ) { content() }
+        }
+    } else {
+        ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.panel) { content() }
     }
 }
 
@@ -874,21 +1007,31 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
 
 @Composable
 fun ToastHost(state: StudioState) {
-    val msg = state.toastText.value ?: return
+    val current = state.toastText.value
+    var last by remember { mutableStateOf("") }
+    if (current != null) last = current
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+      androidx.compose.animation.AnimatedVisibility(
+        visible = current != null,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+            androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it / 2 },
+        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150))
+      ) {
+        // 反色胶囊：随主题自适应（浅色下深底白字，暗色下浅底深字）
         Surface(
             modifier = Modifier.padding(bottom = 72.dp, start = 20.dp, end = 20.dp),
             shape = RoundedCornerShape(999.dp),
-            color = Color(0xEB0F172A),
+            color = Palette.text.copy(alpha = 0.92f),
             shadowElevation = 6.dp
         ) {
             Text(
-                msg,
+                last,
                 fontSize = 12.sp,
-                color = Color.White,
+                color = Palette.bg,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
             )
         }
+      }
     }
 }
 
@@ -939,6 +1082,20 @@ private fun CanvasColumn(
     val project = state.repo.current
     val selected = state.repo.selectedId
     Column(modifier.background(Palette.bg)) {
+        // C4/B4：坏文件只读保护时常驻的「从 .bak 恢复」横幅
+        val banner = state.saveBlockedBanner
+        if (banner.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().background(Palette.errSoft).padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(banner, fontSize = 11.5.sp, color = Palette.err, modifier = Modifier.weight(1f))
+                if (state.canRestoreBackup) {
+                    com.autojs6.studio.ui.panes.SmallButton("从 .bak 恢复", primary = true) { state.restoreProjectFromBackup() }
+                }
+            }
+        }
         // 顶部精简作用域条：无自定义模块时只显示一行简洁标题，避免「主程序」重复出现两次
         Row(
             Modifier
@@ -1092,7 +1249,7 @@ private fun StepPreviewDialog(state: StudioState) {
                         val runtime = state.stepPreviewRuntimeCode
                         Text(
                             runtime.take(20000) + if (runtime.length > 20000) "\n…（运行时库预览已截断）" else "",
-                            fontSize = 10.sp, color = Palette.textDim,
+                            fontSize = 10.5.sp, color = Palette.textDim,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.codeBg).padding(10.dp)
                         )

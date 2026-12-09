@@ -9,13 +9,8 @@ import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.StudioModule
 import com.autojs6.studio.model.Templates
 import com.autojs6.studio.model.newBlock
-import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.EvaluatorException
-import org.mozilla.javascript.NativeArray
-import org.mozilla.javascript.NativeObject
-import org.mozilla.javascript.Scriptable
-import org.mozilla.javascript.ScriptableObject
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -25,9 +20,8 @@ import kotlin.test.assertTrue
  * ship. Catches syntax that looks fine in modern JS but that this engine rejects — e.g.
  * `for (const x of ...)`, which Rhino 1.9.x refuses while `for (let x of ...)` works.
  *
- * Only *syntax* is asserted here: the snippets reference AutoJs6 globals that do not exist on
- * the desktop, so `evaluateString` is fed a permissive stand-in and any non-syntax failure is
- * ignored (it means the parser accepted the code).
+ * Only *syntax* is asserted here: scripts are compiled with `compileString` and never executed
+ * (executing them used to spin on real-time waits such as `kitWaitFor` for ~130 s).
  */
 class GeneratedSyntaxTest {
 
@@ -36,62 +30,13 @@ class GeneratedSyntaxTest {
         return try {
             cx.isInterpretedMode = true
             cx.languageVersion = Context.VERSION_ES6
-            val scope = cx.initStandardObjects()
-            installPermissiveGlobals(cx, scope as ScriptableObject)
-            cx.evaluateString(scope, source, "block", 1, null)
+            cx.compileString(source, "block", 1, null)
             null
         } catch (e: EvaluatorException) {
             "${e.details()}（行 ${e.lineNumber()}）"
-        } catch (e: Throwable) {
-            null // Runtime failure => parsed fine, which is all this guard checks.
         } finally {
             Context.exit()
         }
-    }
-
-    /** Chainable no-op object: any method call or property read returns itself. */
-    private fun chainable(): NativeObject {
-        val o = NativeObject()
-        val fn = object : BaseFunction() {
-            override fun call(c: Context?, s: Scriptable?, t: Scriptable?, args: Array<Any>?): Any = o
-        }
-        for (name in arrayOf(
-            "click", "longClick", "setText", "scrollForward", "scrollBackward", "text", "desc",
-            "id", "className", "bounds", "exists", "findOne", "parent", "child", "string", "json",
-            "get", "put", "create", "read", "write", "append", "ensureDir", "launchPackage",
-            "openUrl", "kill", "keepScreenOn", "vibrate", "requestScreenCapture", "captureScreen",
-            "save", "recycle", "path", "load", "recognizeText", "mode", "findImage", "findColor", "findMultiColors", "detect",
-            "spacingText", "start", "shutDownAll", "show", "hide", "clear",
-            "log", "info", "warn", "error", "close", "length", "statusCode", "body", "forEach"
-        )) {
-            ScriptableObject.putProperty(o, name, fn)
-        }
-        val arr = object : BaseFunction() {
-            override fun call(c: Context?, s: Scriptable?, t: Scriptable?, args: Array<Any>?): Any =
-                (c ?: Context.enter()).newArray(s, 0)
-        }
-        ScriptableObject.putProperty(o, "find", arr)
-        return o
-    }
-
-    private fun installPermissiveGlobals(cx: Context, scope: ScriptableObject) {
-        val proxy = chainable()
-        val globals = arrayOf(
-            "auto", "console", "device", "app", "images", "ocr", "barcode", "pangu", "yolo", "files", "storages", "http",
-            "threads", "engines", "text", "desc", "id", "className", "textContains",
-            "descContains", "textMatches", "descMatches", "idMatches", "classNameMatches",
-            "shell", "gesture", "press", "KeyCode", "click", "longClick", "swipe", "back", "home", "recents", "notifications", "exit",
-            "toast", "log", "sleep", "currentPackage", "currentActivity", "waitForPackage",
-            "waitForActivity", "setClip", "getClip", "doTask", "task", "t0", "setTimeout",
-            "clearTimeout", "setInterval"
-        )
-        globals.forEach { ScriptableObject.putProperty(scope, it, proxy) }
-        // Things the snippets call as constructors / statics.
-        ScriptableObject.putProperty(proxy, "now", object : BaseFunction() {
-            override fun call(c: Context?, s: Scriptable?, t: Scriptable?, a: Array<Any>?): Any = 0L
-        })
-        ScriptableObject.putProperty(scope, "Error", BaseFunction())
-        ScriptableObject.putProperty(scope, "JSON", chainable())
     }
 
     @Test

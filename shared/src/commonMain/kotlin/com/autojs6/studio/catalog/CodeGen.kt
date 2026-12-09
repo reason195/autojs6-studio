@@ -1,5 +1,7 @@
 package com.autojs6.studio.catalog
 
+import com.autojs6.studio.platform.nowLocal
+
 import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Project
@@ -64,6 +66,10 @@ object CodeGen {
         val seenFixed = mutableSetOf<String>()
         val seenVars = mutableSetOf<String>()
         return list.mapNotNull { b ->
+            if (b.disabled) {
+                val skip = "// [已跳过] ${Js.commentSafe(b.type)}"
+                return@mapNotNull if (ctx.markers) "//@${Js.idSafe(b.id)}\n$skip" else skip
+            }
             var text = generateBlock(b, project, ctx)
             if (text.isEmpty()) return@mapNotNull null
             var needWrap = b.type in fixedNameTypes && !seenFixed.add(b.type)

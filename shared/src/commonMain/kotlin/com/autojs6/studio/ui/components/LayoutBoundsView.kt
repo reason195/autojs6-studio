@@ -301,13 +301,13 @@ fun LayoutBoundsInspector(
                     CompactChipButton("‹") { jumpSearchMatch(-1) }
                     Text(
                         "$shown/${searchMatches.size}",
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = P.textDim
                     )
                     CompactChipButton("›", primary = true) { jumpSearchMatch(1) }
                 } else if (searchQuery.isNotBlank()) {
-                    Text("0 命中", fontSize = 10.sp, color = P.warn)
+                    Text("0 命中", fontSize = 10.5.sp, color = P.warn)
                 }
                 CompactChipButton("收起") { searchOpen = false; searchQuery = "" }
             }
@@ -599,7 +599,7 @@ private fun BoundsCanvasFrame(
                 if (bitmap == null && drawnNodes.isNotEmpty()) {
                     Text(
                         "布局线框模式（点刷新同步截屏）",
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         color = P.textDim,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -795,14 +795,14 @@ private fun SelectedNodeCard(
                 Text("desc: \"${sel.desc}\"", fontSize = 10.5.sp, color = P.text, fontFamily = FontFamily.Monospace, maxLines = fieldMaxLines, overflow = TextOverflow.Ellipsis)
             }
             if (sel.compassPath.isNotEmpty()) {
-                Text("compass: \"${sel.compassPath}\"（向上寻父点击）", fontSize = 10.sp, color = P.accent, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("compass: \"${sel.compassPath}\"（向上寻父点击）", fontSize = 10.5.sp, color = P.accent, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (sel.id.isNotBlank()) {
-                Text("id: ${sel.id}", fontSize = 10.sp, color = P.textDim, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("id: ${sel.id}", fontSize = 10.5.sp, color = P.textDim, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
                 "${sel.shortClass} · [${sel.left},${sel.top}][${sel.right},${sel.bottom}] · (${sel.centerX},${sel.centerY})",
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
                 color = P.textDim,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
@@ -817,7 +817,7 @@ private fun SelectedNodeCard(
             ) {
                 Text(
                     if (proposals.size > 1) "点选推荐锚点（共 ${proposals.size} 个，左右滑动查看全部）：" else "当前定位方案：",
-                    fontSize = 10.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = P.textDim
                 )
@@ -883,7 +883,7 @@ private fun SelectedNodeCard(
                                 ) {
                                     Text(
                                         text = strategyBadge,
-                                        fontSize = 9.5.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = if (active) P.onAccent else if (proposal.uniqueOnScreen) P.ok else P.textDim,
                                         softWrap = false,
@@ -901,7 +901,7 @@ private fun SelectedNodeCard(
                     }
                     Text(
                         note,
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         color = if (sp.uniqueOnScreen) P.ok else P.warn,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -913,7 +913,7 @@ private fun SelectedNodeCard(
         if (explainText.isNotBlank()) {
             Text(
                 explainText,
-                fontSize = 10.sp,
+                fontSize = 10.5.sp,
                 color = if (explainText.contains("失败") || explainText.contains("命中 0")) P.warn else P.info,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -1007,7 +1007,7 @@ private fun CompactChipButton(
     ) {
         Text(
             text = label,
-            fontSize = 10.sp,
+            fontSize = 10.5.sp,
             fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
             color = fg,
             maxLines = 1,

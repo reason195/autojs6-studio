@@ -1,48 +1,14 @@
 package com.autojs6.studio.ui
 
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.autojs6.studio.ai.BlockPatch
-import com.autojs6.studio.ai.BlockPatchOp
-import com.autojs6.studio.ai.LlmClient
-import com.autojs6.studio.ai.LlmConfig
-import com.autojs6.studio.ai.LlmModelInfo
-import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.audit.AuditController
-import com.autojs6.studio.audit.AuditRow
-import com.autojs6.studio.bridge.BridgeException
-import com.autojs6.studio.bridge.CallMcpGatewayOptions
-import com.autojs6.studio.bridge.DeviceInfo
-import com.autojs6.studio.bridge.DualMcpGateway
-import com.autojs6.studio.bridge.McpClient
-import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.ProxyPinBridge
-import com.autojs6.studio.bridge.ProxyPinFlow
-import com.autojs6.studio.security.Redaction
-import com.autojs6.studio.security.RedactionReport
-import com.autojs6.studio.security.UrlSecurity
 import com.autojs6.studio.catalog.CodeGen
-import com.autojs6.studio.diagnose.Diagnose
-import com.autojs6.studio.diagnose.Issue
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.store.ProjectRepo
-import com.autojs6.studio.model.Samples
 import com.autojs6.studio.picker.NodeSelectorEngine
-import com.autojs6.studio.picker.PickKind
-import com.autojs6.studio.picker.PickTarget
-import com.autojs6.studio.picker.PickerController
-import com.autojs6.studio.picker.PickerState
 import com.autojs6.studio.picker.SelectorProposal
-import com.autojs6.studio.platform.Platform
-import com.autojs6.studio.platform.nowMillis
-import com.autojs6.studio.recorder.RecorderController
-import com.autojs6.studio.recorder.RecorderState
-import com.autojs6.studio.runtime.LogEntry
-import com.autojs6.studio.runtime.RunResult
 import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.TemplateActionDef
@@ -56,26 +22,12 @@ import com.autojs6.studio.step.projectToStepEntries
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Ids
 import com.autojs6.studio.model.Template
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.HttpClientEngineFactory
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
     // ---------- 交互式单步识别-生成（StepFlow） ----------
@@ -103,7 +55,7 @@ import kotlinx.serialization.json.put
         if (stepBusy) return
         launchStepper {
             stepBusy = true
-            try { stepperRecognizeInternal() } finally { stepBusy = false }
+            stepperRecognizeInternal()
         }
     }
 
@@ -354,7 +306,6 @@ import kotlinx.serialization.json.put
                 stepCandidates = prevCandidates
             } finally {
                 stepWaitInProgress = false
-                stepBusy = false
             }
         }
     }
@@ -410,7 +361,6 @@ import kotlinx.serialization.json.put
                 stepStatus = "重试等待失败：${e.message}；步骤和候选已保留。"
             } finally {
                 stepWaitInProgress = false
-                stepBusy = false
             }
         }
     }
@@ -609,9 +559,9 @@ import kotlinx.serialization.json.put
             stepPreviewRuntimeCode = ""
             stepPreviewRuntimeLines = 0
             stepPreviewSummary = ""
-            stepEntries = emptyList()
+            // C1：保留步骤与锚点记忆，方便继续微调后再次生成
             stepCandidates = emptyList()
-            stepStatus = "已保存新脚本：$saved；当前工程未更改。"
+            stepStatus = "已保存新脚本：$saved；当前工程未更改，步骤草稿已保留可继续微调。"
         }
     }
 
@@ -649,7 +599,7 @@ import kotlinx.serialization.json.put
         repo.snapshot("交互式单步生成")
         repo.setProjectDirect(project)
         refreshAll()
-        stepEntries = emptyList()
+        // C1：不清空 stepEntries，保留锚点记忆
         stepCandidates = emptyList()
         stepPreviewOpen = false
         stepPreviewProject = null
@@ -658,7 +608,7 @@ import kotlinx.serialization.json.put
         stepPreviewRuntimeCode = ""
         stepPreviewRuntimeLines = 0
         stepPreviewSummary = ""
-        stepStatus = "已替换当前工程并生成交互脚本 → 「去运行」试跑。"
+        stepStatus = "已替换当前工程并生成交互脚本 → 「去运行」试跑；步骤草稿已保留。"
     }
 
     /** 撤销最近添加的一步。 */
@@ -840,7 +790,6 @@ import kotlinx.serialization.json.put
             } catch (e: Exception) {
                 stepStatus = "刷新布局范围失败：${e.message}"
             } finally {
-                stepBusy = false
             }
         }
     }
@@ -978,7 +927,6 @@ import kotlinx.serialization.json.put
             } catch (e: Exception) {
                 stepStatus = "点击失败：${e.message}"
             } finally {
-                stepBusy = false
             }
         }
     }

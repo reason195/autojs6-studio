@@ -19,6 +19,9 @@ import kotlinx.serialization.json.Json
  * Edits go through the small intent methods below so the UI never mutates the tree directly.
  */
 class ProjectRepo(private val storage: ProjectStorage) {
+    /** C5：项目库复用同一存储。 */
+    internal val storageForLibrary: ProjectStorage get() = storage
+
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -49,7 +52,9 @@ class ProjectRepo(private val storage: ProjectStorage) {
     /** Optional sink wired by StudioState so repository-level warnings are surfaced in UI toasts. */
     var onToast: ((String) -> Unit)? = null
 
-    private val undoStack = ArrayDeque<Pair<String, String>>()
+    // 直接持有不可变 Project：零序列化、天然共享未修改的子树。
+    private val undoStack = ArrayDeque<Pair<String, Project>>()
+    private val redoStack = ArrayDeque<Pair<String, Project>>()
     private val maxUndo = 60
 
     val current: Project get() = _projectState
@@ -121,6 +126,28 @@ class ProjectRepo(private val storage: ProjectStorage) {
         return null
     }
 
+    /** 只读保护态下是否存在可用的 `.bak`（能解析且结构完整）。 */
+    fun canRestoreFromBackup(): Boolean = saveBlockedReason != null && parseBackupOrNull() != null
+
+    private fun parseBackupOrNull(): Project? {
+        val raw = runCatching { storage.loadBackupRaw() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val p = runCatching { json.decodeFromString(Project.serializer(), raw) }.getOrNull() ?: return null
+        return p.takeIf { it.root.type.isNotEmpty() }
+    }
+
+    /**
+     * 从上一份 `.bak` 恢复并解除只读保护；成功后立即落盘。失败返回原因，成功返回 null。
+     * 损坏原文件在 load() 时已另存，恢复不会丢失它。
+     */
+    fun restoreFromBackup(): String? {
+        val p = parseBackupOrNull() ?: return "没有找到可用的 .bak 备份（不存在、无法解析或结构不完整）"
+        snapshot("从备份恢复")
+        _projectState = normalizeProject(p)
+        saveBlockedReason = null
+        lastSavedJson = null
+        return if (save()) null else (lastSaveError ?: "恢复后保存失败")
+    }
+
     /**
      * M15: a hand-edited or imported file could carry empty or repeated block ids. Every
      * edit addresses blocks by id, so a duplicate made one change hit two blocks. One shared
@@ -179,6 +206,17 @@ class ProjectRepo(private val storage: ProjectStorage) {
         }
     }
 
+    /**
+     * 编辑器宿主（StudioState）打开后，编辑操作只标脏、由宿主防抖落盘；
+     * 直接使用 ProjectRepo（单测、导入）时保持同步保存语义。
+     */
+    var deferSave: Boolean = false
+    var onDirty: (() -> Unit)? = null
+
+    private fun persist() {
+        if (deferSave) onDirty?.invoke() else save()
+    }
+
     fun toast(msg: String) {
         _toastState = msg
         onToast?.invoke(msg)
@@ -195,26 +233,41 @@ class ProjectRepo(private val storage: ProjectStorage) {
         // Any other kind of edit ends a run of keystrokes in one field, so the next keystroke
         // there gets its own undo point (updateParam sets lastEditedField again right after).
         lastEditedField = null
-        val encoded = try {
-            json.encodeToString(Project.serializer(), current)
-        } catch (e: Exception) {
-            return
-        }
-        undoStack.addLast(label to encoded)
+        undoStack.addLast(label to current)
         while (undoStack.size > maxUndo) undoStack.removeFirst()
+        // 新编辑让重做历史失效。
+        redoStack.clear()
     }
 
     fun undo(): String? {
-        val (label, raw) = undoStack.removeLastOrNull() ?: return null
-        _projectState = try { json.decodeFromString(Project.serializer(), raw) } catch (e: Exception) { current }
+        val (label, prev) = undoStack.removeLastOrNull() ?: return null
+        redoStack.addLast(label to current)
+        _projectState = prev
+        afterHistoryJump()
+        return label
+    }
+
+    fun redo(): String? {
+        val (label, next) = redoStack.removeLastOrNull() ?: return null
+        undoStack.addLast(label to current)
+        _projectState = next
+        afterHistoryJump()
+        return label
+    }
+
+    fun canRedo(): Boolean = redoStack.isNotEmpty()
+
+    /** C5：切换/新建项目后清空撤销与重做历史，避免撤销到别的项目。 */
+    fun clearHistory() { undoStack.clear(); redoStack.clear() }
+
+    private fun afterHistoryJump() {
         _selectedState = null
         // M15: undoing "新建模块" left the scope pointing at a module that no longer exists;
         // later adds then updated nothing while still reporting success.
         if (_scopeState is Scope.Module && currentModule() == null) _scopeState = Scope.Root
         // 撤销之后再输入同一字段必须能被单独撤销：不清掉这个标记就会被当成「同一次连续输入」。
         lastEditedField = null
-        save()
-        return label
+        persist()
     }
 
     fun canUndo(): Boolean = undoStack.isNotEmpty()
@@ -297,12 +350,12 @@ class ProjectRepo(private val storage: ProjectStorage) {
     fun setProject(p: Project, label: String, snapshot: Boolean = true) {
         if (snapshot) snapshot(label)
         _projectState = p
-        save()
+        persist()
     }
 
     fun setName(name: String) {
         _projectState = current.copy(name = name)
-        save()
+        persist()
     }
 
     fun select(id: String?) { _selectedState = id }
@@ -358,7 +411,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val body = insertInto(targetParent, targetSlot, targetIndex, blk)
         updateScopeBody(body)
         _selectedState = blk.id
-        save()
+        persist()
         return blk
     }
 
@@ -381,7 +434,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val inserted = TreeOps.insert(without, parentId, slot, index, moved, scopeRootId())
         updateScopeBody(inserted)
         _selectedState = id
-        save()
+        persist()
         return true
     }
 
@@ -413,7 +466,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val body = TreeOps.insert(scopeBodyInternal(), loc.parentId, loc.slot, loc.index + 1, copy, scopeRootId())
         updateScopeBody(body)
         _selectedState = copy.id
-        save()
+        persist()
     }
 
     fun removeBlock(id: String) {
@@ -421,7 +474,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val (body, _) = TreeOps.remove(scopeBodyInternal(), id)
         updateScopeBody(body)
         if (_selectedState == id) _selectedState = null
-        save()
+        persist()
     }
 
     fun updateParam(blockId: String, key: String, value: com.autojs6.studio.model.ParamValue, snapshot: Boolean = false) {
@@ -435,7 +488,15 @@ class ProjectRepo(private val storage: ProjectStorage) {
             b.copy(params = b.params + (key to value))
         }
         updateScopeBody(body)
-        save()
+        persist()
+    }
+
+    /** C1：切换积木「跳过」状态（生成代码时只留注释），单独一个撤销点。 */
+    fun toggleDisabled(blockId: String) {
+        snapshot("跳过/恢复积木")
+        val body = TreeOps.replace(scopeBodyInternal(), blockId) { b -> b.copy(disabled = !b.disabled) }
+        updateScopeBody(body)
+        persist()
     }
 
     /** The field the last parameter edit went to; any other edit ends the coalescing run. */
@@ -448,7 +509,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
     fun patchParams(blockId: String, patch: Map<String, com.autojs6.studio.model.ParamValue>, label: String) {
         snapshot(label)
         _projectState = patchInProject(current, blockId, patch)
-        save()
+        persist()
     }
 
     /** Applies several patches as one undo step (batch fix / audit). */
@@ -458,7 +519,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         var p = current
         for ((id, patch) in patches) p = patchInProject(p, id, patch)
         _projectState = p
-        save()
+        persist()
     }
 
     private fun patchInProject(p: Project, blockId: String, patch: Map<String, com.autojs6.studio.model.ParamValue>): Project {
@@ -477,7 +538,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         body += blocks
         updateScopeBody(body)
         _selectedState = blocks.last().id
-        save()
+        persist()
     }
 
     /** Suggests a name that is not already taken, so repeated clicks never create duplicates. */
@@ -497,7 +558,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         )
         _projectState = current.copy(modules = current.modules + m)
         _scopeState = Scope.Module(m.id)
-        save()
+        persist()
     }
 
     /** 创建一个带初始积木的模块，不切换当前编辑作用域（供分步搭建/重复提取使用）。 */
@@ -508,7 +569,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
     ): StudioModule {
         snapshot("生成重复动作模块")
         val uniqueName = uniqueModuleName(name)
-        val cloned = blocks.map { cloneBlockWithFreshIds(it) }
+        val cloned = blocks.map { TreeOps.cloneBlock(it) }
         val m = StudioModule(
             id = Ids.nextWith("mod"),
             name = uniqueName,
@@ -516,7 +577,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
             children = mapOf("body" to cloned)
         )
         _projectState = current.copy(modules = current.modules + m)
-        save()
+        persist()
         return m
     }
 
@@ -539,7 +600,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         }
         val sampleRange = sorted.first()
         val templateBlocks = body.subList(sampleRange.first, sampleRange.last + 1)
-            .map { cloneBlockWithFreshIds(it) }
+            .map { TreeOps.cloneBlock(it) }
         snapshot("提取重复动作模块")
         val mod = StudioModule(
             id = Ids.nextWith("mod"),
@@ -567,7 +628,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         _projectState = current.copy(modules = current.modules + mod)
         updateScopeBody(newBody)
         _selectedState = null
-        save()
+        persist()
         return mod
     }
 
@@ -580,11 +641,6 @@ class ProjectRepo(private val storage: ProjectStorage) {
         return "${clean}_$n"
     }
 
-    private fun cloneBlockWithFreshIds(block: Block): Block = block.copy(
-        id = Ids.next(),
-        children = block.children.mapValues { (_, list) -> list.map { cloneBlockWithFreshIds(it) } }
-    )
-
     fun updateModule(id: String, name: String? = null, args: String? = null, desc: String? = null) {
         _projectState = current.copy(
             modules = current.modules.map {
@@ -595,20 +651,20 @@ class ProjectRepo(private val storage: ProjectStorage) {
                 ) else it
             }
         )
-        save()
+        persist()
     }
 
     fun removeModule(id: String) {
         snapshot("删除模块")
         _projectState = current.copy(modules = current.modules.filterNot { it.id == id })
         _scopeState = Scope.Root
-        save()
+        persist()
     }
 
     // ---- bridge settings ----------------------------------------------------
     fun updateBridgeUrl(url: String) {
         _projectState = current.copy(bridge = current.bridge.copy(url = url))
-        save()
+        persist()
     }
 
     fun saveDevice(url: String, name: String) {
@@ -618,7 +674,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val entry = com.autojs6.studio.model.DeviceEntry(url, name.ifBlank { url.removePrefix("http://").removePrefix("https://") })
         if (hit >= 0) list[hit] = entry else list += entry
         _projectState = current.copy(bridge = current.bridge.copy(devices = list))
-        save()
+        persist()
     }
 
     fun removeDevice(url: String) {
@@ -626,7 +682,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val next = current.bridge.devices.filterNot { it.url == url }
         if (next.size == current.bridge.devices.size) return
         _projectState = current.copy(bridge = current.bridge.copy(devices = next))
-        save()
+        persist()
     }
 
     fun saveProxyPinDevice(url: String, name: String) {
@@ -636,7 +692,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val entry = com.autojs6.studio.model.DeviceEntry(url, name.ifBlank { url.removePrefix("http://").removePrefix("https://") })
         if (hit >= 0) list[hit] = entry else list += entry
         _projectState = current.copy(bridge = current.bridge.copy(proxyPinDevices = list))
-        save()
+        persist()
     }
 
     fun removeProxyPinDevice(url: String) {
@@ -644,7 +700,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val next = current.bridge.proxyPinDevices.filterNot { it.url == url }
         if (next.size == current.bridge.proxyPinDevices.size) return
         _projectState = current.copy(bridge = current.bridge.copy(proxyPinDevices = next))
-        save()
+        persist()
     }
 
     fun setProjectDirect(p: Project) {
@@ -654,13 +710,13 @@ class ProjectRepo(private val storage: ProjectStorage) {
         _projectState = normalizeProject(p)
         _scopeState = Scope.Root
         _selectedState = null
-        save()
+        persist()
     }
 
     /** R-2：用户已确认外部 MCP 修改。只清标记，不动作用域/选中，不记撤销点。 */
     fun markExternalPatchConfirmed() {
         if (!current.externalPatchPending) return
         _projectState = current.copy(externalPatchPending = false)
-        save()
+        persist()
     }
 }
