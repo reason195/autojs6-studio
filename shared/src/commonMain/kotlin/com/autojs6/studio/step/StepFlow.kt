@@ -272,7 +272,7 @@ private fun describeBlockForStep(block: Block): String {
         "launchPackage" -> "打开应用 · ${block.textParam("pkg").ifBlank { base }}"
         "launchApp" -> "打开应用 · ${block.textParam("name").ifBlank { block.textParam("app").ifBlank { base } }}"
         "forRange" -> {
-            val times = block.numParam("to")?.toInt()
+            val times = block.numParam("n")?.toInt()
             if (times != null) "循环执行（${times} 次）" else base
         }
         "rawJs" -> {
@@ -291,7 +291,7 @@ private fun describeBlockForStep(block: Block): String {
  * 将任意 [Project]（画布当前工程、模板、示例、或 JS 脚本导入生成的工程）还原为分步搭建可编辑步骤。
  * - 自动提取目标包名/应用名；
  * - 跳过首尾分步骨架自动补齐的 `autoWait` / `kitBoot` / 开场 `kitLaunch` / 开场 `kitGuard` / `kitFinish`；
- * - 将 `kitWaitFor + kitClick` 或 `waitNode + clickNode` 配对折叠为可换锚点的 [NodeTapStep]；
+ * - 将 `kitWaitFor + kitClick` 或 `waitText + clickNode` 配对折叠为可换锚点的 [NodeTapStep]；
  * - 其余积木原样包装为 [TemplateStep]，确保逻辑零丢失且可再生成。
  */
 fun projectToStepEntries(project: Project, sourceName: String = ""): ImportedStepBundle {
@@ -427,8 +427,8 @@ fun projectToStepEntries(project: Project, sourceName: String = ""): ImportedSte
                 )
                 i++
             }
-            // 配对折叠：waitNode + clickNode
-            b.type == "waitNode" && next?.type == "clickNode" &&
+            // 配对折叠：waitText + clickNode
+            b.type == "waitText" && next?.type == "clickNode" &&
                 b.textParam("value") == next.textParam("value") &&
                 next.textParam("expr").isBlank() &&
                 next.textParam("value").isNotBlank() &&

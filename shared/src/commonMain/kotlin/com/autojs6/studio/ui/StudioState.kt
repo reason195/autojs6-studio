@@ -48,8 +48,8 @@ enum class Pane { CODE, RUN, DIAG, DEVICE, AI, HELP }
 
 enum class Overlay { NONE, PICKER, AUDIT, RECORDER, GUIDE }
 
-/** Narrow-screen navigation: which of the three columns is visible. */
-enum class MobileSheet { CANVAS, PALETTE, PANE, DEVICE }
+/** Narrow-screen navigation: which main area is visible. */
+enum class MobileSheet { CANVAS, PALETTE, PANE, DEVICE, STEP }
 
 /**
  * Central UI state holder. Owns the repository, the MCP bridge and the three tool controllers,
@@ -262,6 +262,15 @@ class StudioState(
     var deviceToolRunning by mutableStateOf(false)
         internal set
     var deviceToolResult by mutableStateOf("")
+        internal set
+    /** 结果面板标题对应的「真正执行过的工具」；空时回退到当前草稿名。 */
+    var deviceToolResultName by mutableStateOf("")
+        internal set
+    /**
+     * 高危 MCP 工具（shell / 写文件 / 杀进程 / 停脚本…）的待确认调用。
+     * 统一在 [runDeviceToolJson] 入口拦截，快捷按钮、工具卡片和手填表单都绕不过去。
+     */
+    var pendingRiskyTool by mutableStateOf<Pair<String, JsonObject>?>(null)
         internal set
     /** 「工具模块」：保存的工具+参数，可复用/串成流程。 */
     var toolModules by mutableStateOf<List<ToolModule>>(emptyList())
@@ -478,6 +487,10 @@ class StudioState(
 
     internal var diagJob: Job? = null
 
+    /** 日志行 → 积木的定位缓存；工程一变（[logLocateProject] 引用不同）就整体失效。 */
+    internal var logLocateProject: Project? = null
+    internal val logLocateCache = HashMap<String, String?>()
+
     internal var disposed = false
 
     /**
@@ -549,12 +562,15 @@ class StudioState(
                 repo.saveProxyPinDevice(d.url, d.name)
             }
         }
-        // 预置令牌：只补「还没有令牌的预置地址」，不覆盖用户自己设置的令牌。
-        com.autojs6.studio.config.AppConfig.defaultTokens.forEach { (u, t) ->
-            if (t.isNotEmpty() && bridge.authMap()[normUrl(u)].isNullOrEmpty()) {
-                bridge.setAuthFor(u, t)
+        // 预置令牌只从本机私有文件读取，源码里不放任何令牌（公开仓库会永久泄露）。
+        // 只补「还没有令牌的预置地址」，不覆盖用户自己设置的令牌。
+        com.autojs6.studio.config.PresetTokens
+            .parse(platform.readTextFile(com.autojs6.studio.config.PresetTokens.PATH))
+            .forEach { (u, t) ->
+                if (bridge.authMap()[normUrl(u)].isNullOrEmpty()) {
+                    bridge.setAuthFor(u, t)
+                }
             }
-        }
         persistTokens()
         bridge.setUrl(bridgeUrl)
         bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
@@ -707,34 +723,46 @@ class StudioState(
         }
     }
 
-    /** 快速开始 → 真机入口：已连接直接进「分步搭建」，未连接才落到连接页。
-     *  手机端落在「引导生成」独立分栏（PANE 分栏已不含真机页签）；宽屏落在右侧真机面板。 */
+    /** 快速开始 → 真机入口：已连接直接进「分步搭建」，未连接先落到连接页。 */
     fun openDeviceGuide() {
         if (beginnerMode) changeBeginnerMode(false)
-        pane = Pane.DEVICE
         // 首页按钮在已连接时写的是「开始引导生成」，落到连接页会让用户以为没生效。
-        deviceTab = if (deviceInfo != null || deviceStatusLevel == "ok") "guide" else "connect"
-        // 手机端：直接切「引导生成」分栏（DevicePane），不再走「面板」分栏——
-        // 「面板」页签里没有真机项，pane 停在 DEVICE 会让内容与页签脱节（旧残留）。
-        mobileSheet = MobileSheet.DEVICE
-        if (deviceTab == "guide") normalizeStepStageOnEnter()
-        // 已连接时直接进入全屏搭建；未连接仍先落到连接页，连上后再点「分步搭建」进入。
-        stepFullscreen = deviceTab == "guide"
+        if (deviceInfo != null || deviceStatusLevel == "ok") {
+            openStepBuilder()
+        } else {
+            pane = Pane.DEVICE
+            deviceTab = "connect"
+            mobileSheet = MobileSheet.DEVICE
+            stepFullscreen = false
+        }
     }
 
-    /** 进入分步搭建全屏页：隐藏应用导航，只保留搭建流程。 */
-    fun enterStepFullscreen() {
+    /**
+     * 进入分步搭建。
+     *  - 手机：独立的主分栏（底部导航的第四个按钮），和其它三个入口平级，不再藏在「真机」子页签里；
+     *  - 桌面：仍是沉浸式全屏页，返回后落回真机连接页。
+     */
+    fun openStepBuilder() {
         if (beginnerMode) changeBeginnerMode(false)
         pane = Pane.DEVICE
-        mobileSheet = MobileSheet.DEVICE
         deviceTab = "guide"
         normalizeStepStageOnEnter()
-        stepFullscreen = true
+        if (platform.name == "android") {
+            mobileSheet = MobileSheet.STEP
+            stepFullscreen = false
+        } else {
+            mobileSheet = MobileSheet.DEVICE
+            stepFullscreen = true
+        }
     }
 
-    /** 退出全屏，回到真机子标签（仍保持当前子标签，方便嵌入浏览或切到连接/工具）。 */
+    /** 兼容旧调用：进入分步搭建（手机端走独立分栏，桌面端走全屏）。 */
+    fun enterStepFullscreen() = openStepBuilder()
+
+    /** 退出全屏；桌面上退回真机连接页，避免落在一个不存在子页签的空白页。 */
     fun exitStepFullscreen() {
         stepFullscreen = false
+        if (deviceTab == "guide") deviceTab = "connect"
     }
 
     fun openTemplates() { showTemplatePicker = true }
@@ -817,6 +845,9 @@ class StudioState(
     }
 
     internal var saveJob: Job? = null
+
+    /** 当前真机运行任务：停止时要能取消本地在途请求，避免与下一次运行并行。 */
+    internal var runJob: Job? = null
 
     /** 击键热路径只标脏：300ms 内的连续编辑合并为一次落盘。 */
     fun scheduleSave() {

@@ -4,14 +4,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.use
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.autojs6.studio.model.DesktopProjectStorage
+import com.autojs6.studio.model.MemoryProjectStorage
+import com.autojs6.studio.platform.HeadlessPlatform
 import com.autojs6.studio.platform.Platform
 import com.autojs6.studio.ui.DesktopStyle
 import com.autojs6.studio.ui.DesktopDarkStyle
+import com.autojs6.studio.ui.Pane
+import com.autojs6.studio.ui.openAudit
+import com.autojs6.studio.ui.openProjectLibrary
+import com.autojs6.studio.ui.openRecorder
 import com.autojs6.studio.ui.resolveDark
 import com.autojs6.studio.ui.StudioApp
 import com.autojs6.studio.ui.StudioState
@@ -19,6 +28,7 @@ import com.autojs6.studio.ui.StudioTheme
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.skia.EncodedImageFormat
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
@@ -150,7 +160,77 @@ private class DesktopPlatform(
     }
 }
 
-fun main() = application {
+/**
+ * 无窗口截图模式（README「桌面端布局预览/回归截图」）：
+ * `A6STUDIO_SCREENSHOT=/tmp/shot.png ./gradlew :desktop:run`
+ *
+ * 用内存工程 + [HeadlessPlatform]，绝不读写用户的 `~/.a6studio`。可选环境变量：
+ *  - `A6STUDIO_WIDTH` / `A6STUDIO_HEIGHT`（像素，默认 1440×900）
+ *  - `A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help`
+ *  - `A6STUDIO_SCREENSHOT_ACTION=guide|templates|library|audit|recorder`
+ *  - `A6STUDIO_SCREENSHOT_THEME=dark|light`
+ */
+private fun runScreenshot(path: String) {
+    val width = System.getenv("A6STUDIO_WIDTH")?.toIntOrNull()?.coerceIn(320, 4000) ?: 1440
+    val height = System.getenv("A6STUDIO_HEIGHT")?.toIntOrNull()?.coerceIn(480, 4000) ?: 900
+    val dark = System.getenv("A6STUDIO_SCREENSHOT_THEME")?.equals("dark", true) == true
+
+    val state = StudioState(
+        platform = HeadlessPlatform,
+        storage = MemoryProjectStorage(),
+        engineFactory = CIO
+    )
+    try {
+        state.init()
+        // 首次运行默认停在「快速开始」整页；截图默认要看主工作区，除非明确要求 guide。
+        state.dismissGuide()
+        val action = System.getenv("A6STUDIO_SCREENSHOT_ACTION")?.trim()?.lowercase()
+        when (action) {
+            "guide" -> state.openQuickStart()
+            "templates" -> state.openTemplates()
+            "library" -> state.openProjectLibrary()
+            "audit" -> state.openAudit()
+            "recorder" -> state.openRecorder()
+            "run" -> state.showPane(Pane.RUN)
+        }
+        when (System.getenv("A6STUDIO_SCREENSHOT_PANE")?.trim()?.lowercase()) {
+            "code" -> state.showPane(Pane.CODE)
+            "run" -> state.showPane(Pane.RUN)
+            "diag" -> state.showPane(Pane.DIAG)
+            "device" -> state.showPane(Pane.DEVICE)
+            "ai" -> state.showPane(Pane.AI)
+            "help" -> state.showPane(Pane.HELP)
+        }
+
+        val style = if (dark) DesktopDarkStyle else DesktopStyle
+        ImageComposeScene(
+            width = width,
+            height = height,
+            density = Density(1f),
+            coroutineContext = Dispatchers.Unconfined
+        ) {
+            StudioTheme(style = style) { StudioApp(state) }
+        }.use { scene ->
+            // 第一帧建立布局；第二帧让入场动画与 LaunchedEffect 收敛后再截。
+            scene.render(0)
+            val image = scene.render(600_000_000L)
+            val data = image.encodeToData(EncodedImageFormat.PNG)
+                ?: error("PNG 编码失败")
+            File(path).absoluteFile.parentFile?.mkdirs()
+            File(path).writeBytes(data.bytes)
+        }
+        println("screenshot: ${File(path).absolutePath} (${width}x$height, ${if (dark) "dark" else "light"})")
+    } finally {
+        state.dispose()
+    }
+}
+
+fun main() {
+    System.getenv("A6STUDIO_SCREENSHOT")?.takeIf { it.isNotBlank() }?.let { out ->
+        runScreenshot(out)
+        return
+    }
+    application {
     var windowTitle by remember { mutableStateOf("AutoJs6 Studio") }
     val platform = remember { DesktopPlatform { windowTitle = it } }
     val state = remember {
@@ -194,5 +274,6 @@ fun main() = application {
         StudioTheme(style = if (state.themeMode.resolveDark()) DesktopDarkStyle else DesktopStyle) {
             StudioApp(state)
         }
+    }
     }
 }

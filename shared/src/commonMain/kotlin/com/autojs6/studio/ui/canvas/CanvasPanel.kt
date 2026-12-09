@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -692,7 +693,12 @@ private fun ParamRow(
 private fun NumberField(block: Block, param: ParamDef, value: ParamValue, repo: ProjectRepo, onCommit: () -> Unit) {
     var text by remember(block.id, param.key) { mutableStateOf(value.asText()) }
     val modelText = value.asText()
-    if (text.toDoubleOrNull() != value.asNumber(Double.NaN) && text.toDoubleOrNull() != null) text = modelText
+    // 外部改值（撤销 / 拾取器回写）时同步输入框；放在副作用里，避免组合期写状态。
+    // 用户自己的输入（"12.50" 与模型 12.5 数值相等）不会被“规整”掉。
+    LaunchedEffect(modelText) {
+        val typed = text.toDoubleOrNull() ?: return@LaunchedEffect
+        if (typed != value.asNumber(Double.NaN)) text = modelText
+    }
     InlineField(
         value = text,
         onValueChange = { raw ->

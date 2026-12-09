@@ -266,7 +266,9 @@ object AiWorkflowBuilder {
         failedLogHint: String = ""
     ): AiWorkflowBuildResult {
         val warnings = mutableListOf<String>()
-        val validModuleIds = baseProject.modules.map { it.id }.toSet()
+        // CREATE_FULL 的目标工程是全新的空工程（没有任何模块）：拿当前工程的模块 id 去校验
+        // 会让 moduleCall 通过校验、生成时代码却变成 `// 未选择模块`——一步动作静默消失。
+        val validModuleIds = if (mode == AiGenMode.CREATE_FULL) emptySet() else baseProject.modules.map { it.id }.toSet()
         val compiledBlocks = plan.steps.mapNotNull { convertStepToBlock(it, warnings, depth = 0, validModuleIds = validModuleIds) }
         if (compiledBlocks.isEmpty()) {
             return AiWorkflowBuildResult(

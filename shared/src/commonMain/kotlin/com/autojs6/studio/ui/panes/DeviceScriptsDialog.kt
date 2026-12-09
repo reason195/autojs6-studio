@@ -91,6 +91,8 @@ import com.autojs6.studio.ui.fields.SearchField
 fun DeviceScriptsDialog(state: StudioState) {
     var searchQuery by remember { mutableStateOf("") }
     var scopeFilter by remember { mutableStateOf(DeviceScriptScopeFilter.ALL) }
+    // 这两个动作一个会整体替换当前工程、一个会在手机上真的执行脚本，都要先确认。
+    var pendingAction by remember { mutableStateOf<Pair<String, String>?>(null) }
     val counts = remember(state.deviceScripts) { countDeviceScriptScopes(state.deviceScripts) }
     val filteredScripts = remember(state.deviceScripts, searchQuery, scopeFilter) {
         filterDeviceScriptsForDialog(state.deviceScripts, searchQuery, scopeFilter)
@@ -224,14 +226,15 @@ fun DeviceScriptsDialog(state: StudioState) {
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    // 转积木=整体替换当前工程；运行=在手机上真的执行脚本。两者都要先确认。
                                     SmallButton("转积木", primary = true, enabled = !state.deviceScriptsLoading) {
-                                        state.importDeviceScript(item.path)
+                                        pendingAction = "import" to item.path
                                     }
                                     SmallButton("分步编辑", enabled = !state.deviceScriptsLoading) {
                                         state.importDeviceScriptToStepper(item.path)
                                     }
                                     SmallButton("运行", enabled = !state.deviceScriptsLoading) {
-                                        state.runDeviceScript(item.path)
+                                        pendingAction = "run" to item.path
                                     }
                                 }
                             }
@@ -249,6 +252,36 @@ fun DeviceScriptsDialog(state: StudioState) {
             )
         }
     )
+
+    pendingAction?.let { (kind, path) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingAction = null },
+            containerColor = P.card,
+            title = {
+                Text(
+                    if (kind == "run") "在手机上运行这个脚本？" else "用这个脚本替换当前工程？",
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = P.text
+                )
+            },
+            text = {
+                Text(
+                    if (kind == "run") {
+                        "将在 AutoJs6 真机上执行：\n$path\n脚本内容未知时请先查看再运行。"
+                    } else {
+                        "将把手机上的脚本转成积木并替换当前画布：\n$path\n原工程会保留一次撤销点；重要工程请先保存到项目库。"
+                    },
+                    fontSize = 12.5.sp, color = P.text, lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                SmallButton(if (kind == "run") "运行" else "替换", ButtonVariant.Danger) {
+                    pendingAction = null
+                    if (kind == "run") state.runDeviceScript(path) else state.importDeviceScript(path)
+                }
+            },
+            dismissButton = { SmallButton("取消") { pendingAction = null } }
+        )
+    }
 }
 
 @Composable

@@ -666,6 +666,13 @@ class P2FixesTest {
     fun proxyPinTokensFollowDeviceSwitches() {
         val platform = MemPlatform()
         val storage = MemoryProjectStorage()
+        // 源码不再内置真实令牌：测试显式写一份“本机预置令牌”文件。
+        platform.files[com.autojs6.studio.config.PresetTokens.PATH] = """
+            {
+              "http://192.168.1.6:9127/mcp": "preset-vendor-one",
+              "http://192.168.1.17:9127/mcp": "preset-vendor-two"
+            }
+        """.trimIndent()
         val state = StudioState(platform, storage, CIO)
         try {
             state.init()
@@ -702,6 +709,13 @@ class P2FixesTest {
     fun presetProxyPinTokenSurvivesRestart() {
         val platform = MemPlatform()
         val storage = MemoryProjectStorage()
+        // 源码不再内置真实令牌：测试显式写一份“本机预置令牌”文件。
+        platform.files[com.autojs6.studio.config.PresetTokens.PATH] = """
+            {
+              "http://192.168.1.6:9127/mcp": "preset-vendor-one",
+              "http://192.168.1.17:9127/mcp": "preset-vendor-two"
+            }
+        """.trimIndent()
         val first = StudioState(platform, storage, CIO)
         val url: String
         val token: String
@@ -910,5 +924,32 @@ class P2FixesTest {
             http.close()
             server.stop(0)
         }
+    }
+
+    /** 高危工具在统一入口先拦下，任何快捷按钮都绕不过确认。 */
+    @Test
+    fun riskyDeviceToolAsksForConfirmationBeforeRunning() {
+        val state = StudioState(MemPlatform(), MemoryProjectStorage(), CIO)
+        try {
+            state.init()
+            state.runDeviceToolJson("shell_exec", buildJsonObject { put("cmd", "rm -rf /sdcard/x") })
+            val pending = state.pendingRiskyTool
+            assertNotNull(pending, "高危工具必须先进入待确认状态")
+            assertEquals("shell_exec", pending.first)
+            assertFalse(state.deviceToolRunning, "确认之前不能启动调用")
+
+            state.cancelPendingRiskyTool()
+            assertNull(state.pendingRiskyTool)
+        } finally {
+            state.dispose()
+        }
+    }
+
+    /** 只读工具不该被误拦。 */
+    @Test
+    fun readonlyToolIsNotGated() {
+        assertFalse(com.autojs6.studio.ui.isRiskyDeviceTool("device_info"))
+        assertFalse(com.autojs6.studio.ui.isRiskyDeviceTool("ui_dump"))
+        assertTrue(com.autojs6.studio.ui.isRiskyDeviceTool("script_stop_all"))
     }
 }

@@ -1,6 +1,7 @@
 package com.autojs6.studio.bridge
 
 import com.autojs6.studio.platform.nowMillis
+import com.autojs6.studio.security.Redaction
 import kotlin.concurrent.Volatile
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
@@ -40,6 +41,12 @@ import kotlinx.serialization.json.put
  * or `text/event-stream` responses. Tokens are held in memory per address only — never written
  * to the project file.
  */
+
+/** 外部错误文本进入异常消息前一律脱敏并截断：设备错误体常回显请求头/请求体（含令牌）。 */
+private fun redactErrorText(text: String, max: Int = 200): String =
+    runCatching { Redaction.redactTextPatterns(text, maxStringLength = max).text.take(max) }
+        .getOrDefault(text.take(max))
+
 class McpClient(
     private val http: HttpClient,
     /** 在超时/连接失败的错误消息里区分不同的 MCP 服务端（如「ProxyPin」vs「手机 AutoJs6」）。 */
@@ -444,7 +451,7 @@ class McpClient(
     private fun parseJsonOrThrow(text: String): JsonElement? = try {
         json.parseToJsonElement(text)
     } catch (e: Exception) {
-        throw BridgeException("返回内容不是 JSON：${text.take(120)}", "BAD_RESPONSE")
+        throw BridgeException("返回内容不是 JSON：${redactErrorText(text, 120)}", "BAD_RESPONSE")
     }
 
     private fun redactUrl(raw: String): String = raw
@@ -501,7 +508,7 @@ class McpClient(
         val response = post(payload, extraHeaders = marker, timeoutMs = timeoutMs)
             ?: throw BridgeException("空响应", "EMPTY_RESPONSE")
         val obj = response as? JsonObject
-            ?: throw BridgeException("MCP 响应不是 JSON 对象：${response.toString().take(120)}", "BAD_RESPONSE")
+            ?: throw BridgeException("MCP 响应不是 JSON 对象：${redactErrorText(response.toString(), 120)}", "BAD_RESPONSE")
         // M10: a progress notification or a server request read off the SSE stream is not
         // our answer. Say so instead of treating a missing `result` as success.
         val respId = (obj["id"] as? JsonPrimitive)?.contentOrNullSafe()
@@ -509,11 +516,11 @@ class McpClient(
             throw BridgeException("MCP 响应 id 不匹配（期望 $id，收到 $respId）", "BAD_RESPONSE")
         }
         if (respId == null && obj["result"] == null && obj["error"] == null) {
-            throw BridgeException("收到的是服务端通知而不是结果：${obj["method"] ?: obj.toString().take(80)}", "BAD_RESPONSE")
+            throw BridgeException("收到的是服务端通知而不是结果：${redactErrorText((obj["method"] ?: obj.toString()).toString(), 80)}", "BAD_RESPONSE")
         }
         (obj["error"] as? JsonObject)?.let { err ->
             val msg = (err["message"] as? JsonPrimitive)?.contentOrNullSafe() ?: err.toString()
-            throw BridgeException(msg, "RPC_ERROR")
+            throw BridgeException(redactErrorText(msg), "RPC_ERROR")
         }
         return obj["result"] ?: JsonPrimitive("")
     }
@@ -1282,7 +1289,7 @@ private fun classifyToolError(tool: String, text: String): BridgeException {
     val retry = Regex("""retryAfterMs\s*[":=]+\s*(\d+)""").find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
     return when {
         text.contains("PAIRING_REQUIRED") -> BridgeException(
-            "手机等待配对确认：请在这台手机上点「允许」（约 59 秒内），然后重试。原始信息：${text.take(200)}",
+            "手机等待配对确认：请在这台手机上点「允许」（约 59 秒内），然后重试。原始信息：${redactErrorText(text)}",
             "PAIRING_REQUIRED"
         )
         text.contains("RATE_LIMITED") -> BridgeException(
@@ -1291,7 +1298,7 @@ private fun classifyToolError(tool: String, text: String): BridgeException {
             retry
         )
         text.contains("INVALID_ARGUMENTS") -> BridgeException(
-            "$tool 参数被拒：${text.take(200)}（例如 files_read 的 encoding 只接受 utf-8 / base64，注意是 utf-8 不是 utf8）",
+            "$tool 参数被拒：${redactErrorText(text)}（例如 files_read 的 encoding 只接受 utf-8 / base64，注意是 utf-8 不是 utf8）",
             "INVALID_ARGUMENTS"
         )
         text.contains("NODE_REF_STALE") -> BridgeException(
@@ -1299,10 +1306,10 @@ private fun classifyToolError(tool: String, text: String): BridgeException {
             "NODE_REF_STALE"
         )
         text.contains("HOST_ERROR") -> BridgeException(
-            "$tool 执行失败：${text.take(200)}（常见于 AutoJs6 工作目录不存在，可在手机上新建「脚本」文件夹）",
+            "$tool 执行失败：${redactErrorText(text)}（常见于 AutoJs6 工作目录不存在，可在手机上新建「脚本」文件夹）",
             "HOST_ERROR"
         )
-        else -> BridgeException(text.ifBlank { "$tool 返回错误" }, "TOOL_ERROR")
+        else -> BridgeException(redactErrorText(text).ifBlank { "$tool 返回错误" }, "TOOL_ERROR")
     }
 }
 

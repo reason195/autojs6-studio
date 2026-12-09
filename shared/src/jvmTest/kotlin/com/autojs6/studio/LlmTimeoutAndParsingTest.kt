@@ -271,4 +271,21 @@ class LlmTimeoutAndParsingTest {
         val patterns = detectRepeatedBlockPatterns(blocks)
         assertTrue(patterns.isEmpty(), "包含外层临时变量 _r 的积木段不应被建议提炼为独立无参模块：$patterns")
     }
+
+    @Test
+    fun jsonExtractionStopsAtFirstBalancedObject() {
+        // 模型在 JSON 后补一句带花括号的说明，不能把说明截进 JSON。
+        val raw = "说明：先执行下面计划。\n{\"steps\":[{\"text\":\"包含 } 和 { 的字符串\"}]}\n如需修改请返回 {}"
+        val json = LlmClient.extractJsonObjectText(raw)
+        assertTrue(json.startsWith("{") && json.endsWith("}"))
+        assertTrue(json.contains("包含 } 和 { 的字符串"))
+        assertFalse(json.contains("如需修改"))
+    }
+
+    @Test
+    fun jsonExtractionHandlesEscapedQuotesAndNestedObjects() {
+        val raw = """前缀 {"a":{"b":"x\"y"},"c":1} 后缀 {not json}"""
+        val json = LlmClient.extractJsonObjectText(raw)
+        assertEquals("""{"a":{"b":"x\"y"},"c":1}""", json)
+    }
 }

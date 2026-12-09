@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -28,6 +29,17 @@ class BackupRestoreTest {
         assertNull(repo.restoreFromBackup())
         assertNull(repo.saveBlockedReason)
         assertEquals("好工程", repo.current.name)
+    }
+
+    /** 空文件不是“首次运行”：它多半是上次写盘被中断，必须备份并进入只读保护。 */
+    @Test fun blankFileIsTreatedAsCorruptNotFirstRun() {
+        val store = Store("   ", null)
+        val repo = ProjectRepo(store)
+        val warning = repo.load()
+        assertNotNull(warning)
+        assertNotNull(repo.saveBlockedReason)
+        assertFalse(repo.save(), "只读保护下不应覆盖空文件")
+        assertEquals("   ", store.raw)
     }
 
     @Test fun noBakMeansNoRestore() {

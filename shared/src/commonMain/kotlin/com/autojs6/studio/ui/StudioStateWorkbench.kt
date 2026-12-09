@@ -967,8 +967,31 @@ import kotlinx.serialization.json.put
 
     internal fun StudioState.runDeviceToolJson(tool: String, argsObj: JsonObject) {
         if (deviceToolRunning) return
+        // 高危工具统一在这里拦一次：任何入口（快捷按钮 / 工具卡片 / 手填表单）
+        // 都必须先经过 pendingRiskyTool 的确认，不能再有“一键直发”的旁路。
+        if (isRiskyDeviceTool(tool)) {
+            pendingRiskyTool = tool to argsObj
+            return
+        }
+        executeDeviceToolJson(tool, argsObj)
+    }
+
+    /** 用户在确认框点「仍然执行」：放行刚才拦下的高危调用。 */
+    fun StudioState.confirmPendingRiskyTool() {
+        val (tool, args) = pendingRiskyTool ?: return
+        pendingRiskyTool = null
+        executeDeviceToolJson(tool, args)
+    }
+
+    fun StudioState.cancelPendingRiskyTool() { pendingRiskyTool = null }
+
+    private fun StudioState.executeDeviceToolJson(tool: String, argsObj: JsonObject) {
+        if (deviceToolRunning) return
         scope.launch {
             deviceToolRunning = true
+            // 结果标题跟着「真正执行过的工具」走：高危工具被拦下又取消时，
+            // 不能把上一次的结果改标题成「停止全部脚本 · 成功」，那会骗用户。
+            deviceToolResultName = tool
             deviceToolResult = "正在调用 $tool …"
             try {
                 applyBridgeConfig()
@@ -1191,6 +1214,8 @@ import kotlinx.serialization.json.put
                         )
                     )
                 }
+                // 一次生成两块积木，必须有独立撤销点；否则「撤销」会回滚到更早的无关编辑。
+                repo.snapshot("按抓包生成请求")
                 repo.addBlocksAtScopeEnd(blocks)
                 commit()
                 trafficStatus = if (bodyDropped) {
@@ -1526,18 +1551,18 @@ import kotlinx.serialization.json.put
     fun StudioState.deleteSavedDevice(url: String) {
         if (url.isBlank()) return
         repo.removeDevice(url)
-        persistBridgeConfig()
-        if (url == bridgeUrl) {
+        // 被删设备的令牌也要一并抹掉：否则重新添加同地址时旧令牌会“自动回来”，
+        // 也会继续留在令牌文件里。
+        bridge.setAuthFor(url, "")
+        if (normUrl(url) == normUrl(bridgeUrl)) {
             val next = repo.current.bridge.devices.firstOrNull()?.url
-            if (!next.isNullOrBlank()) {
-                bridgeUrl = next
-                bridge.setUrl(next)
-            } else {
-                bridgeUrl = com.autojs6.studio.config.AppConfig.defaultUrl
-                bridge.setUrl(bridgeUrl)
-            }
+            bridgeUrl = next?.takeIf { it.isNotBlank() } ?: com.autojs6.studio.config.AppConfig.defaultUrl
+            bridge.setUrl(bridgeUrl)
             repo.updateBridgeUrl(bridgeUrl)
             bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
         }
+        // 切换完地址后再持久化：先存会把已被删除的地址写回配置文件，重启后又“复活”。
+        persistBridgeConfig()
+        persistTokens()
         toast("已删除设备（不可撤销，可从 AutoJs6 插件页重新复制配置）")
     }

@@ -91,9 +91,22 @@ class ProjectRepo(private val storage: ProjectStorage) {
             return saveBlockedReason
         }
         saveBlockedReason = null
-        if (raw.isNullOrBlank()) {
+        if (raw == null) {
+            // 文件根本不存在 = 真正的首次运行。
             _projectState = Samples.emptyProject()
             return null
+        }
+        if (raw.isBlank()) {
+            // 文件存在但为空：多半是上一次写盘被中断（断电/磁盘满）。把它当“首次运行”会
+            // 立刻用空白项目覆盖，和解析失败一样按损坏处理并进入只读保护。
+            _projectState = Samples.emptyProject()
+            val backup = runCatching { storage.backupBroken(raw) }.getOrNull()
+            saveBlockedReason = "项目文件是空的（上次保存可能被中断），为防止覆盖已暂停自动保存。"
+            return if (backup != null) {
+                "$saveBlockedReason 原内容备份在 $backup"
+            } else {
+                "$saveBlockedReason 请先导出当前项目或修复原文件。"
+            }
         }
         val parsed = try {
             json.decodeFromString(Project.serializer(), raw)
@@ -654,11 +667,27 @@ class ProjectRepo(private val storage: ProjectStorage) {
         persist()
     }
 
-    fun removeModule(id: String) {
+    /**
+     * Deletes a module. Returns how many `moduleCall` blocks still point at it: those would turn
+     * into dead references (审计里报「模块不存在」)，so the caller shows a warning instead of a
+     * plain「已删除」toast. The blocks are deliberately left alone — silently deleting them
+     * would destroy canvas content the user did not ask to remove.
+     */
+    fun removeModule(id: String): Int {
         snapshot("删除模块")
         _projectState = current.copy(modules = current.modules.filterNot { it.id == id })
         _scopeState = Scope.Root
+        var dangling = 0
+        com.autojs6.studio.model.TreeOps.walk(current.root.children.values.flatten()) { b ->
+            if (b.type == "moduleCall" && b.params["module"]?.asText() == id) dangling++
+        }
+        current.modules.forEach { m ->
+            com.autojs6.studio.model.TreeOps.walk(m.children.values.flatten()) { b ->
+                if (b.type == "moduleCall" && b.params["module"]?.asText() == id) dangling++
+            }
+        }
         persist()
+        return dangling
     }
 
     // ---- bridge settings ----------------------------------------------------

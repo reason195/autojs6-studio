@@ -187,7 +187,7 @@ class StepFlowTest {
     }
 
     @Test
-    fun fullscreenGuideEntryAndExitKeepTheGuideTab() {
+    fun desktopGuideEntryEntersFullscreenAndExitFallsBackToConnect() {
         val s = state()
         try {
             // 未连接时首页入口先落到连接页，不进入全屏。
@@ -195,16 +195,32 @@ class StepFlowTest {
             assertEquals("connect", s.deviceTab)
             assertFalse(s.stepFullscreen)
 
-            // 已连接（或从 SectionTabs 点「分步搭建」）进入全屏。
+            // 桌面端（非 android）进入分步搭建仍是沉浸式全屏页。
             s.enterStepFullscreen()
             assertTrue(s.stepFullscreen)
             assertEquals("guide", s.deviceTab)
             assertEquals(Pane.DEVICE, s.pane)
 
-            // 退出全屏后仍停在「分步搭建」子标签，而不是跳回画布。
+            // 真机子页签已不再包含「分步搭建」：退出全屏要回落到连接页，而不是停在一个不存在的子标签。
             s.exitStepFullscreen()
             assertFalse(s.stepFullscreen)
+            assertEquals("connect", s.deviceTab)
+        } finally {
+            s.dispose()
+        }
+    }
+
+    @Test
+    fun androidGuideEntryOpensIndependentStepTabNotFullscreen() {
+        val s = StudioState(TestPlatform("android"), com.autojs6.studio.model.MemoryProjectStorage(), CIO)
+        s.init()
+        try {
+            s.openStepBuilder()
+            // 手机端分步搭建是底部导航的一级分栏：底栏保留，不再全屏盖住导航。
+            assertEquals(MobileSheet.STEP, s.mobileSheet)
+            assertFalse(s.stepFullscreen)
             assertEquals("guide", s.deviceTab)
+            assertEquals(Pane.DEVICE, s.pane)
         } finally {
             s.dispose()
         }
@@ -539,8 +555,7 @@ class StepFlowTest {
         }
     }
 
-    private class TestPlatform : com.autojs6.studio.platform.Platform {
-        override val name = "stepflow-test"
+    private class TestPlatform(override val name: String = "stepflow-test") : com.autojs6.studio.platform.Platform {
         override val supportsFileDialogs = false
         val files = mutableMapOf<String, String>()
         var lastSavedText: String? = null

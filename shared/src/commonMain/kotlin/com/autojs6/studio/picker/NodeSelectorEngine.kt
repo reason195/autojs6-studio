@@ -120,14 +120,18 @@ object NodeSelectorEngine {
             else -> "text"
         }
         val q = Js.quote(value)
+        // 生成的代码是给用户直接复制运行的：控件不存在时不能 NPE（`.click()` on null），
+        // compass 分支也不能用 Infinity 永久等待——两种情况都应该在有限时间内报一句日志。
         return if (compass.isNotBlank()) {
             "function locate() {\n" +
                 "    let a = $fn($q).findOnce();\n" +
                 "    return a && a.compass(${Js.quote(compass)});\n" +
                 "}\n\n" +
-                "wait(locate, Infinity, 200, { then: w => w.click() });"
+                "let n = wait(locate, 8000, 200);\n" +
+                "if (n) { n.click(); } else { log(\"未找到要点击的控件\"); }"
         } else {
-            "$fn($q).findOne(3000).click();"
+            "let n = $fn($q).findOne(3000);\n" +
+                "if (n) { n.click(); } else { log(\"未找到要点击的控件\"); }"
         }
     }
 
@@ -442,9 +446,11 @@ object NodeSelectorEngine {
                         "    let a = $chained.findOnce();\n" +
                         "    return a && a.compass(${Js.quote(cp)});\n" +
                         "}\n\n" +
-                        "wait(locate, Infinity, 200, { then: w => w.click() });"
+                        "let n = wait(locate, 8000, 200);\n" +
+                        "if (n) { n.click(); } else { log(\"未找到要点击的控件\"); }"
                 } else {
-                    "$chained.findOne(3000).click();"
+                    "let n = $chained.findOne(3000);\n" +
+                        "if (n) { n.click(); } else { log(\"未找到要点击的控件\"); }"
                 }
                 out += SelectorProposal(
                     title = "组合 ${by}+${simpleCls}${if (cp.isNotEmpty()) " ↑$cp" else ""}",

@@ -149,10 +149,14 @@ import kotlinx.coroutines.withContext
     }
 
     fun StudioState.newProject() {
+        flushSave()
+        // 撤销栈只在内存里：不先入库的话，新空项目会把 project.json 覆盖掉，
+        // 关掉应用就再也找不回原项目。
+        val stashed = stashCurrentToLibrary()
         repo.snapshot("新建项目")
         repo.setProjectDirect(Samples.emptyProject())
         refreshAll()
-        toast("已新建空项目")
+        toast(if (stashed) "已新建空项目（原项目已存入项目库）" else "已新建空项目")
     }
 
     fun StudioState.refreshAll() {

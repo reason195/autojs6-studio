@@ -88,8 +88,15 @@ object PickerLogic {
             id = rawId,
             left = bi("left"),
             top = bi("top"),
-            right = if (bi("right") == 0 && cx > 0) cx else bi("right"),
-            bottom = if (bi("bottom") == 0 && cy > 0) cy else bi("bottom"),
+            // center 是矩形的中心，不是右下角：有 left/top 但缺 right/bottom 时按
+            // 2*center-left/top 还原，否则宽高只剩一半，设备分辨率与点选坐标都会算错。
+            // 两者都缺（只给 center）时无法还原尺寸，退回原来的“点到 center 为止”。
+            right = if (bi("right") == 0 && cx > 0) {
+                if (bi("left") > 0) maxOf(cx, 2 * cx - bi("left")) else cx
+            } else bi("right"),
+            bottom = if (bi("bottom") == 0 && cy > 0) {
+                if (bi("top") > 0) maxOf(cy, 2 * cy - bi("top")) else cy
+            } else bi("bottom"),
             clickable = raw["clickable"]?.jsonPrimitive?.booleanOrNull ?: false,
             editable = raw["editable"]?.jsonPrimitive?.booleanOrNull ?: false,
             scrollable = raw["scrollable"]?.jsonPrimitive?.booleanOrNull ?: false,

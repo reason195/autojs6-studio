@@ -39,12 +39,16 @@ import kotlinx.serialization.json.contentOrNull
         scope.launch {
             try {
                 applyBridgeConfig()
+                // 先让真机全部脚本停下，再结束本地在途下发：否则本地 job 还在等桥接回复，
+                // 用户马上再点「运行」会与上一次任务并行，两次 finally 互相覆盖运行状态。
                 bridge.stopAllScripts()
+                runJob?.cancel()
                 appendDevice("sys", "已请求手机停止所有脚本")
                 runStatus = "已停止"
                 runStatusLevel = "warn"
             } catch (e: BridgeException) {
                 appendDevice("error", "停止失败：${e.message}")
+                runJob?.cancel()
             } finally {
                 running = false
             }
@@ -83,7 +87,7 @@ import kotlinx.serialization.json.contentOrNull
         runStatus = if (chunked) "分片下发中…" else "正在下发…"
         runStatusLevel = "run"
         applyBridgeConfig()
-        scope.launch {
+        runJob = scope.launch {
             try {
                 if (chunked) {
                     val approxKb = (encodedBytes / 1024).coerceAtLeast(1)

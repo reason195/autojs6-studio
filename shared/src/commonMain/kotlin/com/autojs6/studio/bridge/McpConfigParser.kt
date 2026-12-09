@@ -173,8 +173,14 @@ object McpConfigParser {
     fun normalizeUrl(raw: String, defaultPort: Int = DEFAULT_PORT): String {
         val s = raw.trim().trimEnd('/', ',', ';', ')', '"', '\'')
         if (s.startsWith("http://", true) || s.startsWith("https://", true)) {
-            val afterScheme = s.substringAfter("://")
-            return if (afterScheme.contains('/')) s else "$s/mcp"
+            // 只在「没有 path」时补 /mcp，并且必须插在 ?query / #fragment 之前：
+            // 否则 `http://host:9637?token=abc` 会被拼成 `...?token=abc/mcp`（路径进了查询值）。
+            val schemeEnd = s.indexOf("://") + 3
+            val rest = s.substring(schemeEnd)
+            val cut = rest.indexOfFirst { it == '?' || it == '#' }.let { if (it < 0) rest.length else it }
+            val path = rest.substring(0, cut)
+            val tail = rest.substring(cut)
+            return if (path.contains('/')) s else s.substring(0, schemeEnd) + path + "/mcp" + tail
         }
         val m = hostRe.matchEntire(s) ?: return s
         val port = m.groupValues[2].ifEmpty { defaultPort.toString() }

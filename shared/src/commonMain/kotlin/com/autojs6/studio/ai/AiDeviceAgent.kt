@@ -199,6 +199,14 @@ object HighRiskActionGuard {
 
     fun detectRiskReason(decision: AgentDecision, targetNode: LayoutNode?): String? {
         if (decision.riskReason.isNotBlank()) return decision.riskReason.trim()
+        // 打开链接不看“文案关键词”：屏幕文本可被注入。非 http(s) scheme（intent/file/content…）
+        // 一律人工确认，避免页面文字诱导 AI 无确认拉起任意组件。
+        if (decision.action == AgentActionType.OPEN_URL) {
+            val scheme = decision.url.trim().substringBefore(':', "").lowercase()
+            if (scheme != "http" && scheme != "https") {
+                return "要打开非 http(s) 链接（${scheme.ifBlank { "空 scheme" }}），可能触发系统组件或本地文件，需人工确认"
+            }
+        }
         if (decision.action !in setOf(
                 AgentActionType.CLICK_NODE,
                 AgentActionType.CLICK_XY,

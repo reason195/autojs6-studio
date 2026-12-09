@@ -480,7 +480,9 @@ object ScriptImporter {
                     cur.append(ch)
                 }
                 ')', '}', ']' -> {
-                    depth--
+                    // 正则字面量里的 `)`/`}` 不参与配对；夹到 0 至少不会变负，
+                    // 否则后面整段语句都会因为 depth != 0 而无法按 `;` 切分。
+                    depth = maxOf(0, depth - 1)
                     cur.append(ch)
                 }
                 ';' -> {

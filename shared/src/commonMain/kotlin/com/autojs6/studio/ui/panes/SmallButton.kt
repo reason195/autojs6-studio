@@ -106,14 +106,16 @@ fun SmallButton(
     val pressed by interaction.collectIsPressedAsState()
     val hovered by interaction.collectIsHoveredAsState()
     val shape = RoundedCornerShape(currentStudioStyle.shapeSm)
+    // 顺序即优先级：primary 的禁用/按下/悬停必须在裸 primary 之前，
+    // 否则 hover 分支永远不可达；Danger 的按下/悬停也要先于通用 pressed。
     val bg = when {
         primary && !enabled -> P.accent.copy(alpha = 0.42f)
         primary && pressed -> P.accent.copy(alpha = 0.85f)
+        primary && hovered -> P.accent.copy(alpha = 0.92f)
         primary -> P.accent
         !enabled -> P.panelAlt.copy(alpha = 0.6f)
-        primary && hovered -> P.accent.copy(alpha = 0.92f)
+        variant == ButtonVariant.Danger && (pressed || hovered) -> P.errSoft
         pressed -> P.panelAlt
-        variant == ButtonVariant.Danger && hovered -> P.errSoft
         hovered -> P.hoverBg
         variant == ButtonVariant.Ghost -> androidx.compose.ui.graphics.Color.Transparent
         else -> P.card

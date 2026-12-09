@@ -102,6 +102,7 @@ fun StudioState.runToolModule(m: ToolModule) {
     if (deviceToolRunning) return
     scope.launch {
         deviceToolRunning = true
+        deviceToolResultName = m.tool
         deviceToolResult = "正在调用 ${m.name}（${com.autojs6.studio.bridge.McpToolLabels.name(m.tool)}）…"
         try {
             applyBridgeConfig()

@@ -105,11 +105,12 @@ internal fun StageSectionCard(
 }
 
 /**
- * 分步搭建全屏页：固定页头（状态条 + 阶段导航）、固定底栏（上一步/下一步）、
- * 中间内容独立滚动。悬浮「← 返回」浮在内容之上，不占布局空间。
+ * 分步搭建主界面：手机端是底部导航的一级分栏（保留底栏，随时切走），桌面端是全屏页。
+ * 头部把「目标 App / 五步进度 / 状态 / 目标不一致」收进同一张卡片，避免多块横幅层层堆叠；
+ * 中间内容独立滚动，阶段③的布局范围仍可一键沉浸铺满。
  */
 @Composable
-fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: () -> Unit) {
+fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: (() -> Unit)? = null) {
     val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
     var controlOpen by remember { mutableStateOf(false) }
     var actionOpen by remember { mutableStateOf(false) }
@@ -130,7 +131,9 @@ fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: (
             actionOpen -> actionOpen = false
             controlOpen -> controlOpen = false
             immersiveBounds -> immersiveBounds = false
-            else -> onExit()
+            onExit != null -> onExit()
+            // 手机端分步搭建是主分栏：返回键先回画布，而不是把整个应用退掉。
+            else -> state.mobileSheet = MobileSheet.CANVAS
         }
     }
 
@@ -155,7 +158,7 @@ fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: (
                     },
                     onExit = onExit
                 )
-                Divider()
+                Spacer(Modifier.height(6.dp))
             }
             StepStageContent(
                 state,
@@ -169,8 +172,8 @@ fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: (
                 onOpenActionOverlay = if (immersiveBounds) {
                     { controlOpen = false; actionOpen = true }
                 } else null,
-                contentPadding = if (compactMode) PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                else PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                // 五个阶段用同一套留白，切换阶段时内容不会忽然「贴边」或「缩进」。
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
             )
         }
         if (controlOpen && connected) {
@@ -192,7 +195,7 @@ fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: (
     }
 }
 
-/** 全屏页头：返回按钮 + 标题 + 动作浮窗 + 控制浮窗 + 全局状态条 + 5 步进度条；compact=true 时极致压缩高度把空间让给布局范围图。 */
+/** 分步搭建页头：目标/进度/状态/不一致提示收进同一张卡片，阶段导航固定单行，切换阶段不跳动。 */
 @Composable
 internal fun StepGuideHeader(
     state: StudioState,
@@ -204,84 +207,81 @@ internal fun StepGuideHeader(
     onToggleAction: (() -> Unit)? = null,
     onExit: (() -> Unit)? = null
 ) {
-    Column(Modifier.fillMaxWidth().background(P.panel)) {
-        Row(
-            Modifier.fillMaxWidth().padding(
-                horizontal = 10.dp,
-                vertical = if (compact) 6.dp else 10.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+    val target = state.stepTargetApp.ifBlank { state.stepTargetPkg }
+    val stageTitle = STEP_STAGE_TITLES.getOrNull(state.stepWizardStage).orEmpty()
+    Box(
+        Modifier.fillMaxWidth().background(P.bg)
+            .padding(start = 10.dp, end = 10.dp, top = if (compact) 6.dp else 8.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(P.panel)
+                .border(1.dp, P.borderSoft, RoundedCornerShape(14.dp))
+                .padding(if (compact) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
         ) {
-            if (onExit != null) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(P.panelAlt)
-                        .clickable(onClick = onExit)
-                        .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回",
-                        tint = P.text,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text("返回", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = P.text)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onExit != null) {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(P.panelAlt)
+                            .clickable(onClick = onExit)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = P.text,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text("返回", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = P.text)
+                    }
                 }
-            }
-            if (compact) {
-                val targetLabel = state.stepTargetApp.ifBlank { state.stepTargetPkg }.ifBlank { "未选 App" }
-                Text(
-                    "分步搭建 · $targetLabel",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = P.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
                 Column(Modifier.weight(1f)) {
-                    Text("分步搭建", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                    Text(
+                        "分步搭建",
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = P.text,
+                        maxLines = 1
+                    )
                     Text(
                         when {
-                            state.stepTargetApp.isNotBlank() || state.stepTargetPkg.isNotBlank() ->
-                                "目标：${state.stepTargetApp.ifBlank { state.stepTargetPkg }}"
-                            connected -> "选择目标 App 开始"
+                            target.isNotBlank() -> "目标：$target · 第 ${state.stepWizardStage + 1} 步 · $stageTitle"
+                            connected -> "真机已连接 · 先选目标 App 开始"
                             else -> "真机未连接"
                         },
-                        fontSize = 11.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        fontSize = 10.5.sp,
+                        color = P.textDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            if (onToggleAction != null) {
-                SmallButton(if (actionOpen) "收起动作" else "+ 动作", primary = actionOpen) { onToggleAction() }
-            }
-            if (connected && onToggleControl != null) {
-                SmallButton(
-                    when {
-                        controlOpen -> "收起控制"
-                        compact -> "控制"
-                        else -> "真机控制"
+                if (onToggleAction != null) {
+                    SmallButton(if (actionOpen) "收起动作" else "+ 动作", primary = actionOpen) { onToggleAction() }
+                }
+                if (connected && onToggleControl != null) {
+                    SmallButton(if (controlOpen) "收起控制" else "控制") { onToggleControl() }
+                }
+                if (!connected) {
+                    SmallButton("去连接", primary = true) {
+                        state.exitStepFullscreen()
+                        state.mobileSheet = MobileSheet.DEVICE
+                        state.deviceTab = "connect"
                     }
-                ) { onToggleControl() }
-            }
-            if (!connected) {
-                SmallButton("去连接", primary = true) {
-                    state.exitStepFullscreen()
-                    state.deviceTab = "connect"
                 }
             }
-        }
-        Column(
-            Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = if (compact) 6.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp)
-        ) {
-            if (!compact) StepStatusBar(state)
-            StepStageNav(state, compact = compact)
+            // 所有阶段统一用单行分段导航：不再有「圆点+标签 / 单行胶囊」两套样式来回切换。
+            StepStageNav(state, compact = true)
+            StepStatusBar(state)
             if (state.stepTargetMismatchPkg.isNotBlank()) StepTargetMismatchBar(state)
         }
     }
@@ -314,8 +314,8 @@ internal fun StepStageContent(
         val boundsSource = state.stepAllBoundsNodes.ifEmpty { state.stepLayoutNodes }
         Column(
             modifier.fillMaxSize().padding(
-                horizontal = if (immersiveBounds) 4.dp else 8.dp,
-                vertical = if (immersiveBounds) 4.dp else 6.dp
+                horizontal = if (immersiveBounds) 4.dp else 12.dp,
+                vertical = if (immersiveBounds) 4.dp else 8.dp
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -569,11 +569,12 @@ private fun StageTargetApp(state: StudioState) {
             // 从已装应用选
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 SmallButton("从已装应用选", primary = true) { state.loadInstalledApps() }
+                SmallButton("识别当前页", enabled = !state.stepBusy) { state.stepperRecognizeForeground() }
                 if (state.appsLoading) Text("读取中…", fontSize = 10.5.sp, color = P.textDim)
             }
             if (state.installedApps.isEmpty() && state.stepTargetPkg.isBlank() && !state.appsLoading) {
                 Text(
-                    "点「从已装应用选」加载列表，或直接点「下一步」自动识别当前前台 App。",
+                    "点「从已装应用选」加载列表，或把手机切到目标 App 后点「识别当前页」自动识别并进入下一步。",
                     fontSize = 10.5.sp,
                     color = P.textDim
                 )
@@ -782,7 +783,9 @@ private fun StageRecognize(state: StudioState) {
                 }
             }
             val locatableCount = state.stepLayoutNodes.count { it.locatable }
-            val clickableCount = state.stepLayoutNodes.count { it.clickable }
+            // 与顶部状态条同一个口径：effectiveClickable 把「父/子可点」也算进来，
+            // 之前这里用自身 clickable，同一页会出现「87 个可点」和「29 个可点」两个数字。
+            val clickableCount = state.stepLayoutNodes.count { it.locatable && it.effectiveClickable }
             if (locatableCount > 0) {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(P.codeBg).padding(8.dp),

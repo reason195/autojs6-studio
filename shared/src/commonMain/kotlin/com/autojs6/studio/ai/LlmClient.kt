@@ -107,10 +107,41 @@ class LlmClient(private val http: HttpClient) {
                 .filter { it.contains('{') && it.contains('}') }
                 .toList()
             val candidate = fencedCandidates.lastOrNull() ?: withoutThink
-            val start = candidate.indexOf('{')
-            val end = candidate.lastIndexOf('}')
-            require(start >= 0 && end > start) { "模型未返回合法的 JSON 对象" }
-            return candidate.substring(start, end + 1)
+            // 从第一个 `{` 做括号配对（跳过字符串里的括号），取第一个闭合对象。
+            // 旧写法用 lastIndexOf('}')：模型在 JSON 后面补一句「需要修改请返回 {}」就会把
+            // 说明文字一起截进来，导致整次生成/Agent 决策失败。
+            val obj = firstBalancedObject(candidate)
+            require(obj.isNotEmpty()) { "模型未返回合法的 JSON 对象" }
+            return obj
+        }
+
+        /** 返回 [s] 中第一个括号平衡的 `{...}`；字符串/转义中的括号不计数，找不到返回空串。 */
+        internal fun firstBalancedObject(s: String): String {
+            val start = s.indexOf('{')
+            if (start < 0) return ""
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (i in start until s.length) {
+                val ch = s[i]
+                if (inString) {
+                    when {
+                        escaped -> escaped = false
+                        ch == '\\' -> escaped = true
+                        ch == '"' -> inString = false
+                    }
+                    continue
+                }
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return s.substring(start, i + 1)
+                    }
+                }
+            }
+            return ""
         }
     }
 
@@ -752,6 +783,9 @@ class LlmClient(private val http: HttpClient) {
             if (!retryable || attempt >= 2) return resp
             val retryAfterMs = resp.headers["Retry-After"]?.trim()?.toLongOrNull()?.times(1000)
             val waitMs = (retryAfterMs ?: (800L shl attempt)).coerceIn(200L, 8_000L)
+            // 丢弃的响应体必须取消/消费，否则连接要等到 socket 超时才回连接池；
+            // 连续 429/5xx 时会把池子占满，表现为后续请求一起卡住。
+            runCatching { resp.bodyAsChannel().cancel(null) }
             attempt++
             kotlinx.coroutines.delay(waitMs)
         }

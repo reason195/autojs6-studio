@@ -677,7 +677,9 @@ private fun SelectedNodeCard(
                             candidate.compassPath.isNotEmpty() -> "↑${candidate.compassPath}"
                             else -> "□"
                         }
-                        val chipTitle = "$tag ${candidate.label.take(10).ifBlank { candidate.shortClass }}"
+                        // 容器节点没有文案时 label 往往就是类名（RelativeLayout…），
+                        // take(10) 会截成「RelativeLa」这种半截词；放宽到 18 并交给省略号。
+                        val chipTitle = "$tag ${candidate.label.take(18).ifBlank { candidate.shortClass }}"
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = if (active) P.accent else P.panelAlt,
@@ -689,6 +691,7 @@ private fun SelectedNodeCard(
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (active) P.onAccent else P.text,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .clickable { onSelect(candidate) }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)

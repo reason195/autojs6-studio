@@ -480,7 +480,13 @@ fun LogList(
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(logs.size) {
-        if (logs.isNotEmpty()) listState.animateScrollToItem(logs.size - 1)
+        if (logs.isEmpty()) return@LaunchedEffect
+        // 只在用户本来就在底部附近时跟随新日志。向上翻看旧日志/报错时，
+        // 新日志到达不应把人拽回底部（布局信息还是上一帧的，正好代表“追加前”的位置）。
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        if (lastVisible == -1 || lastVisible >= logs.size - 2) {
+            listState.animateScrollToItem(logs.size - 1)
+        }
     }
     LazyColumn(
         modifier.fillMaxWidth().background(P.codeBg).padding(horizontal = 10.dp),

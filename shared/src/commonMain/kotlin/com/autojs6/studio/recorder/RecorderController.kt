@@ -215,15 +215,29 @@ setInterval(function () {}, 1000);
             val raw = bridge.scriptRun(DEVICE_SCRIPT, "a6studio-record", args, waitForCompletion = false)
             val id = parseExecutionId(raw)
             startedId = id
-            update {
-                it.copy(
-                    executionId = id,
-                    starting = false,
-                    status = if (it.pendingStop) RecorderStatus.IDLE else RecorderStatus.RECORDING,
-                    note = if (it.pendingStop) "已取消录制" else
-                        "已开始（executionId=$id）。现在在手机上操作；录制期间不与手机通信，" +
-                        "操作完在手机上停止脚本，再点「读取并生成」。"
-                )
+            if (id == null) {
+                // 拿不到 id 就不能假装“录制中”：后续 stop() 没有句柄，监听脚本会一直在手机里跑。
+                update {
+                    it.copy(
+                        executionId = null,
+                        starting = false,
+                        pendingStop = false,
+                        status = RecorderStatus.ERROR,
+                        note = "监听脚本已在手机启动，但响应里没有 executionId，无法自动停止。" +
+                            "请先在手机上停止该脚本，再重试（或点「停止」让 Studio 尝试停全部脚本）。"
+                    )
+                }
+            } else {
+                update {
+                    it.copy(
+                        executionId = id,
+                        starting = false,
+                        status = if (it.pendingStop) RecorderStatus.IDLE else RecorderStatus.RECORDING,
+                        note = if (it.pendingStop) "已取消录制" else
+                            "已开始（executionId=$id）。现在在手机上操作；录制期间不与手机通信，" +
+                            "操作完在手机上停止脚本，再点「读取并生成」。"
+                    )
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             update { it.copy(starting = false, pendingStop = false) }
@@ -252,7 +266,29 @@ setInterval(function () {}, 1000);
             return
         }
         update { it.copy(status = RecorderStatus.IDLE, pendingStop = false) }
-        val id = state.executionId ?: return
+        val id = state.executionId
+        if (id == null) {
+            // 没有句柄时不能静默返回：监听脚本会继续在手机里跑并写同一个 jsonl 文件。
+            try {
+                bridge.stopAllScripts()
+                update {
+                    it.copy(
+                        executionId = null,
+                        note = "没有拿到单条 executionId，已请求停止手机上所有 AutoJs6 脚本。"
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                update {
+                    it.copy(
+                        status = RecorderStatus.ERROR,
+                        note = "无法停止手机脚本：${e.message}。请在手机上手动停止录制脚本。"
+                    )
+                }
+            }
+            return
+        }
         try {
             bridge.scriptStop(id)
         } catch (e: kotlinx.coroutines.CancellationException) {

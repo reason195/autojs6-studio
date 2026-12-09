@@ -175,7 +175,7 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
    `ui_explain_selector` 的首个失败条件）；命中多个时从命中节点反推候选并给一键修好。
 8. **录制（F9）**：把监听脚本推到手机，在手机上操作，回 IDE「读取并生成」把点击/滑动/按键转成积木。
    也支持「导出脚本」离线录制 + 「导入文件」。
-9. **多设备**：常用设备地址写进项目，下拉直接切换；已预置一加 12 / 魅族 17 Pro 的内网令牌（仅同网段有效），令牌默认记住在本机私有存储，可关闭「记住令牌」改为只留内存。
+9. **多设备**：常用设备地址写进项目，下拉直接切换；令牌只存本机（默认记住在本机私有存储，可关闭「记住令牌」改为只留内存）。**源码与仓库里没有任何令牌**：想要开箱即用，把令牌写进本机 `~/.a6studio/tokens.presets.local.json`（格式见下），文件不会入库。
 
 ## 快捷键
 
@@ -243,7 +243,20 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
 - 真机直连：`http://<手机IP>:9637/mcp`（手机 IP 在设置页「当前局域网地址」里直接看得到）
 - 本机中转：先跑 `legacy-web/bridge/mcp-bridge.mjs`（带 CORS 的透明转发），再填 `http://127.0.0.1:8765/mcp`
 
-底层调用链为 `initialize` → `notifications/initialized` → `tools/call`，同时兼容普通 JSON 与 `text/event-stream`（SSE）响应；令牌走 `Authorization: Bearer`；已预置这几台内网设备的令牌（仅同网段有效），默认记住在本机私有存储（可关闭「记住令牌」改为只留内存）。
+底层调用链为 `initialize` → `notifications/initialized` → `tools/call`，同时兼容普通 JSON 与 `text/event-stream`（SSE）响应；令牌走 `Authorization: Bearer`，默认记住在本机私有存储（可关闭「记住令牌」改为只留内存）。
+
+预置令牌放在本机私有目录，绝不写进源码（公开仓库会永久泄露）：
+
+```json
+// ~/.a6studio/tokens.presets.local.json
+{
+  "http://192.168.1.6:9637/mcp":   "<AutoJs6 令牌>",
+  "http://192.168.1.6:9127/mcp":   "<ProxyPin 令牌>"
+}
+```
+
+桌面端写入带密钥的文件会使用 600 权限；Android 端位于应用私有目录。**如果旧版本的令牌曾经进过
+仓库，请在手机上重新生成一次令牌**——git 历史删掉文件也照样看得到内容。
 
 没有真机也能试拾取器：`node legacy-web/tests/mock-mcp.mjs` 可起一个假设备（内置 9 个节点，故意放两个同名「立即领取」用于验证「不唯一不允许直接填入」）。
 

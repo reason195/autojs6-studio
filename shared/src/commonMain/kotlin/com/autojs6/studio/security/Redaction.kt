@@ -115,8 +115,10 @@ object Redaction {
         ) { m -> "${m.groupValues[1]}[REDACTED]" },
         PatternRule(
             "cookie_pair",
-            Regex("(?i)\\b(pt_key|pt_pin|wskey|sid|session|token|[a-z_]*token|[a-z_]*key)=([^;&\\s\"']+)")
-        ) { m -> "${m.groupValues[1]}=[REDACTED]" },
+            // 只认“参数分隔符 + 明确的敏感名/带下划线或连字符的后缀”。
+            // 旧写法 `[a-z_]*key` 会把 monkey/sortkey 这类正常参数也抹掉（脱敏过度）。
+            Regex("(?i)(^|[?&;,\\s])((?:pt_key|pt_pin|wskey|sid|session|token|access_token|refresh_token|id_token|api_?key|secret_?key|[a-z0-9]+[_-](?:token|key)))=([^;&\\s\"']+)")
+        ) { m -> "${m.groupValues[1]}${m.groupValues[2]}=[REDACTED]" },
         PatternRule(
             "basic_auth",
             Regex("(?i)\\bBasic\\s+[A-Za-z0-9+/=]{8,}")

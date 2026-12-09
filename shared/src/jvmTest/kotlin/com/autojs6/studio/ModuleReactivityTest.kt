@@ -48,6 +48,36 @@ class ModuleReactivityTest {
         assertEquals(countBefore, r.current.modules.size)
     }
 
+    /** 删除模块时要能告诉界面还有多少处「调用模块」指向它，避免只提示「已删除」。 */
+    @Test
+    fun `removeModule reports dangling moduleCall references`() {
+        val r = repo()
+        r.addModule("模块B")
+        val mod = r.current.modules.first { it.name == "模块B" }
+        val base = r.current
+        r.setProject(
+            base.copy(
+                root = base.root.copy(
+                    children = mapOf(
+                        "body" to listOf(
+                            com.autojs6.studio.model.newBlock(
+                                "moduleCall",
+                                mapOf("module" to com.autojs6.studio.model.ParamValue.Text(mod.id))
+                            ),
+                            com.autojs6.studio.model.newBlock(
+                                "moduleCall",
+                                mapOf("module" to com.autojs6.studio.model.ParamValue.Text(mod.id))
+                            )
+                        )
+                    )
+                )
+            ),
+            "seed refs"
+        )
+        assertEquals(2, r.removeModule(mod.id))
+        assertEquals(0, r.removeModule("mod_missing"))
+    }
+
     /** The UI reads `repo.currentScope`; a scope change must be visible immediately. */
     @Test
     fun `scope value reflects setScope synchronously`() {

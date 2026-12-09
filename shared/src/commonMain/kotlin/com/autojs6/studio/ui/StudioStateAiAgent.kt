@@ -78,6 +78,11 @@ private class McpAgentDeviceDriver(
         // 严格过滤 shell 元字符，防止构造恶意命令注入
         val safeUrl = url.trim().replace("\"", "").replace("'", "").replace(";", "").replace("`", "").replace("$", "")
         require(safeUrl.contains("://")) { "非法深链/网址格式" }
+        // 这些 scheme 可以读本地文件或直接拉起任意组件，AI 永远不应该自动调用。
+        val scheme = safeUrl.substringBefore("://").lowercase()
+        require(scheme !in setOf("intent", "file", "content", "javascript", "data", "android-app")) {
+            "出于安全考虑，AI 不能打开 $scheme:// 链接"
+        }
         return withContext(Dispatchers.Default) {
             state.bridge.shellExec("am start -a android.intent.action.VIEW -d \"$safeUrl\"")
         }

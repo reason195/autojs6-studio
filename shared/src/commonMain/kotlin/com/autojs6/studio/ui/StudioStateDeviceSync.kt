@@ -29,6 +29,15 @@ fun StudioState.syncToDevice() {
  */
 fun StudioState.locateBlockForLog(msg: String): String? {
     if (msg.length < 2) return null
+    // 日志列表每帧都会对可见行调用一次；工程没变时同一行重复全树遍历很浪费。
+    // 按“工程实例 + 日志原文”缓存，工程一编辑（生成新的 Project 实例）就整体失效。
+    val project = repo.current
+    if (logLocateProject !== project) {
+        logLocateProject = project
+        logLocateCache.clear()
+    }
+    if (logLocateCache.containsKey(msg)) return logLocateCache[msg]
+
     val keys = listOf("value", "text", "match", "title")
     val hits = mutableListOf<String>()
     fun walk(list: List<Block>) {
@@ -41,7 +50,9 @@ fun StudioState.locateBlockForLog(msg: String): String? {
             b.children.values.forEach(::walk)
         }
     }
-    walk(repo.current.root.children["body"].orEmpty())
-    repo.current.modules.forEach { walk(it.children["body"].orEmpty()) }
-    return hits.singleOrNull()
+    walk(project.root.children["body"].orEmpty())
+    project.modules.forEach { walk(it.children["body"].orEmpty()) }
+    val result = hits.singleOrNull()
+    logLocateCache[msg] = result
+    return result
 }

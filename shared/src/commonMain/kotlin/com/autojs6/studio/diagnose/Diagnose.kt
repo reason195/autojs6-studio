@@ -277,9 +277,13 @@ object Diagnose {
                     if (s("pkg").isBlank()) {
                         add(Level.ERROR, "护栏目标包名为空", "请填写目标应用包名（如 com.jingdong.app.mall）", it)
                     }
-                    // N-L9：kitBoot 放在模块里会让 $kit 成为函数局部变量，其他地方的 kit 积木找不到它
+                    // N-L9：kitBoot 放在模块/函数/子线程里都会让 $kit 变成局部变量，
+                    // 主程序里的 kit 积木就找不到它（运行时 ReferenceError）。
+                    val nested = it.ancestors.any { a -> a.type == "funcDef" || a.type == "threadStart" }
                     if (it.scope != "主程序") {
                         add(Level.ERROR, "kitBoot 不能放在模块内", "\$kit 变量必须在主程序作用域声明，否则其他积木访问不到", it)
+                    } else if (nested) {
+                        add(Level.ERROR, "kitBoot 不能放在函数/子线程内", "把护栏初始化放到主程序最外层，否则 \$kit 只在函数内部可见", it)
                     }
                 }
                 "kitWaitFor", "kitClick" -> {

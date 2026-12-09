@@ -338,10 +338,10 @@ internal fun DiagIssueCard(
 
 /** 分步搭建的全局状态条：不管当前在哪个阶段，都显示最近一次操作的结果。 */
 @Composable
-internal fun StepStatusBar(state: StudioState) {
+internal fun StepStatusBar(state: StudioState, singleLine: Boolean = false) {
     val text = state.stepStatus
-    if (text.isBlank() && !state.stepBusy) return
-    val shown = text.ifBlank { "正在处理…" }
+    // 空闲也保留一行「就绪」：状态在有/无之间切换时，页头高度不会来回跳。
+    val shown = text.ifBlank { if (state.stepBusy) "正在处理…" else "就绪：按当前阶段操作，或点上方步骤切换。" }
     val color = when {
         shown.startsWith("✓") || shown.startsWith("已") -> P.ok
         shown.contains("失败") || shown.contains("没") || shown.contains("超时") || shown.contains("注意") -> P.warn
@@ -353,6 +353,14 @@ internal fun StepStatusBar(state: StudioState) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(Modifier.width(6.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(color))
-        Text(shown, fontSize = 10.5.sp, color = color, modifier = Modifier.weight(1f))
+        Text(
+            shown,
+            fontSize = 10.5.sp,
+            color = color,
+            // 页头里的状态条限 2 行：既能读清长提示，又不会把下方内容顶得太远。
+            maxLines = if (singleLine) 1 else 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

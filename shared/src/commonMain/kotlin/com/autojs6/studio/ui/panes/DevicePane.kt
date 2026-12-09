@@ -91,8 +91,8 @@ import com.autojs6.studio.ui.fields.SearchField
 fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
     val project = state.repo.current
     // 标签页放在 State 里：外面（「快速开始」首页）可以直接切到指定标签。
-    // 快捷控制已整合到分步搭建浮窗与悬浮条中，旧的 "control" 入口自动回落到连接页。
-    val tab = if (state.deviceTab == "control") "connect" else state.deviceTab
+    // 分步搭建已升为底部导航的一级分栏，状态里残留的 "guide"、旧的 "control" 都回落到连接页。
+    val tab = if (state.deviceTab == "control" || state.deviceTab == "guide") "connect" else state.deviceTab
     val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
 
     // 进入任一子页先自动探活：连上了就直接展示内容，不再让用户先看一条「未连接」横幅。
@@ -101,26 +101,20 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         if (tab != "connect" && !connected) state.connectDevice()
     }
 
-    // 分步搭建在嵌入模式下也用 LazyColumn 承载长列表，因此不能再套一层 verticalScroll
-    // （嵌套滚动会让 LazyColumn 拿到无限高度）。其余子页保持原有滚动容器。
+    // 真机分栏只保留「连接 / 工具」；分步搭建已是底部导航的一级入口。
     val scrollState = rememberScrollState()
     Column(
         modifier
             .then(if (tab == "guide") Modifier else Modifier.verticalScroll(scrollState))
             .padding(10.dp)
     ) {
-        // 按使用逻辑排序：连接 → 分步搭建 → 工具。
         SectionTabs(
             tabs = listOf(
                 "connect" to "连接",
-                "guide" to "分步搭建",
                 "tools" to "工具"
             ),
             selected = tab,
-            onSelect = { id ->
-                // 「分步搭建」进入独立全屏页；其余子页保持原布局。
-                if (id == "guide") state.enterStepFullscreen() else state.deviceTab = id
-            }
+            onSelect = { id -> state.deviceTab = id }
         )
         Spacer(Modifier.height(10.dp))
 
@@ -140,41 +134,6 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         }
 
         when (tab) {
-            "guide" -> {
-                var guideControlOpen by remember { mutableStateOf(false) }
-                var guideActionOpen by remember { mutableStateOf(false) }
-                var guideRecordControl by remember { mutableStateOf(true) }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    Column(Modifier.fillMaxHeight().fillMaxWidth()) {
-                        StepStageContent(
-                            state = state,
-                            modifier = Modifier.weight(1f),
-                            onEnterFullscreen = { state.enterStepFullscreen() },
-                            onOpenControlOverlay = if (connected) {
-                                { guideActionOpen = false; guideControlOpen = true }
-                            } else null,
-                            onOpenActionOverlay = {
-                                guideControlOpen = false
-                                guideActionOpen = true
-                            }
-                        )
-                    }
-                    if (guideControlOpen && connected) {
-                        StepControlFloatingLayer(
-                            state = state,
-                            recordToScript = guideRecordControl,
-                            onRecordToScriptChange = { guideRecordControl = it },
-                            onDismiss = { guideControlOpen = false }
-                        )
-                    }
-                    if (guideActionOpen) {
-                        StepAddActionFloatingLayer(
-                            state = state,
-                            onDismiss = { guideActionOpen = false }
-                        )
-                    }
-                }
-            }
             "connect" -> {
             // AutoJs6 连接主卡：高频动作（选设备 → 连接 / 剪贴板导入）一眼直达，
             // 已连接后设备参数与插件清单默认折叠为一行紧凑摘要，让下方 ProxyPin 卡片一屏可见。
@@ -678,7 +637,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                                     SmallButton("设备信息", enabled = !state.deviceToolRunning) {
                                         state.runQuickMcpTool("autojs", "device_info")
                                     }
-                                    SmallButton("运行脚本", enabled = !state.deviceToolRunning) {
+                                    SmallButton("脚本列表", enabled = !state.deviceToolRunning) {
                                         state.runQuickMcpTool("autojs", "script_list")
                                     }
                                     SmallButton("看日志", enabled = !state.deviceToolRunning) {
@@ -725,7 +684,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                             Spacer(Modifier.height(8.dp))
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    "执行结果 · ${com.autojs6.studio.bridge.McpToolLabels.name(state.deviceToolNameDraft)}",
+                                    "执行结果 · ${com.autojs6.studio.bridge.McpToolLabels.name(state.deviceToolResultName.ifBlank { state.deviceToolNameDraft })}",
                                     fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = P.text, modifier = Modifier.weight(1f),
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
@@ -1145,6 +1104,7 @@ internal fun StepActionPanelContent(
                     mono = true,
                     modifier = Modifier.weight(1f)
                 )
+                Text("秒", fontSize = 11.sp, color = P.textDim)
                 SmallButton("插入等待", enabled = !state.stepBusy) {
                     state.stepperInsertWaitSeconds(customSec.toIntOrNull() ?: 3)
                     onActionInserted?.invoke()
@@ -1429,23 +1389,6 @@ internal fun ToolPickerCards(state: StudioState) {
                 )
                 Text("${tools.size}", fontSize = 10.5.sp, color = P.textDim.copy(alpha = 0.7f))
             }
-            // C4：高危写操作工具一键直发前的轻确认
-            var pendingRisky by remember { mutableStateOf<String?>(null) }
-            pendingRisky?.let { risky ->
-                androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { pendingRisky = null },
-                    title = { Text("确认执行高危工具？") },
-                    text = { Text("「$risky」会修改手机上的文件、进程或执行命令，确定要直接运行吗？", fontSize = 12.5.sp) },
-                    confirmButton = {
-                        SmallButton("确认执行", primary = true) {
-                            pendingRisky = null
-                            state.selectDeviceTool(risky, preferredServer = tab)
-                            state.runDeviceToolFromForm(risky)
-                        }
-                    },
-                    dismissButton = { SmallButton("取消") { pendingRisky = null } }
-                )
-            }
             tools.forEach { tool ->
                 val requiredCount = (schemas[tool]?.get("required") as? kotlinx.serialization.json.JsonArray)?.size ?: 0
                 ToolCardRow(
@@ -1455,11 +1398,10 @@ internal fun ToolPickerCards(state: StudioState) {
                     canOneTapRun = requiredCount == 0,
                     onClick = { state.selectDeviceTool(tool, preferredServer = tab) },
                     onQuickRun = {
-                        if (com.autojs6.studio.ui.isRiskyDeviceTool(tool)) pendingRisky = tool
-                        else {
-                            state.selectDeviceTool(tool, preferredServer = tab)
-                            state.runDeviceToolFromForm(tool)
-                        }
+                        // 高危工具的确认统一由 runDeviceToolJson 拦截（全局对话框），
+                        // 这里不重复弹窗，也不再有任何“直发”旁路。
+                        state.selectDeviceTool(tool, preferredServer = tab)
+                        state.runDeviceToolFromForm(tool)
                     }
                 )
             }

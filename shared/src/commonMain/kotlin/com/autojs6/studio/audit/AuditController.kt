@@ -111,7 +111,11 @@ class AuditController(
             // closes the panel or starts a newer audit instead of finishing stale rows.
             currentCoroutineContext().ensureActive()
             if (gen != generation) return
-            rows = rows.toMutableList().also { it[i] = auditOne(it[i]) }
+            // auditOne 是一次可达 15 秒的网络往返。先拿局部结果，回来后再确认自己仍是
+            // 最新一次体检；否则旧协程会用旧列表覆盖新一次体检的进度。
+            val updated = auditOne(rows[i])
+            if (gen != generation) return
+            rows = rows.toMutableList().also { it[i] = updated }
             onRows(rows, "体检中 ${i + 1}/${rows.size}…")
         }
         if (gen != generation) return

@@ -197,6 +197,8 @@ class MainActivity : ComponentActivity() {
         // Below Android 12 use the fixed Material You purple fallback (AndroidColors).
         fun buildAndroidStyle(dark: Boolean): StudioStyle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val dyn = if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+            // 语义色（成功/警告/错误/信息）在暗色表面上要换成暗色变体，否则对比度掉到 4.5:1 以下。
+            val semantic = if (dark) AndroidDarkColors else AndroidColors
             val dynColors = StudioColors(
                 bg         = if (dark) dyn.surfaceContainerLowest else dyn.surfaceContainerLow,
                 panel      = if (dark) dyn.surfaceContainer else dyn.surfaceContainerLowest,
@@ -207,10 +209,10 @@ class MainActivity : ComponentActivity() {
                 textDim    = dyn.onSurfaceVariant,
                 accent     = dyn.primary,
                 onAccent   = dyn.onPrimary,
-                ok         = AndroidColors.ok,
-                warn       = AndroidColors.warn,
-                err        = AndroidColors.err,
-                info       = AndroidColors.info,
+                ok         = semantic.ok,
+                warn       = semantic.warn,
+                err        = semantic.err,
+                info       = semantic.info,
                 codeBg     = dyn.surfaceContainer,
                 codeHl     = dyn.primaryContainer,
                 scrim      = if (dark) AndroidDarkColors.scrim else AndroidColors.scrim,

@@ -26,9 +26,32 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
         return fixed
     }
 
+    /**
+     * 槽位取 createdAt，但两个工程可能撞在同一毫秒（复制导出再导入等）。
+     * 若槽位已被另一个工程占用，加随机后缀，避免静默覆盖。
+     */
+    private fun slotFor(p: Project): String {
+        val base = slotOf(p)
+        val existing = storage.libraryRead(base) ?: return base
+        val same = runCatching { json.decodeFromString(Project.serializer(), existing) }
+            .getOrNull()?.createdAt == p.createdAt
+        return if (same) base else base + "_" + nowMillis().toString(36) + kotlin.random.Random.nextInt(1, 4096).toString(36)
+    }
+
+    /** 复制永远分配一个空槽位，绝不覆盖库里已有工程（即使内容/时间戳完全相同）。 */
+    private fun allocateNewSlot(p: Project): String {
+        val base = slotOf(p)
+        var slot = base
+        while (storage.libraryRead(slot) != null) {
+            slot = base + "_" + nowMillis().toString(36) + kotlin.random.Random.nextInt(1, 4096).toString(36)
+        }
+        return slot
+    }
+
     fun list(): List<LibraryEntry> {
         val currentSlot = slotOf(repo.current)
-        return storage.librarySlots().filter { it != currentSlot }.mapNotNull { slot ->
+        return runCatching { storage.librarySlots() }.getOrDefault(emptyList())
+            .filter { it != currentSlot }.mapNotNull { slot ->
             val p = storage.libraryRead(slot)?.let { runCatching { json.decodeFromString(Project.serializer(), it) }.getOrNull() }
                 ?: return@mapNotNull null
             LibraryEntry(slot, p.name, countBlocks(p), p.deviceScriptPath)
@@ -44,8 +67,9 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
     fun stashCurrent(): Boolean {
         if (repo.saveBlockedReason != null) return false
         val p = ensureCreatedAt()
-        storage.libraryWrite(slotOf(p), json.encodeToString(Project.serializer(), p))
-        return true
+        return runCatching {
+            storage.libraryWrite(slotFor(p), json.encodeToString(Project.serializer(), p))
+        }.isSuccess
     }
 
     /** 切换到库里的项目；返回错误文案或 null。 */
@@ -53,11 +77,19 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
         val raw = storage.libraryRead(slot) ?: return "找不到该项目"
         val target = runCatching { json.decodeFromString(Project.serializer(), raw) }.getOrNull()
             ?.takeIf { it.root.type.isNotEmpty() } ?: return "项目文件损坏，无法切换"
+        val previous = repo.current
         if (!stashCurrent()) return "当前项目处于只读保护，请先恢复或导出"
         repo.setProject(target, "切换项目", snapshot = false)
         repo.clearHistory()
-        storage.libraryDelete(slot)
-        return if (repo.save()) null else (repo.lastSaveError ?: "保存失败")
+        // 先确认目标项目已安全写到 project.json，再删库里的源槽位。
+        // 反过来（先删后存）一旦磁盘满/权限失败，目标项目就永久丢了。
+        return if (repo.save()) {
+            storage.libraryDelete(slot)
+            null
+        } else {
+            repo.setProject(previous, "切换失败，已回到原项目", snapshot = false)
+            repo.lastSaveError ?: "保存失败，已保留库里的项目文件"
+        }
     }
 
     /** 新建空白项目（当前项目先入库）。 */
@@ -68,10 +100,13 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
         return if (repo.save()) null else (repo.lastSaveError ?: "保存失败")
     }
 
-    /** 复制当前项目为库里的新副本。 */
-    fun duplicateCurrent() {
+    /** 复制当前项目为库里的新副本；返回错误文案或 null。 */
+    fun duplicateCurrent(): String? {
+        if (repo.saveBlockedReason != null) return "当前项目处于只读保护，先恢复或导出再复制"
         val p = repo.current.copy(name = repo.current.name + " 副本", createdAt = nowMillis() + 2)
-        storage.libraryWrite(slotOf(p), json.encodeToString(Project.serializer(), p))
+        return runCatching {
+            storage.libraryWrite(allocateNewSlot(p), json.encodeToString(Project.serializer(), p))
+        }.exceptionOrNull()?.let { it.message ?: "复制失败" }
     }
 
     /** 只删库里的其他项目；当前项目不在库中，因此天然至少保留一个。 */
@@ -80,7 +115,8 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
     fun rename(slot: String, newName: String): Boolean {
         val raw = storage.libraryRead(slot) ?: return false
         val p = runCatching { json.decodeFromString(Project.serializer(), raw) }.getOrNull() ?: return false
-        storage.libraryWrite(slot, json.encodeToString(Project.serializer(), p.copy(name = newName.ifBlank { p.name })))
-        return true
+        return runCatching {
+            storage.libraryWrite(slot, json.encodeToString(Project.serializer(), p.copy(name = newName.ifBlank { p.name })))
+        }.isSuccess
     }
 }

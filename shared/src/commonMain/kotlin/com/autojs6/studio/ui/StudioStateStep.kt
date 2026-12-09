@@ -59,6 +59,19 @@ import kotlinx.serialization.json.put
         }
     }
 
+    /**
+     * 阶段 ① 的「识别当前页」：不先选 App，直接读前台窗口并按需进入阶段 ②。
+     * 旧文案让用户点一个并不存在的「下一步」，这里补上真实入口。
+     */
+    fun StudioState.stepperRecognizeForeground() {
+        if (stepBusy) return
+        launchStepper {
+            val ok = stepperRecognizeInternal()
+            // 只从阶段 ① 自动前进；用户主动停在识别/选节点页时不要被打断。
+            if (ok && stepWizardStage == 0) stepWizardStage = 1
+        }
+    }
+
     /** 识别核心（suspend）：调用方自己管理 stepBusy。供「启动 App / 深链直达」后内部复用。
      *  返回 true 表示识别成功且目标 App 已确认；false 时 [stepStatus] 里一定有可读原因。 */
     internal suspend fun StudioState.stepperRecognizeInternal(): Boolean {
@@ -69,6 +82,11 @@ import kotlinx.serialization.json.put
             val pkg = win.packageName
             if (pkg.isBlank() || pkg == "com.autojs6.studio") {
                 stepStatus = "没读到目标窗口：请把手机切到要自动化的 App，保持亮屏，再点识别。"
+                return false
+            }
+            // 锁屏/下拉通知时前台是系统界面；若把它当成目标 App，会在错误的页面上搭步骤。
+            if (pkg == "com.android.systemui") {
+                stepStatus = "当前前台是系统界面（可能已锁屏、下拉通知或停在桌面）：请先打开目标 App 再点识别。"
                 return false
             }
             val apps = try {
@@ -91,7 +109,8 @@ import kotlinx.serialization.json.put
             val locatable = stepLayoutNodes.count { it.locatable }
             val clickable = stepLayoutNodes.count { it.locatable && it.effectiveClickable }
             stepStatus = if (locatable == 0)
-                "当前页面没有可定位节点：先把目标页打开、保持亮屏，再点「重新识别」。"
+                // 阶段 ② 的按钮叫「界面树识别」，阶段 ③/④ 才叫「重新识别」；这里不写死按钮名，两边都说得通。
+                "页面没有可定位节点：先打开目标页并保持亮屏，再点识别按钮重试。"
             else
                 "识别到 $locatable 个可定位节点（${stepAllBoundsNodes.size} 个布局框，$clickable 个可点）：去「选择节点」直接点框。"
             return true
@@ -784,7 +803,28 @@ import kotlinx.serialization.json.put
                 ensureStepTargetAppFromForeground()
                 val dump = withContext(Dispatchers.Default) { bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32) }
                 syncStepLayoutSnapshot(dump)
-                stepStatus = "已刷新：${stepAllBoundsNodes.size} 个布局框（${stepLayoutNodes.count { it.locatable }} 个带文案）。"
+                // 刷新拿到的是「当前屏幕」上的节点。若此刻前台已经不是目标 App（点了跳转链接、
+                // 被别的应用抢了前台等），继续用这些节点搭步骤会生成「启动 A 却点 B」的脚本。
+                // 复用点击路径的目标不一致提示，让用户先确认切换还是切回。
+                val fg = runSuspendCatching {
+                    withContext(Dispatchers.Default) { bridge.currentWindow() }.packageName.trim()
+                }.getOrNull().orEmpty()
+                if (fg.isNotBlank() && fg != "com.autojs6.studio" && !fg.startsWith("com.android.systemui")) {
+                    if (stepTargetPkg.isNotBlank() && fg != stepTargetPkg) {
+                        if (stepTargetMismatchPkg != fg) {
+                            val apps = runSuspendCatching { bridge.listApps() }.getOrDefault(emptyList())
+                            stepTargetMismatchPkg = fg
+                            stepTargetMismatchLabel = apps.firstOrNull { it.first == fg }?.second?.ifBlank { fg } ?: fg
+                        }
+                    } else {
+                        stepTargetMismatchPkg = ""
+                        stepTargetMismatchLabel = ""
+                    }
+                }
+                stepStatus = "已刷新：${stepAllBoundsNodes.size} 个布局框（${stepLayoutNodes.count { it.locatable }} 个带文案）。" +
+                    if (stepTargetMismatchPkg.isNotBlank()) {
+                        " 注意：当前前台是 ${stepTargetMismatchLabel.ifBlank { stepTargetMismatchPkg }}，目标仍是 ${stepTargetApp.ifBlank { stepTargetPkg }}。"
+                    } else ""
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -804,7 +844,10 @@ import kotlinx.serialization.json.put
                 val fn = if (node.text.isNotBlank()) "text" else "desc"
                 NodeSelectorEngine.buildLocateCode(fn, node.rawSelectorValue, node.compassPath)
             }
-            node.id.isNotBlank() -> "id(${com.autojs6.studio.catalog.Js.quote(node.id)}).findOne(3000).click();"
+            node.id.isNotBlank() -> {
+                val q = com.autojs6.studio.catalog.Js.quote(node.id)
+                "let n = id($q).findOne(3000);\nif (n) { n.click(); } else { log(\"未找到要点击的控件\"); }"
+            }
             else -> "click(${node.centerX}, ${node.centerY});"
         }
         platform.copyToClipboard(code)
@@ -1235,11 +1278,7 @@ fun StudioState.stepperImportProject(
     if (enterGuide) {
         showTemplatePicker = false
         if (overlay == Overlay.GUIDE) overlay = Overlay.NONE
-        if (beginnerMode) changeBeginnerMode(false)
-        pane = Pane.DEVICE
-        mobileSheet = MobileSheet.DEVICE
-        deviceTab = "guide"
-        stepFullscreen = true
+        openStepBuilder()
     }
     toast("已导入「${bundle.sourceName}」到分步搭建（${bundle.entries.size} 步）")
     return bundle.entries.size

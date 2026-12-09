@@ -93,7 +93,6 @@ import com.autojs6.studio.ui.panes.HelpPane
 import com.autojs6.studio.ui.panes.RunPane
 import com.autojs6.studio.ui.panes.SmallButton
 import com.autojs6.studio.ui.panes.StepGuideScreen
-import com.autojs6.studio.ui.panes.StepStatusBar
 
 @Composable
 fun StudioApp(state: StudioState) {
@@ -115,6 +114,14 @@ private fun StudioAppContent(state: StudioState) {
         }
     }
 
+    // 手机上「面板」分栏不含真机页签。若此前停在真机页，先归位到运行页；
+    // 归一化放到副作用里，避免在组合期写状态触发额外重组（Compose“backwards write”）。
+    LaunchedEffect(state.mobileSheet, state.pane) {
+        if (state.mobileSheet == MobileSheet.PANE && state.pane == Pane.DEVICE) {
+            state.showPane(Pane.RUN)
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -122,8 +129,9 @@ private fun StudioAppContent(state: StudioState) {
             .systemBarPadding()
             .studioShortcuts(state)
     ) {
-        // 分步搭建全屏页：隐藏顶栏和主工作区，专注流程本身
-        if (state.stepFullscreen && state.deviceTab == "guide") {
+        // 桌面端分步搭建全屏页：隐藏顶栏和主工作区，专注流程本身。
+        // 手机端已把它提升为底部导航的独立分栏（MobileSheet.STEP），不再用全屏页盖住导航。
+        if (state.stepFullscreen && state.deviceTab == "guide" && state.platformRef.name != "android") {
             StepGuideScreen(
                 state,
                 Modifier.weight(1f).fillMaxWidth(),
@@ -135,35 +143,46 @@ private fun StudioAppContent(state: StudioState) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val wide = maxWidth >= 900.dp
                 if (wide) {
-                    Column(Modifier.fillMaxSize()) {
-                        if (state.pane == Pane.DEVICE && state.deviceTab == "guide") {
-                            GuideStatusBar(state)
-                        }
-                        // 可拖拽三栏：左 196~340dp、右 320~560dp；拖到下限以下即折叠（画布专注），再往外拖即展开。
-                        var leftW by remember { mutableStateOf(248f) }
-                        var rightW by remember { mutableStateOf(412f) }
-                        Row(Modifier.weight(1f).fillMaxWidth()) {
-                            if (leftW > 0f) PaletteColumn(state, Modifier.width(leftW.dp).fillMaxHeight(), wideLayout = true)
-                            ResizeHandle { d -> leftW = resizePanel(leftW, d, 196f, 340f) }
-                            CanvasColumn(state, Modifier.weight(1f).fillMaxHeight(), wideLayout = true)
-                            ResizeHandle { d -> rightW = resizePanel(rightW, -d, 320f, 560f) }
-                            if (rightW > 0f) PaneColumn(state, Modifier.width(rightW.dp).fillMaxHeight())
+                    if (state.mobileSheet == MobileSheet.STEP) {
+                        // 宽屏手机/平板也走独立分步搭建分栏；桌面因为 stepFullscreen 已在上面接管，不会到这里。
+                        StepGuideScreen(
+                            state,
+                            Modifier.fillMaxSize(),
+                            onExit = { state.mobileSheet = MobileSheet.DEVICE }
+                        )
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            // 可拖拽三栏：左 196~340dp、右 320~560dp；拖到下限以下即折叠（画布专注），再往外拖即展开。
+                            var leftW by remember { mutableStateOf(248f) }
+                            var rightW by remember { mutableStateOf(412f) }
+                            Row(Modifier.weight(1f).fillMaxWidth()) {
+                                if (leftW > 0f) PaletteColumn(state, Modifier.width(leftW.dp).fillMaxHeight(), wideLayout = true)
+                                ResizeHandle { d -> leftW = resizePanel(leftW, d, 196f, 340f) }
+                                CanvasColumn(state, Modifier.weight(1f).fillMaxHeight(), wideLayout = true)
+                                ResizeHandle { d -> rightW = resizePanel(rightW, -d, 320f, 560f) }
+                                if (rightW > 0f) PaneColumn(state, Modifier.width(rightW.dp).fillMaxHeight())
+                            }
                         }
                     }
                 } else {
                     // 手机/窄屏布局：底部导航栏单手切换；画布占满全屏，右下角悬浮「+ 积木」唤起底部抽屉。
                     Column(Modifier.fillMaxSize()) {
-                        if (state.mobileSheet == MobileSheet.DEVICE && state.deviceTab == "guide") {
-                            GuideStatusBar(state)
-                        }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when (state.mobileSheet) {
+                                MobileSheet.STEP -> {
+                                    // 分步搭建已升为一级分栏：保留底部导航，随时可切走/切回。
+                                    StepGuideScreen(state, Modifier.fillMaxSize())
+                                }
                                 MobileSheet.DEVICE -> {
                                     DevicePane(state, Modifier.fillMaxSize())
                                 }
                                 MobileSheet.PANE -> {
-                                    if (state.pane == Pane.DEVICE) state.showPane(Pane.RUN)
-                                    PaneColumn(state, Modifier.fillMaxSize(), showDeviceTab = false)
+                                    PaneColumn(
+                                        state,
+                                        Modifier.fillMaxSize(),
+                                        showDeviceTab = false,
+                                        pane = if (state.pane == Pane.DEVICE) Pane.RUN else state.pane
+                                    )
                                 }
                                 else -> {
                                     CanvasColumn(
@@ -264,9 +283,39 @@ private fun StudioAppContent(state: StudioState) {
     if (state.stepReplaceConfirmOpen) StepReplaceConfirm(state)
     if (state.stepErrorDialog.isNotBlank()) StepErrorDialog(state)
     if (state.deviceScriptsDialogOpen) com.autojs6.studio.ui.panes.DeviceScriptsDialog(state)
+    state.pendingRiskyTool?.let { (tool, _) -> RiskyToolConfirm(state, tool) }
 
     DragGhost(state)
     ToastHost(state)
+}
+
+/** 高危 MCP 工具的全局确认：快捷按钮 / 工具卡片 / 手填表单共用同一道闸。 */
+@Composable
+private fun RiskyToolConfirm(state: StudioState, tool: String) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.cancelPendingRiskyTool() },
+        containerColor = Palette.card,
+        title = { Text("确认执行高危工具？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = {
+            Text(
+                when (tool) {
+                    "script_stop_all" -> "这会立即停止手机上所有正在运行的 AutoJs6 脚本，正在跑的自动化任务会中断。确定继续吗？"
+                    else -> "「$tool」可能会修改手机上的文件、结束进程或执行命令，确定要运行吗？"
+                },
+                fontSize = 12.5.sp,
+                color = Palette.text,
+                lineHeight = 19.sp
+            )
+        },
+        confirmButton = {
+            com.autojs6.studio.ui.panes.SmallButton("仍然执行", com.autojs6.studio.ui.panes.ButtonVariant.Danger) {
+                state.confirmPendingRiskyTool()
+            }
+        },
+        dismissButton = {
+            com.autojs6.studio.ui.panes.SmallButton("取消") { state.cancelPendingRiskyTool() }
+        }
+    )
 }
 
 /** 拖拽积木时的轻量跟随标签。 */
@@ -295,13 +344,6 @@ private fun DragGhost(state: StudioState) {
             color = if (ok) Palette.onAccent else Palette.text,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
-    }
-}
-
-@Composable
-private fun GuideStatusBar(state: StudioState) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        StepStatusBar(state)
     }
 }
 
@@ -847,7 +889,7 @@ private fun MenuActionRow(title: String, subtitle: String, icon: ImageVector, on
     }
 }
 
-/** 手机端底部导航栏：3 个主区域，单手直达。 */
+/** 手机端底部导航栏：4 个一级入口（画布/工作台/真机/分步搭建），单手直达。 */
 @Composable
 private fun MobileBottomBar(state: StudioState) {
     val issueErrors = state.issues.count { it.level == Level.ERROR }
@@ -857,8 +899,8 @@ private fun MobileBottomBar(state: StudioState) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(58.dp)
-                .padding(horizontal = 8.dp),
+                .height(50.dp)
+                .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             BottomNavItem(
@@ -883,6 +925,14 @@ private fun MobileBottomBar(state: StudioState) {
                 badgeDotColor = if (connected) Palette.ok else null,
                 modifier = Modifier.weight(1f)
             ) { state.mobileSheet = MobileSheet.DEVICE }
+
+            BottomNavItem(
+                label = "分步搭建",
+                icon = Icons.AutoMirrored.Filled.List,
+                selected = state.mobileSheet == MobileSheet.STEP,
+                badgeDotColor = if (state.stepEntries.isNotEmpty()) Palette.accent else null,
+                modifier = Modifier.weight(1f)
+            ) { state.openStepBuilder() }
         }
     }
 }
@@ -901,25 +951,25 @@ private fun BottomNavItem(
         modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Box {
             Box(
                 Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (selected) Palette.accent.copy(alpha = 0.12f) else Color.Transparent)
-                    .padding(horizontal = 14.dp, vertical = 3.dp)
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
             ) {
-                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
             }
             if (badgeDotColor != null) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = (-8).dp, y = 2.dp)
-                        .size(7.dp)
+                        .offset(x = (-7).dp, y = 1.dp)
+                        .size(6.dp)
                         .clip(CircleShape)
                         .background(badgeDotColor)
                 )
@@ -927,7 +977,7 @@ private fun BottomNavItem(
         }
         Text(
             label,
-            fontSize = 11.sp,
+            fontSize = 10.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = tint
         )
@@ -960,16 +1010,20 @@ private fun ScopeTabs(state: StudioState) {
         fill = false,
         onDelete = { id ->
             project.modules.firstOrNull { it.id == id }?.let { m ->
-                state.repo.removeModule(m.id)
+                val dangling = state.repo.removeModule(m.id)
                 state.commit()
-                state.toast("已删除模块：${m.name}（点顶栏「撤销」可恢复）")
+                if (dangling > 0) {
+                    state.toast("已删除模块：${m.name}；仍有 $dangling 处「调用模块」指向它，需手动改掉（撤销可恢复）")
+                } else {
+                    state.toast("已删除模块：${m.name}（点顶栏「撤销」可恢复）")
+                }
             }
         }
     )
 }
 
 @Composable
-private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
+private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true, selected: Pane = state.pane) {
     val tabs = if (state.beginnerMode) {
         listOf(
             Pane.RUN to "运行",
@@ -994,7 +1048,7 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
         SectionTabs(
             tabs = visibleTabs.map { (pane, label) -> pane.name to label },
-            selected = state.pane.name,
+            selected = selected.name,
             onSelect = { name ->
                 Pane.entries.firstOrNull { it.name == name }?.let { state.showPane(it) }
             },
@@ -1008,8 +1062,13 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true) {
 @Composable
 fun ToastHost(state: StudioState) {
     val current = state.toastText.value
+    // 保留最后一条文案，让淡出动画期间文字不闪空。写入放在副作用里，
+    // 不在组合期改状态（否则每显示一条 toast 都会多触发一次重组）。
     var last by remember { mutableStateOf("") }
-    if (current != null) last = current
+    LaunchedEffect(current) {
+        if (current != null) last = current
+    }
+    val shown = current ?: last
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
       androidx.compose.animation.AnimatedVisibility(
         visible = current != null,
@@ -1063,8 +1122,11 @@ private fun PaletteColumn(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val totalBlocks = com.autojs6.studio.model.TreeOps.count(project.root.children["body"].orEmpty()) +
-                project.modules.sumOf { com.autojs6.studio.model.TreeOps.count(it.children["body"].orEmpty()) }
+            // 只在工程变化时遍历一次：搜索/分类切换导致的重组不该反复数整棵树。
+            val totalBlocks = remember(project) {
+                com.autojs6.studio.model.TreeOps.count(project.root.children["body"].orEmpty()) +
+                    project.modules.sumOf { com.autojs6.studio.model.TreeOps.count(it.children["body"].orEmpty()) }
+            }
             Text("$totalBlocks 积木", fontSize = 11.sp, color = Palette.textDim)
             Text("·", fontSize = 11.sp, color = Palette.border)
             Text("${project.modules.size} 模块", fontSize = 11.sp, color = Palette.textDim)
@@ -1175,12 +1237,17 @@ private fun CanvasColumn(
 }
 
 @Composable
-private fun PaneColumn(state: StudioState, modifier: Modifier, showDeviceTab: Boolean = true) {
+private fun PaneColumn(
+    state: StudioState,
+    modifier: Modifier,
+    showDeviceTab: Boolean = true,
+    pane: Pane = state.pane
+) {
     Column(modifier.background(Palette.panel)) {
-        PaneTabs(state, showDeviceTab)
+        PaneTabs(state, showDeviceTab, selected = pane)
         Divider()
         Box(Modifier.weight(1f)) {
-            when (state.pane) {
+            when (pane) {
                 Pane.CODE -> CodePane(state, Modifier.fillMaxSize())
                 Pane.RUN -> RunPane(state, Modifier.fillMaxSize(), beginner = state.beginnerMode)
                 Pane.DIAG -> DiagPane(state, Modifier.fillMaxSize(), beginner = state.beginnerMode)
