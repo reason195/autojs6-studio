@@ -670,54 +670,20 @@ fun detectRepeatedStepPatterns(entries: List<StepEntry>): List<RepeatedStepPatte
             else -> stepEntrySemanticKey(e)
         }
     }
-    val candidates = mutableListOf<RepeatedStepPattern>()
-    val seenSigs = HashSet<String>()
     val maxLen = minOf(6, entries.size / 2)
-
-    fun scan(len: Int, minCount: Int) {
-        for (start in 0..(entries.size - len)) {
-            val sliceKeys = keys.subList(start, start + len)
-            if (sliceKeys.any { it.isBlank() }) continue
-            val sig = sliceKeys.joinToString("->")
-            if (!seenSigs.add(sig)) continue
-            val occ = mutableListOf<IntRange>()
-            var pos = 0
-            while (pos <= entries.size - len) {
-                var matched = true
-                for (k in 0 until len) {
-                    if (keys[pos + k] != sliceKeys[k]) {
-                        matched = false
-                        break
-                    }
-                }
-                if (matched) {
-                    occ += pos until (pos + len)
-                    pos += len
-                } else {
-                    pos++
-                }
-            }
-            if (occ.size >= minCount) {
-                val labels = entries.subList(start, start + len).map { it.label }
-                val preview = labels.take(3).joinToString(" → ") + if (labels.size > 3) " → …" else ""
-                val saved = (occ.size - 1) * len
-                candidates += RepeatedStepPattern(
-                    signature = sig,
-                    length = len,
-                    occurrences = occ,
-                    previewSummary = preview,
-                    suggestedModuleName = suggestModuleNameFromLabels(labels, "重复动作"),
-                    savedSteps = saved
-                )
-            }
-        }
-    }
-
-    for (len in maxLen downTo 2) scan(len, minCount = 2)
-    if (candidates.isEmpty()) scan(1, minCount = 3)
-
-    return candidates
-        .sortedWith(compareByDescending<RepeatedStepPattern> { it.savedSteps }.thenByDescending { it.length })
+    var hits = scanRepeatedSlices(keys, maxLen downTo 2, minCount = 2)
+    if (hits.isEmpty()) hits = scanRepeatedSlices(keys, 1..1, minCount = 3)
+    return hits.map { h ->
+        val labels = entries.subList(h.start, h.start + h.length).map { it.label }
+        RepeatedStepPattern(
+            signature = h.signature,
+            length = h.length,
+            occurrences = h.occurrences,
+            previewSummary = previewSummaryOf(labels),
+            suggestedModuleName = suggestModuleNameFromLabels(labels, "重复动作"),
+            savedSteps = (h.occurrences.size - 1) * h.length
+        )
+    }.sortedWith(compareByDescending<RepeatedStepPattern> { it.savedSteps }.thenByDescending { it.length })
         .take(3)
 }
 
@@ -740,50 +706,78 @@ fun detectRepeatedBlockPatterns(blocks: List<Block>): List<RepeatedBlockPattern>
     val keys = blocks.map { b ->
         if (b.type in MODULE_EXTRACT_SKIP_BLOCK_TYPES || blockRefsOuterTempVar(b)) "" else blockSemanticKey(b)
     }
-    val candidates = mutableListOf<RepeatedBlockPattern>()
-    val seenSigs = HashSet<String>()
-    val maxLen = minOf(8, blocks.size / 2)
+    val hits = scanRepeatedSlices(keys, minOf(8, blocks.size / 2) downTo 2, minCount = 2)
+    return hits.map { h ->
+        val labels = blocks.subList(h.start, h.start + h.length).map { describeBlockForStep(it) }
+        RepeatedBlockPattern(
+            signature = h.signature,
+            length = h.length,
+            occurrences = h.occurrences,
+            previewSummary = previewSummaryOf(labels),
+            suggestedModuleName = suggestModuleNameFromLabels(labels, "重复积木"),
+            savedBlocks = (h.occurrences.size - 1) * h.length
+        )
+    }.sortedWith(compareByDescending<RepeatedBlockPattern> { it.savedBlocks }.thenByDescending { it.length })
+        .take(3)
+}
 
-    for (len in maxLen downTo 2) {
-        for (start in 0..(blocks.size - len)) {
-            val sliceKeys = keys.subList(start, start + len)
-            if (sliceKeys.any { it.isBlank() }) continue
-            val sig = sliceKeys.joinToString("->")
+/** 一段重复片段的扫描结果（两个检测函数的公共中间态）。 */
+private class RepeatedSlice(
+    val start: Int,
+    val length: Int,
+    val signature: String,
+    val occurrences: List<IntRange>
+)
+
+/**
+ * 重复片段扫描内核。
+ *
+ * 两个检测函数（步骤 / 积木）原本是两份逐行相同的复制粘贴，改一处漏一处；这里只留一份。
+ *
+ * 性能：原来对**每个起点**都把整条列表重扫一遍（O(n²·len)），上千积木时一次按键就是几千万次
+ * 比较。现在先按"首段 key"建位置索引，只在这些位置比对完整片段，重复度低时是线性的。
+ * 结果与旧实现逐项等价：仍然是从左到右的不重叠贪心匹配，签名相同的片段只保留一次。
+ */
+private fun scanRepeatedSlices(keys: List<String>, lens: IntProgression, minCount: Int): List<RepeatedSlice> {
+    val n = keys.size
+    val hits = mutableListOf<RepeatedSlice>()
+    val seenSigs = HashSet<String>()
+    val positionsByKey = HashMap<String, MutableList<Int>>()
+    for (i in 0 until n) {
+        val k = keys[i]
+        if (k.isNotEmpty()) positionsByKey.getOrPut(k) { ArrayList() }.add(i)
+    }
+    for (len in lens) {
+        if (len <= 0 || len > n) continue
+        for (start in 0..(n - len)) {
+            val slice = keys.subList(start, start + len)
+            if (slice.any { it.isEmpty() }) continue
+            val sig = slice.joinToString("->")
             if (!seenSigs.add(sig)) continue
-            val occ = mutableListOf<IntRange>()
-            var pos = 0
-            while (pos <= blocks.size - len) {
+            val candidates = positionsByKey[slice[0]]
+            if (candidates == null || candidates.size < minCount) continue
+            val occ = ArrayList<IntRange>()
+            var lastEnd = 0
+            for (p in candidates) {
+                if (p < lastEnd || p > n - len) continue
                 var matched = true
-                for (k in 0 until len) {
-                    if (keys[pos + k] != sliceKeys[k]) {
+                for (k in 1 until len) {
+                    if (keys[p + k] != slice[k]) {
                         matched = false
                         break
                     }
                 }
                 if (matched) {
-                    occ += pos until (pos + len)
-                    pos += len
-                } else {
-                    pos++
+                    occ.add(p until (p + len))
+                    lastEnd = p + len
                 }
             }
-            if (occ.size >= 2) {
-                val labels = blocks.subList(start, start + len).map { describeBlockForStep(it) }
-                val preview = labels.take(3).joinToString(" → ") + if (labels.size > 3) " → …" else ""
-                val saved = (occ.size - 1) * len
-                candidates += RepeatedBlockPattern(
-                    signature = sig,
-                    length = len,
-                    occurrences = occ,
-                    previewSummary = preview,
-                    suggestedModuleName = suggestModuleNameFromLabels(labels, "重复积木"),
-                    savedBlocks = saved
-                )
-            }
+            if (occ.size >= minCount) hits.add(RepeatedSlice(start, len, sig, occ))
         }
     }
-
-    return candidates
-        .sortedWith(compareByDescending<RepeatedBlockPattern> { it.savedBlocks }.thenByDescending { it.length })
-        .take(3)
+    return hits
 }
+
+/** 「A → B → C → …」的预览文案（两个检测函数共用）。 */
+private fun previewSummaryOf(labels: List<String>): String =
+    labels.take(3).joinToString(" → ") + if (labels.size > 3) " → …" else ""

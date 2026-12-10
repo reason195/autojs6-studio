@@ -66,7 +66,13 @@ class McpClient(
 
     private suspend fun nextSeq(): Int = seqMutex.withLock { ++seq }
 
-    private val authByUrl = mutableMapOf<String, String>()
+    /**
+     * 每个地址对应的 Authorization 头。UI 线程写（[setAuthFor]/[setAuthMap]），请求协程在
+     * `Dispatchers.Default` 上读（[setUrl] 里取 `authByUrl[url]`），所以不能是裸的
+     * `mutableMapOf`：一边 clear() 一边读会让请求读到 null，变成"没有鉴权"的 401；
+     * HashMap 并发 put 本身也是未定义行为。改为不可变快照 + @Volatile，写操作整体替换。
+     */
+    @Volatile private var authByUrl: Map<String, String> = emptyMap()
 
     @Volatile var protocolVersion: String = DEFAULT_PROTOCOL_VERSION
 
@@ -128,9 +134,20 @@ class McpClient(
         }
     }
 
+    /**
+     * 给当前地址设令牌。
+     *
+     * 必须同时记进 [authByUrl]：网关每次调用都是 `setUrl(...)` + `setAuth(...)`，而
+     * 每次设备动作前都会重新应用桥接配置（`setUrl(同一地址)`）。setAuth 把 ready
+     * 置 false 后，那次 setUrl 不会早退，会执行 `authHeader = authByUrl[url]`；不记录就等于
+     * 刚设好的令牌被自己抹掉，后续请求全部无鉴权，界面上还显示"手机拒绝了令牌"。
+     */
     fun setAuth(token: String) {
         val newHeader = buildAuthorizationHeader(token)
         if (newHeader == authHeader && ready) return
+        if (url.isNotEmpty()) {
+            authByUrl = if (newHeader == null) authByUrl - url else authByUrl + (url to newHeader)
+        }
         authHeader = newHeader
         ready = false
         sessionId = ""
@@ -141,7 +158,7 @@ class McpClient(
         val key = normalizeUrl(addr)
         if (key.isEmpty()) return
         val headerVal = buildAuthorizationHeader(token)
-        if (headerVal == null) authByUrl.remove(key) else authByUrl[key] = headerVal
+        authByUrl = if (headerVal == null) authByUrl - key else authByUrl + (key to headerVal)
         if (url == key) {
             // 令牌换了，旧会话可能绑定旧令牌：必须重新 initialize，不能继续用旧 mcp-session-id
             val changed = authHeader != headerVal
@@ -154,20 +171,22 @@ class McpClient(
         }
     }
 
-    fun authMap(): Map<String, String> = authByUrl.toMap()
+    fun authMap(): Map<String, String> = authByUrl
 
     fun setAuthMap(map: Map<String, String>) {
-        authByUrl.clear()
         // Keys may come from storage written by an older build (with a trailing slash); fold
         // them onto the canonical form so lookups keep working.
         // 与 setAuth 一样走 buildAuthorizationHeader：磁盘/备份恢复的令牌若含 CR/LF，
         // 直接放进 header 会造成头注入；校验失败的条目丢弃，不再写入 authByUrl。
+        // 先构造完整的新 map 再一次性发布，避免 clear() 与并发读之间出现"空鉴权"窗口。
+        val rebuilt = LinkedHashMap<String, String>()
         map.forEach { (k, v) ->
             val key = normalizeUrl(k)
             if (key.isEmpty()) return@forEach
             val normalized = runCatching { buildAuthorizationHeader(v) }.getOrNull()
-            if (normalized != null) authByUrl[key] = normalized
+            if (normalized != null) rebuilt[key] = normalized
         }
+        authByUrl = rebuilt
         val next = authByUrl[url]
         if (next != authHeader) {
             ready = false
@@ -240,7 +259,7 @@ class McpClient(
             val detail = e.message ?: e.toString()
             if (detail.contains("CLEARTEXT", ignoreCase = true) || detail.contains("cleartext", ignoreCase = true)) {
                 throw BridgeException(
-                    "系统拦截了明文 HTTP 连接（$target）。这是 App 的网络安全配置问题，不是手机或网络的问题：" +
+                    "系统拦截了明文 HTTP 连接（${redactUrl(target)}）。这是 App 的网络安全配置问题，不是手机或网络的问题：" +
                         "请安装包含 network_security_config 的新版本。",
                     "CLEARTEXT_BLOCKED"
                 )
@@ -373,7 +392,10 @@ class McpClient(
             if (isTimeout) {
                 throw BridgeException(timeoutMessage(target, timeoutMs), "TIMEOUT")
             }
-            throw BridgeException("$label 连接中断或读取失败（${redactUrl(target)}）：${e.message ?: e::class.simpleName}", "NETWORK")
+            throw BridgeException(
+                "$label 连接中断或读取失败（${redactUrl(target)}）：${redactErrorText(e.message ?: e::class.simpleName.orEmpty(), 200)}",
+                "NETWORK"
+            )
         }
         // The payload may arrive with a leading `:` comment frame; SseFrames handles framing.
         val text = if (isSse && body.isNotBlank()) {
@@ -454,9 +476,18 @@ class McpClient(
         throw BridgeException("返回内容不是 JSON：${redactErrorText(text, 120)}", "BAD_RESPONSE")
     }
 
-    private fun redactUrl(raw: String): String = raw
-        .replace(Regex("""://([^/@\s]+)@"""), "://***@")
-        .replace(Regex("""([?&])(token|key|secret|password)=([^&\s]+)""", RegexOption.IGNORE_CASE), "$1$2=***")
+    /**
+     * 地址进界面/日志前的脱敏。
+     *
+     * 原来只认 `?token=`/`?key=` 这几个键名，`access_token`、`api_key`、`sign`、`sig`、`ticket`
+     * 全部漏抹；而同一项目的 [Redaction] 早就覆盖了它们。两套规则各写一份的结果就是
+     * "导出脱敏干净、报错文案漏令牌"。这里直接复用 Redaction，userinfo 单独先抹掉
+     * （`http://user:口令@host` 这种 Ktor 会原样写进异常消息）。
+     */
+    private fun redactUrl(raw: String): String {
+        val noUserInfo = raw.replace(Regex("""://([^/@\s]+)@"""), "://***@")
+        return redactErrorText(noUserInfo, 400)
+    }
 
     private fun timeoutMessage(target: String, ms: Long): String {
         val secs = (ms / 1000).toInt()
@@ -470,8 +501,10 @@ class McpClient(
         }
     }
 
+    // detail 来自 Ktor 的异常消息，形如 `Connect timeout has expired [url=http://host/mcp?token=…]`：
+    // 只对 target 脱敏、把 detail 原样拼进来，等于把令牌写进 toast 和设备日志。
     private fun networkMessage(target: String, detail: String): String =
-        "连不上 ${redactUrl(target)}：$detail。检查：①$label 的 MCP Server 是否在运行（屏幕别锁、加到后台白名单）；" +
+        "连不上 ${redactUrl(target)}：${redactErrorText(detail, 300)}。检查：①$label 的 MCP Server 是否在运行（屏幕别锁、加到后台白名单）；" +
             "②IP 是否变了；③网络是否可达（同一 Wi-Fi / 桥接代理）。"
 
     private suspend fun rpc(method: String, params: JsonObject?, timeoutMs: Long = 15_000): JsonElement {
@@ -614,10 +647,16 @@ class McpClient(
 
     // ---- convenience wrappers used by the UI --------------------------------
 
+    /**
+     * 「测试连接」：握手（若还没握手）+ 一次 `device_ping`，返回往返毫秒数。
+     *
+     * 这里**不能**无条件 `resetPendingState()`：它会清掉 mcp-session-id 并前移 epoch，
+     * 于是正在跑的真机脚本会话被作废（第二次 initialize 会让第一次的 session 失效，见 M10），
+     * 下一次调用拿 404 再重试。与 setUrl 里修过的是同一类问题——只是测连通性，不该杀掉会话。
+     */
     suspend fun ping(): Long {
-        resetPendingState()
         val t0 = nowMillis()
-        initialize()
+        ensureReady()
         callTool("device_ping")
         return nowMillis() - t0
     }
@@ -1178,7 +1217,11 @@ class McpClient(
                 put("createDirs", true)
             }, timeoutMs).text
         }
-        val token = "c_${kotlin.math.abs(cleanPath.hashCode())}_${content.length}_${chunks.size}"
+        // token 里必须带随机段：原来只用 (路径哈希, 长度, 片数)，两个并发写同一路径、同样
+        // 长度的请求会算出**同一组** partPaths——互相覆盖内容，先合并的一方还会把另一方在途
+        // 的分片删掉（对方报 TOOL_ERROR）；失败后分片也没人清理，.studio_tmp/ 只增不减。
+        val token = "c_${kotlin.math.abs(cleanPath.hashCode())}_${content.length}_${chunks.size}_" +
+            kotlin.random.Random.nextLong().toString(16).removePrefix("-")
         val partPaths = chunks.indices.map { i -> ".studio_tmp/${token}_p$i.txt" }
         chunks.forEachIndexed { idx, chunk ->
             callTool("files_write", buildJsonObject {

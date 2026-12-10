@@ -36,11 +36,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.ui.Palette
+import com.autojs6.studio.ui.StudioRadius
 import com.autojs6.studio.ui.currentStudioStyle
 
 enum class BadgeKind { IDLE, RUN, OK, WARN, ERR }
@@ -54,10 +61,19 @@ fun Badge(text: String, kind: BadgeKind = BadgeKind.IDLE, modifier: Modifier = M
         BadgeKind.WARN -> Palette.warn
         BadgeKind.ERR -> Palette.err
     }
+    // 软底用 StudioColors 的语义令牌：之前每个角标各写 0.11/0.12/0.13/0.14/0.18/0.22
+    // 六个值，同一语义六种观感，深色下 0.11 的软底几乎和卡片同色。
+    val fill = when (kind) {
+        BadgeKind.IDLE -> Palette.hoverBg
+        BadgeKind.RUN -> Palette.accentSoft
+        BadgeKind.OK -> Palette.okSoft
+        BadgeKind.WARN -> Palette.warnSoft
+        BadgeKind.ERR -> Palette.errSoft
+    }
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(color.copy(alpha = 0.11f))
+            .clip(RoundedCornerShape(StudioRadius.pill))
+            .background(fill)
             .padding(horizontal = 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -83,15 +99,21 @@ fun badgeKindOf(level: String): BadgeKind = when (level) {
 }
 
 @Composable
-fun Chip(text: String, color: Color = Palette.textDim, modifier: Modifier = Modifier) {
+fun Chip(
+    text: String,
+    color: Color = Palette.textDim,
+    modifier: Modifier = Modifier,
+    /** 底色；默认按 [color] 取 12% 透明度。语义色请直接传 Palette.okSoft 等令牌。 */
+    fill: Color = color.copy(alpha = 0.12f)
+) {
     Text(
         text = text,
         color = color,
         fontSize = 10.5.sp,
         fontWeight = FontWeight.Medium,
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.12f))
+            .clip(RoundedCornerShape(StudioRadius.sm))
+            .background(fill)
             .padding(horizontal = 7.dp, vertical = 2.dp)
     )
 }
@@ -282,6 +304,15 @@ fun SectionTabs(
             val count = badges[id] ?: 0
             Surface(
                 modifier = (if (fill && !scrollable) Modifier.weight(1f) else Modifier)
+                    // 页签原本只靠颜色/字重区分选中，读屏只知道「可点」。补 Tab 语义 + 选中态 +
+                    // 错误角标数量，读屏才会念「运行，当前」「诊断，3 条问题」。
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Tab
+                        // `this.` 不能省：函数参数也叫 selected（String），裸写会被解析成
+                        // 给那个 val 赋值 → 编译不过。
+                        this.selected = active
+                        contentDescription = if (count > 0) "$label，$count 条问题" else label
+                    }
                     .height(30.dp),
                 shape = RoundedCornerShape(7.dp),
                 color = androidx.compose.animation.animateColorAsState(
@@ -323,25 +354,67 @@ fun SectionTabs(
                                 if (count > 99) "99+" else count.toString(),
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                // 深色盘的 err 是 #F26D6D，配白字只有 2.4:1；用语义前景令牌。
+                                color = Palette.onSemantic
                             )
                         }
                     }
                     if (active && onDelete != null && id != "root") {
                         Spacer(Modifier.width(3.dp))
-                        Icon(
-                            imageVector = Icons.Filled.Close,
+                        // 热区 24dp：行高只有 30dp，再大就撑破了；但比裸 14dp 好点得多。
+                        CompactIconButton(
+                            icon = Icons.Filled.Close,
                             contentDescription = "删除",
                             tint = Palette.textDim,
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .clickable { onDelete(id) }
-                                .padding(1.dp)
+                            hitSize = 24.dp,
+                            onClick = { onDelete(id) }
                         )
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * 密集行里的小图标按钮：**看得见 14~16dp，点得中 28dp**。
+ *
+ * 模块页签的「删除」原来是 14×14dp 的裸 Icon + clickable，手机上是真的点不中，
+ * 而这又是破坏性操作（点歪就是误删）。受行高限制不能再放大到 Material 建议的 48dp，
+ * 所以至少把热区扩到 28dp：视觉不变，命中率明显变好。
+ */
+@Composable
+fun CompactIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 14.dp,
+    hitSize: Dp = 28.dp,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .size(hitSize)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
+/** 弹层右上角的统一关闭按钮（原先 Overlays 与 Beginner 各写了一份逐行相同的实现）。 */
+@Composable
+fun ModalCloseButton(onClose: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Palette.panelAlt)
+            .clickable(onClick = onClose),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Palette.textDim, modifier = Modifier.size(16.dp))
     }
 }

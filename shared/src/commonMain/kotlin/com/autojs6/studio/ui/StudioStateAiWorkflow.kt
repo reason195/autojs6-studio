@@ -521,10 +521,11 @@ internal fun parseTrafficFlowsArray(flows: JsonArray): List<TrafficFlow> {
     return flows.mapNotNull { el ->
         val o = el as? JsonObject ?: return@mapNotNull null
         val url = s(o, "url").ifBlank { s(o, "requestUrl") }
+        // 这两条正则原先写在函数体里：一次抓包几千条 flow，就是几千次重复编译。
         val dom = s(o, "host").ifBlank { s(o, "domain") }.ifBlank {
-            Regex("^https?://([^/:]+)").find(url)?.groupValues?.get(1).orEmpty()
+            TRAFFIC_HOST_RE.find(url)?.groupValues?.get(1).orEmpty()
         }
-        val path = s(o, "path").ifBlank { Regex("^https?://[^/]+(/.*)$").find(url)?.groupValues?.get(1).orEmpty() }
+        val path = s(o, "path").ifBlank { TRAFFIC_PATH_RE.find(url)?.groupValues?.get(1).orEmpty() }
         val method = s(o, "method").ifBlank { "GET" }
         val id = s(o, "id").ifBlank { s(o, "flowId") }
         val status = (o["status"] as? JsonPrimitive)?.intOrNull ?: 0
@@ -673,3 +674,7 @@ internal fun filterAndGroupTrafficFlows(
         )
     }
 }
+
+/** 从 URL 里补出 host / path（抓包记录缺字段时才用）。 */
+private val TRAFFIC_HOST_RE = Regex("^https?://([^/:]+)")
+private val TRAFFIC_PATH_RE = Regex("^https?://[^/]+(/.*)$")

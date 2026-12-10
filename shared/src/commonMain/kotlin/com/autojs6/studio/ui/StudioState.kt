@@ -28,6 +28,7 @@ import com.autojs6.studio.runtime.LogEntry
 import com.autojs6.studio.runtime.RunResult
 import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.TemplateActionDef
+import com.autojs6.studio.platform.nowMillis
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -193,11 +195,6 @@ class StudioState(
     /** 真机页当前标签（连接 / 分步搭建 / 工具）——提升到 State 之后，「快速开始」首页
      *  才能把用户直接带到指定标签，而不是只能落在「连接」。 */
     var deviceTab by mutableStateOf("connect")
-    /**
-     * Beginner mode: hides advanced blocks and jargon, shows plain-language help. Off by default
-     * (a fresh install opens the full mode); once the user switches in ⋯ the choice is remembered.
-     */
-    var beginnerMode by mutableStateOf(true)
     var showGuide by mutableStateOf(false)
     /** 主题模式：默认跟随系统；更多菜单一键切换并持久化到 [THEME_PATH]。 */
     var themeMode by mutableStateOf(ThemeMode.SYSTEM)
@@ -233,6 +230,19 @@ class StudioState(
     var deviceStatusText by mutableStateOf("真机：未连接")
         internal set
     var deviceStatusLevel by mutableStateOf("idle")
+
+    // ---- 连接灯（两路独立）--------------------------------------------------------
+    /**
+     * AutoJs6(MCP) / ProxyPin 各自的连接状态：`idle` / `run`（连接中）/ `ok` / `err`。
+     *
+     * 不能复用 [deviceStatusLevel]：那个量同时被"运行中"和"业务报错"改写（录制失败、
+     * 脚本执行失败都会把它置 err）。拿它点灯就会出现"跑脚本失败 → 连接灯变红"的误导。
+     * 这里只由"连接/探活"路径改写。
+     */
+    var autojs6Conn by mutableStateOf("idle")
+    var proxyPinConn by mutableStateOf("idle")
+    /** 最近一次 ProxyPin 成功通信的时间（毫秒），供灯的"新鲜度"判断。 */
+    internal var proxyPinLastOkAt by mutableStateOf(0L)
         internal set
     /** 「工具清单」按钮的输出：真机 MCP 实际暴露的工具名，用来回答"能不能调全部工具"。 */
     var deviceToolsText by mutableStateOf("")
@@ -506,6 +516,7 @@ class StudioState(
         flushSave()
         disposed = true
         diagJob?.cancel()
+        connJob?.cancel()
         scope.cancel()
         runCatching { http.close() }
     }
@@ -519,6 +530,55 @@ class StudioState(
         }
     }
 
+
+    // ---- 连接探活 ------------------------------------------------------------
+    private var connJob: Job? = null
+
+    /**
+     * 30s 一轮的双通道探活：只判断"连得上/连不上"，不碰会话、不改运行状态。
+     *
+     * - AutoJs6：`McpClient.ping()` 内部走 `ensureReady()`（已握手就复用，不会二次 initialize
+     *   把正在用的 session 作废）；正在跑真机脚本（[running]）时直接跳过，避免抢通道。
+     * - ProxyPin：`listTools` 是最轻的可用调用，成功即视为在线；失败置灰。
+     */
+    private fun startConnectionHeartbeat() {
+        connJob?.cancel()
+        connJob = scope.launch {
+            while (isActive) {
+                probeAutoJs6()
+                probeProxyPin()
+                delay(30_000)
+            }
+        }
+    }
+
+    private suspend fun probeAutoJs6() {
+        if (bridgeUrl.isBlank()) {
+            autojs6Conn = "idle"
+            return
+        }
+        if (running) return
+        runCatching { bridge.ping() }
+            .onSuccess { autojs6Conn = "ok" }
+            .onFailure { if (autojs6Conn != "run") autojs6Conn = "err" }
+    }
+
+    private suspend fun probeProxyPin() {
+        val url = proxyPinUrl
+        if (url.isBlank()) {
+            proxyPinConn = "idle"
+            return
+        }
+        runCatching {
+            proxyPin.configure(url, proxyPinToken, allowLocal = true)
+            proxyPin.listTools(timeoutMs = 8_000)
+        }.onSuccess {
+            proxyPinConn = "ok"
+            proxyPinLastOkAt = nowMillis()
+        }.onFailure {
+            proxyPinConn = "err"
+        }
+    }
 
     // ---- lifecycle ----------------------------------------------------------
     fun init() {
@@ -606,8 +666,6 @@ class StudioState(
 
         // A first run should not land on an empty canvas with no explanation.
         val seenGuide = platform.readTextFile(GUIDE_MARKER) == "1"
-        // 直接显示完整模式：默认不再进入简单模式（老用户仍可在「更多」里手动切换）
-        beginnerMode = platform.readTextFile(BEGINNER_MARKER) == "1"
         themeMode = ThemeMode.parse(platform.readTextFile(THEME_PATH))
         restoreUiState()
         if (!seenGuide) {
@@ -633,12 +691,15 @@ class StudioState(
         if (bridgeUrl.isNotBlank()) connectDevice()
         // ProxyPin 同样自动探活：抓包工具和 AutoJs6 工具并列在「工具」页，不该一个自动一个手动。
         if (proxyPinUrl.isNotBlank()) testProxyPinConnection()
+
+        // 双通道 30s 心跳（AutoJs6 / ProxyPin）：连接灯要反映"现在连不连得上"，
+        // 而不是"上次点连接时成没成"。
+        startConnectionHeartbeat()
         platform.setWindowTitle("AutoJs6 Studio · ${repo.current.name}")
     }
 
     internal companion object {
         const val GUIDE_MARKER = "a6studio.guide.seen"
-        const val BEGINNER_MARKER = "a6studio.beginner.mode"
         const val BRIDGE_CONFIG_PATH = "a6studio.bridge.v1"
         const val AI_CONFIG_PATH = "a6studio.ai.v1"
         const val AI_TOKENS_PATH = "a6studio.tokens.ai.v1"
@@ -661,8 +722,6 @@ class StudioState(
                 MobileSheet.entries.firstOrNull { it.name == s }?.let { mobileSheet = it }
             }
         }
-        // 新手模式只显示 运行 / 检查问题 / 帮助：恢复到的页签若被隐藏则回落。
-        if (beginnerMode && pane !in listOf(Pane.RUN, Pane.DIAG, Pane.HELP)) pane = Pane.RUN
     }
 
     internal fun persistUiState() {
@@ -699,14 +758,6 @@ class StudioState(
     /** 跟随系统 → 浅色 → 暗色 循环切换。 */
     fun cycleThemeMode() = changeThemeMode(themeMode.next())
 
-    fun changeBeginnerMode(on: Boolean) {
-        beginnerMode = on
-        platform.writeTextFile(BEGINNER_MARKER, if (on) "1" else "0")
-        // Beginner mode hides the advanced panes; never leave the user stuck on a hidden one.
-        // The beginner tab row is 运行 / 检查问题 / 帮助, so CODE is hidden too.
-        if (on && pane !in listOf(Pane.RUN, Pane.DIAG, Pane.HELP)) showPane(Pane.RUN)
-    }
-
     /** 顶栏真机状态点击入口：直达连接页，不改模式、不改工作区状态。 */
     fun openDeviceConnection() {
         pane = Pane.DEVICE
@@ -725,7 +776,6 @@ class StudioState(
 
     /** 快速开始 → 真机入口：已连接直接进「分步搭建」，未连接先落到连接页。 */
     fun openDeviceGuide() {
-        if (beginnerMode) changeBeginnerMode(false)
         // 首页按钮在已连接时写的是「开始引导生成」，落到连接页会让用户以为没生效。
         if (deviceInfo != null || deviceStatusLevel == "ok") {
             openStepBuilder()
@@ -743,7 +793,6 @@ class StudioState(
      *  - 桌面：仍是沉浸式全屏页，返回后落回真机连接页。
      */
     fun openStepBuilder() {
-        if (beginnerMode) changeBeginnerMode(false)
         pane = Pane.DEVICE
         deviceTab = "guide"
         normalizeStepStageOnEnter()

@@ -133,9 +133,13 @@ class ProjectRepo(private val storage: ProjectStorage) {
             }
         }
         _projectState = normalizeProject(parsed)
-        lastSavedJson = runCatching {
-            json.encodeToString(Project.serializer(), _projectState)
-        }.getOrNull()
+        // 记"磁盘上真实的内容"，而不是归一化后的重新编码结果。
+        //
+        // normalizeProject 会修重复/空 id、把 moduleCall 里的模块名迁移成模块 id；如果这里
+        // 记成归一化后的字符串，save() 的 `encoded != lastSavedJson` 就永远相等，迁移在用户
+        // 不动手编辑时**永不落盘**——下次启动又随机修一批新 id，选择器/锚点记忆跟着错位。
+        // 记 raw 后，第一次保存必然写盘，把归一化结果固化下来。
+        lastSavedJson = raw
         return null
     }
 

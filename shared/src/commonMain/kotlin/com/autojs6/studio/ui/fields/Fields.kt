@@ -187,15 +187,14 @@ fun SearchField(
         }
         if (value.isNotEmpty()) {
             Spacer(Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.Filled.Close,
+            // 同上：16dp 的裸图标在手机上很难点中，热区扩到 24dp。
+            com.autojs6.studio.ui.components.CompactIconButton(
+                icon = Icons.Filled.Close,
                 contentDescription = "清空搜索",
                 tint = P.textDim,
-                modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .clickable { onValueChange("") }
-                    .padding(1.dp)
+                iconSize = 16.dp,
+                hitSize = 24.dp,
+                onClick = { onValueChange("") }
             )
         }
     }

@@ -106,9 +106,9 @@ fun GuideOverlay(state: StudioState) {
             }
         ),
         GuideStep(
-            title = "连上真机后点顶栏「运行」",
+            title = "连上真机后点「运行」页的「▶ 运行」",
             body = listOf(
-                "在「真机 → 连接」连上 AutoJs6 后，点顶栏的「▶ 运行」即可直接下发到真机执行。",
+                "在「真机 → 连接」连上 AutoJs6 后，点「运行」页右上角的「▶ 运行」即可直接下发到真机执行。",
                 "运行页会实时显示手机控制台日志，发现报错还能一键发给 AI 诊断修复。"
             ),
             tryLabel = "我知道了"
@@ -276,21 +276,7 @@ fun TemplateOverlay(state: StudioState) {
                         Text("选一个现成的脚本", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                         Text("载入后连上真机 AutoJs6 即可运行；想改成自己的，改积木上的文字就行", fontSize = 11.5.sp, color = Palette.textDim)
                     }
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Palette.panelAlt)
-                            .clickable { state.closeTemplates() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "关闭",
-                            tint = Palette.textDim,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    com.autojs6.studio.ui.components.ModalCloseButton(onClose = { state.closeTemplates() })
                 }
                 Divider()
 
@@ -339,7 +325,9 @@ fun TemplateOverlay(state: StudioState) {
                             }
                         }
                     } else {
-                        items(count = filtered.size) { i ->
+                        // 用模板 id 当 key：搜索/切分类时列表内容整体变化，索引 key 会让 Compose
+                        // 整表重绑、并把滚动位置甩回顶部。
+                        items(count = filtered.size, key = { filtered[it].id }) { i ->
                             val t = filtered[i]
                             TemplateCard(
                                 template = t,

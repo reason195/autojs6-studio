@@ -105,7 +105,6 @@ fun CanvasPanel(
     onPick: (String, String, PickKind) -> Unit,
     onCommit: () -> Unit,
     modifier: Modifier = Modifier,
-    beginner: Boolean = false,
     onTemplates: () -> Unit = {},
     onShowPalette: () -> Unit = {},
     onShowGuide: () -> Unit = {},
@@ -224,23 +223,14 @@ fun CanvasPanel(
         }
         if (body.isEmpty()) {
             item(key = "empty-guide") {
-                if (beginner) {
-                    EmptyCanvasGuide(
-                        onTemplates = onTemplates,
-                        onShowPalette = onShowPalette,
-                        onShowGuide = onShowGuide,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    EmptyStateCard(
-                        title = "画布还是空的",
-                        subtitle = "从左侧或下方添加积木自由拼装，也可以套用现成模板快速开始。",
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        SmallButton("+ 添加积木", primary = true) { onShowPalette() }
-                        SmallButton("浏览模板库") { onTemplates() }
-                        SmallButton("快速开始") { onShowGuide() }
-                    }
+                EmptyStateCard(
+                    title = "画布还是空的",
+                    subtitle = "从左侧或下方添加积木自由拼装，也可以套用现成模板快速开始。",
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SmallButton("+ 添加积木", primary = true) { onShowPalette() }
+                    SmallButton("浏览模板库") { onTemplates() }
+                    SmallButton("快速开始") { onShowGuide() }
                 }
             }
         }
@@ -254,7 +244,6 @@ fun CanvasPanel(
                     selectedId = selectedId,
                     onPick = onPick,
                     onCommit = onCommit,
-                    beginner = beginner,
                     drag = drag,
                     parentId = rootId,
                     slot = "body",
@@ -289,7 +278,6 @@ private fun BlockCard(
     selectedId: String?,
     onPick: (String, String, PickKind) -> Unit,
     onCommit: () -> Unit,
-    beginner: Boolean = false,
     drag: PaletteDragState? = null,
     parentId: String = "root",
     slot: String = "body",
@@ -466,23 +454,10 @@ private fun BlockCard(
                 }
             }
 
-            if (beginner) {
-                val hint = Friendly.describe(block.type)
-                if (hint.isNotEmpty()) {
-                    Text(
-                        hint,
-                        fontSize = 11.sp,
-                        color = P.textDim,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.padding(start = 13.dp, top = 4.dp)
-                    )
-                }
-            }
-
             if (def.params.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 if (selected) {
-                    ParamRow(block, def.params, repo, onPick, onCommit, beginner = beginner)
+                    ParamRow(block, def.params, repo, onPick, onCommit)
                 } else {
                     val summaryChips = remember(block.params, def.type) { formatBlockSummary(block, def) }
                     if (summaryChips.isNotEmpty()) {
@@ -527,7 +502,7 @@ private fun BlockCard(
                     }
                     kids.forEachIndexed { k, kid ->
                         DropLine(drag, block.id, slotDef.key, k)
-                        BlockCard(kid, repo, project, selectedId, onPick, onCommit, beginner, drag, block.id, slotDef.key, k)
+                        BlockCard(kid, repo, project, selectedId, onPick, onCommit, drag, block.id, slotDef.key, k)
                     }
                     DropLine(drag, block.id, slotDef.key, kids.size)
                 }
@@ -606,8 +581,7 @@ private fun ParamRow(
     params: List<ParamDef>,
     repo: ProjectRepo,
     onPick: (String, String, PickKind) -> Unit,
-    onCommit: () -> Unit,
-    beginner: Boolean = false
+    onCommit: () -> Unit
 ) {
     FlowRow(
         Modifier.fillMaxWidth().padding(start = 13.dp),
@@ -636,9 +610,7 @@ private fun ParamRow(
                     }
                 } else {
                     Text(
-                        if (beginner) {
-                            Friendly.paramHint(block.type, param.key).ifEmpty { param.label }
-                        } else param.label,
+                        param.label,
                         fontSize = 11.5.sp,
                         color = P.textDim,
                         maxLines = 1,

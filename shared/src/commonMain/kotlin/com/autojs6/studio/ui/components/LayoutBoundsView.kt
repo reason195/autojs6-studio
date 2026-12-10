@@ -65,14 +65,19 @@ import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.image.decodeBase64ToImage
 import com.autojs6.studio.ui.panes.SmallButton
 
-/** AutoJs6 经典的「布局范围分析」荧光绿描边色 + YOLO 橙 / OCR 青 / 搜索高亮金。 */
-private val AUTOJS_BOUNDS_GREEN = Color(0xFF00E676)
-private val AUTOJS_BOUNDS_GREEN_SOFT = Color(0xB300E676)
-private val YOLO_DETECT_ORANGE = Color(0xFFFF9800)
-private val OCR_DETECT_CYAN = Color(0xFF06B6D4)
-private val SEARCH_MATCH_GOLD = Color(0xFFFACC15)
-private val SELECTED_STROKE = Color(0xFF2563EB)
-private val SELECTED_FILL = Color(0x332563EB)
+/**
+ * AutoJs6 经典的「布局范围分析」荧光绿描边色 + YOLO 橙 / OCR 青 / 搜索高亮金。
+ *
+ * 颜色本体在 [com.autojs6.studio.ui.OverlayColors]：Overlays 的取点视图也用同一套，
+ * 各写一份的结果是改一处漏一处。这里保留别名只是为了不动几十个调用点。
+ */
+private val AUTOJS_BOUNDS_GREEN = com.autojs6.studio.ui.OverlayColors.autoJsGreen
+private val AUTOJS_BOUNDS_GREEN_SOFT = com.autojs6.studio.ui.OverlayColors.autoJsGreenSoft
+private val YOLO_DETECT_ORANGE = com.autojs6.studio.ui.OverlayColors.yoloOrange
+private val OCR_DETECT_CYAN = com.autojs6.studio.ui.OverlayColors.ocrCyan
+private val SEARCH_MATCH_GOLD = com.autojs6.studio.ui.OverlayColors.searchGold
+private val SELECTED_STROKE = com.autojs6.studio.ui.OverlayColors.selectedStroke
+private val SELECTED_FILL = com.autojs6.studio.ui.OverlayColors.selectedFill
 
 /**
  * 计算点击坐标 `(devX, devY)` 命中的所有候选布局节点，按面积从小到大排序（最小的最具体）。
@@ -417,7 +422,7 @@ fun LayoutBoundsInspector(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = Color(0xCC0F172A)
+                                color = com.autojs6.studio.ui.OverlayColors.chipBg
                             ) {
                                 Text(
                                     "共 ${drawnNodes.size} 个绿框 · 点任意一格选中",
@@ -428,7 +433,7 @@ fun LayoutBoundsInspector(
                             }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = Color(0xCC1E293B),
+                                color = com.autojs6.studio.ui.OverlayColors.chipBgAlt,
                                 modifier = Modifier.clickable { searchOpen = !searchOpen }
                             ) {
                                 Text(
@@ -441,7 +446,7 @@ fun LayoutBoundsInspector(
                             if (hiddenBoundsKeys.isNotEmpty()) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color(0xCC0F766E),
+                                    color = com.autojs6.studio.ui.OverlayColors.chipBgTeal,
                                     modifier = Modifier.clickable { hiddenBoundsKeys = emptySet() }
                                 ) {
                                     Text(
@@ -511,22 +516,22 @@ private fun BoundsCanvasFrame(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(10.dp),
-        color = Color(0xFF0F172A),
+        color = com.autojs6.studio.ui.OverlayColors.surfaceDark,
         border = BorderStroke(1.dp, P.border)
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             val aspect = dw.toFloat() / dh.toFloat()
-            val safeH = maxHeight.value.coerceAtLeast(1f)
-            val containerAspect = (maxWidth.value / safeH).coerceAtLeast(0.01f)
             val density = LocalDensity.current
             val latestOnTap by rememberUpdatedState(onTapDev)
             val thinStroke = remember(density) { Stroke(width = with(density) { 1.dp.toPx() }) }
             val selStroke = remember(density) { Stroke(width = with(density) { 2.5.dp.toPx() }) }
-
+            // 按**屏幕宽度**铺满：高度按截图比例自然变高，超出视口的部分上下拖动查看。
+            // 旧逻辑按高度适配（手机截图很窄），左右留黑边，可视面积白白浪费。
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Box(
                 Modifier
-                    .aspectRatio(aspect, matchHeightConstraintsFirst = containerAspect > aspect)
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .aspectRatio(aspect)
                     .background(if (bitmap != null) Color.Black else P.card)
             ) {
                 if (bitmap != null) {
@@ -609,6 +614,7 @@ private fun BoundsCanvasFrame(
                             .padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
+            }
             }
         }
     }

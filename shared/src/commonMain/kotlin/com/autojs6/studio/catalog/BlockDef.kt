@@ -4,6 +4,7 @@ import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Project
+import com.autojs6.studio.model.StudioModule
 
 /** Parameter editor kind, mirroring the web `kind` field. */
 enum class ParamKind { TEXT, EXPR, NUMBER, SELECT, CODE, CHECKBOX }
@@ -59,6 +60,13 @@ class GenContext(
     fun ident(block: Block, key: String, fallback: String): String =
         str(block, key).trim().ifEmpty { fallback }
 
+    /**
+     * 模块 id → 生成后的函数名（工程内唯一）。
+     *
+     * 惰性计算：一个工程里模块数量是个位数，但 `moduleCall` 可能有很多个，每次重算就是白花。
+     */
+    val moduleNames: Map<String, String> by lazy { Js.uniqueModuleNames(project.modules) }
+
     fun newVar(prefix: String = "v"): String {
         counter += 1
         return "_" + prefix + counter
@@ -99,7 +107,8 @@ class GenContext(
         val m = project.modules.firstOrNull { it.id == key }
             ?: return "// 未选择模块"
         val args = block.params["args"]?.asText().orEmpty()
-        return Js.moduleName(m.name) + "(" + args + ");"
+        // 与 function 声明处用同一份去重表，否则「A B」和「A-B」都会叫 mod_A_B，调用会打到错的函数体。
+        return (moduleNames[m.id] ?: Js.moduleName(m.name)) + "(" + args + ");"
     }
 }
 
@@ -184,6 +193,29 @@ object Js {
             if (ch.isLetterOrDigit() || ch == '_' || (ch.code in 0x4E00..0x9FA5)) ch else '_'
         }.joinToString("")
         return "mod_$cleaned"
+    }
+
+    /**
+     * 工程内每个模块的唯一函数名（按模块列表顺序分配）。
+     *
+     * 清洗会把空格、连字符、点都变成 `_`，所以「A B」「A-B」「A.B」都会得到 `mod_A_B`；
+     * 两个同名 function 在 JS 里是后者覆盖前者，调用方按 id 找到模块、却执行了另一个函数体。
+     * 这里在**生成阶段**消歧：先到先得，后来者追加 `_2`、`_3`。
+     */
+    fun uniqueModuleNames(modules: List<StudioModule>): Map<String, String> {
+        val used = mutableSetOf<String>()
+        val out = LinkedHashMap<String, String>()
+        for (m in modules) {
+            val base = moduleName(m.name)
+            var candidate = base
+            var n = 2
+            while (!used.add(candidate)) {
+                candidate = base + "_" + n
+                n++
+            }
+            out[m.id] = candidate
+        }
+        return out
     }
 }
 

@@ -67,6 +67,7 @@ import kotlinx.serialization.json.contentOrNull
         deviceInfo = null
         deviceStatusText = "真机：连接中…"
         deviceStatusLevel = "run"
+        autojs6Conn = "run"
         applyBridgeConfig()
         connectJob = scope.launch {
             try {
@@ -78,6 +79,7 @@ import kotlinx.serialization.json.contentOrNull
                 deviceInfo = info
                 deviceStatusText = "真机：${info.label}"
                 deviceStatusLevel = "ok"
+                autojs6Conn = "ok"
                 repo.saveDevice(targetUrl, info.label)
                 recomputeDiag()
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -87,6 +89,7 @@ import kotlinx.serialization.json.contentOrNull
                 appendDevice("error", describeBridgeFailure(e))
                 deviceStatusText = "真机：连接失败"
                 deviceStatusLevel = "err"
+                autojs6Conn = "err"
             }
         }
     }

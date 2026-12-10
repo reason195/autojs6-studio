@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.model.TreeOps
 import com.autojs6.studio.runtime.LogEntry
-import com.autojs6.studio.ui.BeginnerCopy
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.components.Badge
@@ -222,7 +221,7 @@ internal fun formatLogsForCopy(logs: List<LogEntry>): String =
     }
 
 @Composable
-fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean = false) {
+fun RunPane(state: StudioState, modifier: Modifier = Modifier) {
     val deviceReady = state.deviceStatusLevel == "ok" || state.deviceInfo != null
     var logFilter by remember { mutableStateOf(RunLogFilter.ALL) }
     val activeLogs = state.deviceLog
@@ -241,10 +240,7 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Badge(
-                    if (beginner) BeginnerCopy.runStatus(state.runStatus) else state.runStatus,
-                    badgeKindOf(state.runStatusLevel)
-                )
+                Badge(state.runStatus, badgeKindOf(state.runStatusLevel))
                 if (state.running) {
                     Text(
                         "正在真机执行并同步日志…",
@@ -285,7 +281,10 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                             .clickable { state.openDeviceConnection() }
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
+                    Spacer(Modifier.width(4.dp))
                 }
+                // 运行 / 停止就放在运行页：点完日志就在下面，不用再去顶栏（顶栏已取消）。
+                RunStopButton(state)
             }
         }
 
@@ -302,7 +301,7 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
                         color = P.text
                     )
                     Text(
-                        "先在「真机 → 连接」填好 AutoJs6 地址并连上手机，再点顶栏「▶ 运行」即可直接发到真机执行并查看实时日志。",
+                        "先在「真机 → 连接」填好 AutoJs6 地址并连上手机，再点本页右上角「▶ 运行」即可直接发到真机执行并查看实时日志。",
                         fontSize = 11.5.sp,
                         color = P.textDim,
                         lineHeight = 17.sp
@@ -418,14 +417,13 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean
         LogList(
             logs = visibleLogs,
             modifier = Modifier.weight(1f),
-            beginner = beginner,
             locate = { msg -> state.locateBlockForLog(msg) },
             onLocate = { id -> state.repo.select(id) },
             emptyHintText = when {
                 logFilter == RunLogFilter.PROBLEMS && activeLogs.isNotEmpty() ->
                     "当前没有错误或警告日志，运行一切正常。"
                 else ->
-                    "暂无真机日志，连上真机后点顶栏「▶ 运行」将实时显示手机端执行输出。"
+                    "暂无真机日志，连上真机后点右上角「▶ 运行」将实时显示手机端执行输出。"
             }
         )
     }
@@ -472,7 +470,6 @@ private fun LogFilterPill(
 fun LogList(
     logs: List<LogEntry>,
     modifier: Modifier = Modifier,
-    beginner: Boolean = false,
     emptyHintText: String = "暂无日志",
     /** C4：日志 → 积木定位；返回 blockId 或 null。 */
     locate: ((String) -> String?)? = null,
@@ -532,7 +529,7 @@ fun LogList(
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    if (beginner) BeginnerCopy.logLine(l.msg) else l.msg,
+                    l.msg,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp,
                     color = color,

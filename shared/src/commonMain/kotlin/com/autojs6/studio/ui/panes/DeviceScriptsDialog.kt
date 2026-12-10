@@ -57,7 +57,6 @@ import com.autojs6.studio.diagnose.Issue
 import com.autojs6.studio.diagnose.Level
 import com.autojs6.studio.store.ProjectRepo
 import com.autojs6.studio.catalog.Catalog
-import com.autojs6.studio.ui.BeginnerCopy
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.StudioState
 import androidx.compose.foundation.interaction.MutableInteractionSource

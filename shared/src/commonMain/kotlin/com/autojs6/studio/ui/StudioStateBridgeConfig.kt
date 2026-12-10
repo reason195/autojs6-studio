@@ -3,6 +3,7 @@ package com.autojs6.studio.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.autojs6.studio.bridge.BridgeException
+import com.autojs6.studio.platform.nowMillis
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -78,6 +79,7 @@ import kotlinx.serialization.json.put
         scope.launch {
             proxyPinTestStatus = "测试中…"
             proxyPinTestLevel = "run"
+            proxyPinConn = "run"
             try {
                 proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
                 val tools = proxyPin.listTools(timeoutMs = 15_000)
@@ -95,11 +97,14 @@ import kotlinx.serialization.json.put
                     else -> "连接正常（${names.size} 个工具，$flowTool 可用）"
                 }
                 proxyPinTestLevel = if (flowTool != null) "ok" else "err"
+                proxyPinConn = if (flowTool != null) "ok" else "err"
+                if (flowTool != null) proxyPinLastOkAt = nowMillis()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 proxyPinTestStatus = "连接失败：${e.message}"
                 proxyPinTestLevel = "err"
+                proxyPinConn = "err"
             }
         }
     }

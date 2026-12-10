@@ -375,13 +375,18 @@ import kotlinx.serialization.json.put
         }
     }
 
-    /** 判断一个 URL 是否像「可直达的页面深链」而非静态资源/接口。 */
+    /**
+     * 判断一个 URL 是否像「可直达的页面深链」而非静态资源/接口。
+     *
+     * 抓包列表里每个请求都会问一次（一次抓包几千条），所以判定用的正则/常量全部提到
+     * 文件顶层的 private val，不能写在函数体里——那样每条请求都要重新编译 4 个正则。
+     */
     internal fun isPageLikeUrl(url: String): Boolean {
         val u = url.trim()
         if (u.isEmpty()) return false
         val lower = u.lowercase()
         // 自定义 scheme（jdmobile://、openapp.jdmobile://…）直接算深链
-        if (Regex("^[a-z][a-z0-9+.\\-]*://", RegexOption.IGNORE_CASE).find(lower) != null) {
+        if (SCHEME_PREFIX_RE.find(lower) != null) {
             val scheme = lower.substringBefore("://")
             if (scheme != "http" && scheme != "https") return true
         }
@@ -389,20 +394,15 @@ import kotlinx.serialization.json.put
         val host = lower.substringAfter("://").substringBefore('/').substringBefore('?')
         val path = lower.substringAfter("://").substringAfter('/', "").substringBefore('?')
         // 接口/静态域名整段排除（api. / gw. / static. / img. / cdn. / log. …），以及根路径即接口的
-        if (Regex("^(api|gw|ajax|rest|graphql|static|img|cdn|log|monitor|collect|upload)\\.").containsMatchIn(host)) return false
-        val firstSeg = path.substringBefore('/')
-        if (firstSeg in setOf("api", "gw", "ajax", "rest", "graphql", "upload", "log", "monitor", "collect", "wq")) return false
+        if (API_HOST_RE.containsMatchIn(host)) return false
+        if (path.substringBefore('/') in API_FIRST_SEGMENTS) return false
         // 排除静态资源
-        val badExt = listOf(".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
-            ".woff", ".woff2", ".ttf", ".ico", ".mp4", ".map", ".json")
-        if (badExt.any { path.endsWith(it) }) return false
+        if (STATIC_RESOURCE_EXTS.any { path.endsWith(it) }) return false
         // 明显是接口：路径里含 /gw/ /api/ 等分段
-        if (Regex("/(gw|api|ajax|rest|graphql)/").containsMatchIn(lower)) return false
+        if (API_PATH_SEGMENT_RE.containsMatchIn(lower)) return false
         // 像页面：带 .html / /mall/ / /active/ / h5 / detail / pages / 或 host 是 m./pro.m./item.m. 等
-        val pageHints = listOf(".html", "/mall/", "/active/", "/h5", "/detail", "/pages/", "/item/",
-            "/activity/", "/promotion/", "/topic/", "/index")
-        if (pageHints.any { lower.contains(it) }) return true
-        if (Regex("^(m|pro\\.m|item\\.m|h5|msec|so\\.m|u\\.j|pc)\\.").containsMatchIn(host)) return true
+        if (PAGE_PATH_HINTS.any { lower.contains(it) }) return true
+        if (MOBILE_HOST_RE.containsMatchIn(host)) return true
         // 顶层的短路径页面（一个路径段、无 query）也算
         return path.isNotBlank() && !path.contains('.') && u.length < 200
     }
@@ -410,12 +410,9 @@ import kotlinx.serialization.json.put
     /** 判断一个 URL 是否为自定义 App Scheme 深链（如 openapp.jdmobile://、tbopen://、weixin://）。 */
     internal fun isCustomDeepLinkScheme(url: String): Boolean {
         val u = url.trim()
-        val m = Regex("^([a-z][a-z0-9+.\\-]{1,30})://", RegexOption.IGNORE_CASE).find(u) ?: return false
+        val m = DEEP_LINK_SCHEME_RE.find(u) ?: return false
         val scheme = m.groupValues[1].lowercase()
-        return scheme !in setOf(
-            "http", "https", "data", "javascript", "mailto", "tel", "about",
-            "file", "blob", "ws", "wss", "chrome", "content", "ftp"
-        )
+        return scheme !in NON_APP_SCHEMES
     }
 
     /** 轻量 URL 解码：只为把 query/JSON 里编码后的 `scheme%3A%2F%2F...` 还原出来识别深链。 */
@@ -1566,3 +1563,31 @@ import kotlinx.serialization.json.put
         persistTokens()
         toast("已删除设备（不可撤销，可从 AutoJs6 插件页重新复制配置）")
     }
+
+// ─────────────────────────────────────────────────────────────────
+// 抓包 URL 判型常量（见 StudioState.isPageLikeUrl / isCustomDeepLinkScheme）。
+// 放在文件顶层：这些函数每条抓包记录都会调用一次，正则必须在类初始化时编译一次就够。
+// ─────────────────────────────────────────────────────────────────
+
+private val SCHEME_PREFIX_RE = Regex("^[a-z][a-z0-9+.\\-]*://", RegexOption.IGNORE_CASE)
+private val DEEP_LINK_SCHEME_RE = Regex("^([a-z][a-z0-9+.\\-]{1,30})://", RegexOption.IGNORE_CASE)
+private val API_HOST_RE = Regex("^(api|gw|ajax|rest|graphql|static|img|cdn|log|monitor|collect|upload)\\.")
+private val API_PATH_SEGMENT_RE = Regex("/(gw|api|ajax|rest|graphql)/")
+private val MOBILE_HOST_RE = Regex("^(m|pro\\.m|item\\.m|h5|msec|so\\.m|u\\.j|pc)\\.")
+
+private val API_FIRST_SEGMENTS = setOf("api", "gw", "ajax", "rest", "graphql", "upload", "log", "monitor", "collect", "wq")
+
+private val STATIC_RESOURCE_EXTS = listOf(
+    ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
+    ".woff", ".woff2", ".ttf", ".ico", ".mp4", ".map", ".json"
+)
+
+private val PAGE_PATH_HINTS = listOf(
+    ".html", "/mall/", "/active/", "/h5", "/detail", "/pages/", "/item/",
+    "/activity/", "/promotion/", "/topic/", "/index"
+)
+
+private val NON_APP_SCHEMES = setOf(
+    "http", "https", "data", "javascript", "mailto", "tel", "about",
+    "file", "blob", "ws", "wss", "chrome", "content", "ftp"
+)

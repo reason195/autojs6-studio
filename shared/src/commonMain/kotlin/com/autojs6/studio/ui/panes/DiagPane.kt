@@ -57,7 +57,6 @@ import com.autojs6.studio.diagnose.Issue
 import com.autojs6.studio.diagnose.Level
 import com.autojs6.studio.store.ProjectRepo
 import com.autojs6.studio.catalog.Catalog
-import com.autojs6.studio.ui.BeginnerCopy
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.StudioState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -88,7 +87,7 @@ import com.autojs6.studio.ui.fields.InlineField
 import com.autojs6.studio.ui.fields.SearchField
 
 @Composable
-fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolean = false) {
+fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
     val issues = state.issues
     val summary = remember(issues) { Diagnose.summarize(issues) }
     var onlyFixable by remember { mutableStateOf(false) }
@@ -102,7 +101,7 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (beginner) "脚本健康检查" else "静态诊断 + 运行后诊断",
+                "静态诊断 + 运行后诊断",
                 fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.textDim
             )
             Spacer(Modifier.weight(1f))
@@ -129,11 +128,7 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                 item {
                     EmptyStateCard(
                         title = "检查通过，暂未发现问题",
-                        subtitle = if (beginner) {
-                            "当前积木配置完整，可以直接点「运行」试试；修改积木后再回来检查一次即可。"
-                        } else {
-                            "静态检查未发现隐患。修改积木或运行后可随时回来复查。"
-                        }
+                        subtitle = "静态检查未发现隐患。修改积木或运行后可随时回来复查。"
                     ) {
                         SmallButton("切到运行页", primary = true) { state.showPane(Pane.RUN) }
                     }
@@ -152,7 +147,6 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier, beginner: Boolea
                     val issue = shownIssues[i]
                     DiagIssueCard(
                         issue = issue,
-                        beginner = beginner,
                         onLocate = { blockId ->
                             state.repo.scopeOfBlock(blockId)?.let { targetScope ->
                                 if (state.repo.currentScope != targetScope) state.repo.setScope(targetScope)
@@ -260,7 +254,6 @@ internal fun DiagFilterChip(text: String, selected: Boolean, onClick: () -> Unit
 @Composable
 internal fun DiagIssueCard(
     issue: Issue,
-    beginner: Boolean,
     onLocate: (String) -> Unit,
     onQuickFix: () -> Unit
 ) {
@@ -274,9 +267,8 @@ internal fun DiagIssueCard(
         Level.WARN -> "建议"
         Level.INFO -> "提示"
     }
-    val titleText = if (beginner) BeginnerCopy.issueTitle(issue.title) else issue.title
+    val titleText = issue.title
     val detailText = when {
-        beginner -> BeginnerCopy.issueHint(issue.title, issue.plainReason.ifBlank { issue.hint })
         issue.plainReason.isNotBlank() && issue.hint.isNotBlank() -> "${issue.plainReason}\n${issue.hint}"
         issue.plainReason.isNotBlank() -> issue.plainReason
         else -> issue.hint

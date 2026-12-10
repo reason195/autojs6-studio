@@ -34,7 +34,6 @@ class StepFlowTest {
     private fun state(): StudioState {
         val s = StudioState(platform, storage, CIO)
         s.init()
-        s.changeBeginnerMode(false)
         return s
     }
 

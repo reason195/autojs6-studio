@@ -47,14 +47,8 @@ object CodeGen {
 
     fun moduleName(name: String): String = Js.moduleName(name)
 
-    /**
-     * Blocks whose templates declare fixed top-level names (`let signNode`, `let _nodes`, …).
-     * Two of them in one list redeclared the same `let`, which is a SyntaxError that stops the
-     * WHOLE script from running (M4). From the second occurrence on, the block is wrapped in
-     * its own `{ }` scope. The first stays unwrapped, so single-use output is unchanged and the
-     * legacy parity fixtures still match.
-     */
-    private val fixedNameTypes = setOf("dumpUi")
+    /** kitBoot 序言创建的运行时名字，用户不能拿来定义变量/函数（与 Diagnose 的 N-L9 规则同一份名单）。 */
+    private val reservedKitNames = setOf("Kit", "\$kit")
 
     /**
      * 顶层语句级 `let <name>`（列 0，无前置空格）；子积木经 c.body() 缩进，
@@ -63,7 +57,6 @@ object CodeGen {
     private val TOP_LEVEL_LET = Regex("^let\\s+([A-Za-z_$][A-Za-z0-9_$]*)", RegexOption.MULTILINE)
 
     fun generateList(list: List<Block>, project: Project, ctx: GenContext): String {
-        val seenFixed = mutableSetOf<String>()
         val seenVars = mutableSetOf<String>()
         return list.mapNotNull { b ->
             if (b.disabled) {
@@ -72,15 +65,31 @@ object CodeGen {
             }
             var text = generateBlock(b, project, ctx)
             if (text.isEmpty()) return@mapNotNull null
-            var needWrap = b.type in fixedNameTypes && !seenFixed.add(b.type)
-            // 用户命名的 let 变量（varSet/currentPkgVar/…）若在同一作用域声明两次，Rhino ES6
-            // 是编译期重复声明错误，整段脚本都不执行。第二个起包进 { } 独立作用域。
-            TOP_LEVEL_LET.findAll(text).forEach { m ->
-                if (!seenVars.add(m.groupValues[1])) needWrap = true
-            }
-            if (needWrap) text = "{\n" + Js.indentLines(text, 1) + "\n}"
+            text = degradeDuplicateLets(text, seenVars)
             if (ctx.markers) "//@${Js.idSafe(b.id)}\n$text" else text
         }.joinToString("\n")
+    }
+
+    /**
+     * 同一作用域里第二次出现的顶层 `let <name>` 降级成赋值（`let v = 2` → `v = 2`）。
+     *
+     * 这里踩过两次坑，现在的做法是第三个版本：
+     *  1. 原样输出 → Rhino 报重复声明，**整段脚本一行都不执行**；
+     *  2. 把第二次出现的整块包进 `{ }` → 语法过了，但语义错了：`{ let v = 2; }` 里的 v 出了
+     *     块就没了，后面 `log(v)` 读到的还是第一次的值，第二个积木静默失效；
+     *  3. 降级成赋值：就是"再赋一次值"，作用域不变、后面读到的是新值，也仍然能编译。
+     *
+     * `dumpUi` 这类固定变量名（`let _nodes`）走同一条路：重复输出时第二次起变成 `_nodes = …`。
+     */
+    private fun degradeDuplicateLets(text: String, seen: MutableSet<String>): String {
+        val dupes = TOP_LEVEL_LET.findAll(text)
+            .map { it.groupValues[1] }
+            .filter { !seen.add(it) }
+            .toSet()
+        if (dupes.isEmpty()) return text
+        return TOP_LEVEL_LET.replace(text) { m ->
+            if (m.groupValues[1] in dupes) m.groupValues[1] else m.value
+        }
     }
 
     private fun generateBlock(block: Block, project: Project, ctx: GenContext): String {
@@ -88,7 +97,11 @@ object CodeGen {
         val identKeys = Diagnose.identifierParams[block.type].orEmpty()
         for (key in identKeys) {
             val raw = ctx.str(block, key).trim()
-            if (raw.isNotEmpty() && !Diagnose.isJsIdentifier(raw)) {
+            // 护栏运行时自己的顶层名字：`let $kit` 与序言里的 `var $kit` 同作用域是编译期
+            // 重复声明（整段脚本不执行）；`let Kit` 的 TDZ 会让序言第一行 `Kit.boot()` 直接
+            // ReferenceError。Diagnose 已经报了 ERROR，这里必须同样拒绝生成，否则"报了错还
+            // 照旧产出坏脚本"——体检通过与否都不影响用户点运行。
+            if (raw.isNotEmpty() && (!Diagnose.isJsIdentifier(raw) || raw in reservedKitNames)) {
                 return "// 非法标识符已跳过: ${Js.commentSafe("${block.type}.$key = $raw")}"
             }
         }
@@ -103,7 +116,7 @@ object CodeGen {
         project.modules.joinToString("\n\n") { m ->
             val body = generateList(m.children["body"].orEmpty(), project, ctx)
             "/** 模块：${Js.commentSafe(m.desc.ifBlank { m.name }, block = true)} */\n" +
-                "function ${Js.moduleName(m.name)}(${moduleArgs(m.args)}) {\n" +
+                "function ${Js.uniqueModuleNames(project.modules)[m.id] ?: Js.moduleName(m.name)}(${moduleArgs(m.args)}) {\n" +
                 Js.indentLines(body.ifEmpty { "// 空模块" }, 1) + "\n}"
         }
 

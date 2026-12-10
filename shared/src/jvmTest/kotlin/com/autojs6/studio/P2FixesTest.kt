@@ -25,7 +25,6 @@ import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.platform.Platform
 import com.autojs6.studio.security.Redaction
 import com.autojs6.studio.security.UrlSecurity
-import com.autojs6.studio.ui.BeginnerCopy
 import com.autojs6.studio.ui.StudioState
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
@@ -485,9 +484,6 @@ class P2FixesTest {
 
     @Test
     fun beginnerCopyEmptyModuleAndAj6KitOcrAndRiskyGuard() {
-        val title = BeginnerCopy.issueTitle("模块「测试」是空的")
-        assertEquals("有一个模块是空的，调用它什么也不会发生", title)
-
         val script = """
             ocr.detect = function () {
                 return [{

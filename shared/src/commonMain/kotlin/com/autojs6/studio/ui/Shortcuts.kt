@@ -13,6 +13,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.focusable
 
 /**
+ * 当前是否有任何模态层打开。
+ *
+ * 之前这个判定只列了 3 个开关，而实际同时存在的模态有 9 个；桌面端 `BackHandler` 是空实现，
+ * 于是 Esc 在"新建项目确认""分步预览""错误详情"这些对话框上既关不掉对话框，又会走到
+ * `repo.select(null)` 把画布上选中的积木取消掉——用户以为在关弹窗，实际改的是编辑状态。
+ * 任何新增弹层都必须登记到这里，Esc 才能关得掉。
+ */
+internal fun StudioState.anyModalOpen(): Boolean =
+    overlay != Overlay.NONE || showTemplatePicker || showGuide ||
+        showNewProjectConfirm || stepPreviewOpen || stepReplaceConfirmOpen ||
+        stepDiscardConfirmOpen || stepErrorDialog.isNotBlank() ||
+        deviceScriptsDialogOpen || pendingRiskyTool != null || LibraryUi.open
+
+/**
  * Keyboard shortcuts matching the web build: F5 run on device, F7 diagnose, F8 audit,
  * F9 recorder, Ctrl+S save, Ctrl+Z undo, Ctrl+E export, Delete removes the selected block.
  */
@@ -24,7 +38,7 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
             if (ev.type != KeyEventType.KeyDown) return@onKeyEvent false
             val ctrl = ev.isCtrlPressed || ev.isMetaPressed
             val editingText = state.textFocusTracker.hasFocus
-            val hasModal = state.overlay != Overlay.NONE || state.showTemplatePicker || state.showGuide
+            val hasModal = state.anyModalOpen()
             when {
                 ev.key == Key.F5 && ev.isShiftPressed -> { state.stopRun(); true }
                 ev.key == Key.F5 -> { state.run(); true }
@@ -46,10 +60,24 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
                 }
                 ev.key == Key.Escape -> {
                     if (hasModal) {
-                        // 快速开始整页入口：Esc 也当成「看过了」，不再每次启动都弹
-                        if (state.overlay == Overlay.GUIDE) state.dismissGuide() else state.closeOverlay()
-                        state.showTemplatePicker = false
-                        state.showGuide = false
+                        // 从最上层往下关一层：一个 Esc 只关一个弹层，不要把整摞弹窗一起清掉。
+                        when {
+                            state.pendingRiskyTool != null -> state.cancelPendingRiskyTool()
+                            state.stepErrorDialog.isNotBlank() -> state.stepperDismissError()
+                            state.stepPreviewOpen -> state.stepperCancelPreview()
+                            state.stepReplaceConfirmOpen -> state.stepReplaceConfirmOpen = false
+                            state.stepDiscardConfirmOpen -> state.stepperCancelDiscard()
+                            state.showNewProjectConfirm -> state.showNewProjectConfirm = false
+                            state.deviceScriptsDialogOpen -> state.closeDeviceScriptsDialog()
+                            LibraryUi.open -> state.closeProjectLibrary()
+                            // 快速开始整页入口：Esc 也当成「看过了」，不再每次启动都弹
+                            state.overlay == Overlay.GUIDE -> state.dismissGuide()
+                            state.overlay != Overlay.NONE -> state.closeOverlay()
+                            else -> {
+                                state.showTemplatePicker = false
+                                state.showGuide = false
+                            }
+                        }
                         true
                     } else if (state.repo.selectedId != null) {
                         state.repo.select(null)

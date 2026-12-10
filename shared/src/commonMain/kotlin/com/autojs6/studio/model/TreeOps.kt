@@ -42,12 +42,42 @@ object TreeOps {
         return null
     }
 
-    /** Immutable replace of the block with [id] by the result of [transform]. */
-    fun replace(list: List<Block>, id: String, transform: (Block) -> Block): List<Block> =
-        list.map { b ->
-            if (b.id == id) transform(b)
-            else b.copy(children = b.children.mapValues { (_, kids) -> replace(kids, id, transform) })
+    /**
+     * Immutable replace of the block with [id] by the result of [transform].
+     *
+     * Copy-on-change：只有命中 [id] 的那条路径会被复制，未命中的子树与整棵未变的列表都原样
+     * 返回（`===` 相等）。旧写法对每个节点无条件 `b.copy(children = ...)`，于是"改一个参数"
+     * 就是整棵树 O(n) 重新分配 + 全部 Block 换新实例（Compose 侧还会因此判定整棵子树变化）。
+     * `updateParam` 每次按键都走这里，上千积木时能明显感到掉字。
+     */
+    fun replace(list: List<Block>, id: String, transform: (Block) -> Block): List<Block> {
+        var changed = false
+        val out = ArrayList<Block>(list.size)
+        for (b in list) {
+            if (b.id == id) {
+                changed = true
+                out.add(transform(b))
+                continue
+            }
+            var kidsChanged = false
+            var kids: MutableMap<String, List<Block>>? = null
+            for ((slot, items) in b.children) {
+                val next = replace(items, id, transform)
+                if (next !== items) {
+                    kidsChanged = true
+                    if (kids == null) kids = b.children.toMutableMap()
+                    kids[slot] = next
+                }
+            }
+            if (kidsChanged) {
+                changed = true
+                out.add(b.copy(children = kids!!))
+            } else {
+                out.add(b)
+            }
         }
+        return if (changed) out else list
+    }
 
     /** Removes [id]; returns the new list plus the removed block. */
     fun remove(list: List<Block>, id: String): Pair<List<Block>, Block?> {

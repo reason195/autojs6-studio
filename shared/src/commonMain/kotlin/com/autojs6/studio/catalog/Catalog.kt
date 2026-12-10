@@ -940,8 +940,8 @@ object Catalog {
 
     /** Block title with `{param}` placeholders stripped, for palette rows. */
     fun cleanName(def: BlockDef): String {
-        val noPlaceholders = Regex("\\{[^}]*\\}").replace(def.name, "")
-        return noPlaceholders.replace(Regex("\\s+"), " ").trim()
+        val noPlaceholders = PLACEHOLDER_RE.replace(def.name, "")
+        return SPACES_RE.replace(noPlaceholders, " ").trim()
     }
 
     /**
@@ -950,14 +950,19 @@ object Catalog {
      * the canvas left gaps like 「保持屏幕常亮 毫秒」 and 「每页最多 个」.
      */
     fun filledName(def: BlockDef, params: Map<String, com.autojs6.studio.model.ParamValue>): String {
-        val filled = Regex("\\{([^}]*)\\}").replace(def.name) { m ->
+        val filled = PLACEHOLDER_KEY_RE.replace(def.name) { m ->
             val key = m.groupValues[1]
             val v = params[key] ?: def.params.firstOrNull { it.key == key }?.default
             // asText() already prints whole numbers without ".0"; long text is shortened so
             // the header stays on one line.
             v?.asText()?.let { if (it.length > 24) it.take(23) + "…" else it } ?: ""
         }
-        return filled.replace(Regex("\\s+"), " ").trim()
+        return SPACES_RE.replace(filled, " ").trim()
     }
 
 }
+
+// 积木标题处理（调色板每行、画布每个积木头都会调一次）：正则提到对象外，只编译一次。
+private val PLACEHOLDER_RE = Regex("\\{[^}]*\\}")
+private val PLACEHOLDER_KEY_RE = Regex("\\{([^}]*)\\}")
+private val SPACES_RE = Regex("\\s+")

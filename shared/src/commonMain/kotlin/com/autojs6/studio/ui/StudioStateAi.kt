@@ -152,11 +152,22 @@ import kotlinx.coroutines.withContext
         flushSave()
         // 撤销栈只在内存里：不先入库的话，新空项目会把 project.json 覆盖掉，
         // 关掉应用就再也找不回原项目。
-        val stashed = stashCurrentToLibrary()
+        //
+        // 入库失败必须中止，不能"提示新建成功、实际把原工程覆盖成空白"：库目录不可写
+        // （外置存储卸载、mkdir 失败、权限变化）时 project.json 往往还能写，旧工程就只剩
+        // 内存里的撤销栈，重启即永久丢失。ProjectLibrary.createNew 在同样情况下是中止的，
+        // 两个入口的语义必须一致。
+        if (!stashCurrentToLibrary()) {
+            toast(
+                if (repo.saveBlockedReason != null) "当前项目处于只读保护，请先恢复或导出再新建"
+                else "原项目存入项目库失败，已取消新建，避免覆盖当前工程"
+            )
+            return
+        }
         repo.snapshot("新建项目")
         repo.setProjectDirect(Samples.emptyProject())
         refreshAll()
-        toast(if (stashed) "已新建空项目（原项目已存入项目库）" else "已新建空项目")
+        toast("已新建空项目（原项目已存入项目库）")
     }
 
     fun StudioState.refreshAll() {

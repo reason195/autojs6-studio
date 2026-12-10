@@ -90,14 +90,28 @@ class StorageSafetyTest {
     }
 
     @Test
-    fun `read falls back to backup when the main file is gone`() {
+    fun `deleting the project does not resurrect it from the backup`() {
         val dir = createTempDirectory("a6store").toFile()
         val f = File(dir, "project.json")
         AtomicFiles.write(f, "v1")
         AtomicFiles.write(f, "v2")
         f.delete()
-        assertEquals("v1", AtomicFiles.readOrNull(f))
+        // 备份还在，但没有任何"写入被打断"的证据：用户删掉的就是删掉了。
+        assertTrue(File(dir, "project.json.bak").exists())
+        assertNull(AtomicFiles.readOrNull(f))
         assertNull(AtomicFiles.readOrNull(File(dir, "other.json")))
+    }
+
+    @Test
+    fun `an interrupted write still recovers from the backup`() {
+        val dir = createTempDirectory("a6store").toFile()
+        val f = File(dir, "project.json")
+        AtomicFiles.write(f, "v1")
+        AtomicFiles.write(f, "v2")
+        f.delete()
+        // 模拟"写到一半被杀"：同目录残留分片临时文件。
+        File(dir, "project.json.123456.tmp").writeText("half")
+        assertEquals("v1", AtomicFiles.readOrNull(f))
     }
 
     @Test

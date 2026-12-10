@@ -57,7 +57,6 @@ import com.autojs6.studio.diagnose.Issue
 import com.autojs6.studio.diagnose.Level
 import com.autojs6.studio.store.ProjectRepo
 import com.autojs6.studio.catalog.Catalog
-import com.autojs6.studio.ui.BeginnerCopy
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.StudioState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -90,7 +89,6 @@ import com.autojs6.studio.ui.fields.SearchField
 @Composable
 fun HelpPane(
     modifier: Modifier = Modifier,
-    beginner: Boolean = false,
     state: StudioState? = null,
     onGuide: () -> Unit = {},
     onTemplates: () -> Unit = {}
@@ -99,42 +97,10 @@ fun HelpPane(
         modifier.verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (beginner) {
-            StudioCard {
-                HelpSection("三步做出第一个脚本")
-                HelpItem("1. 在「真机 → 连接」连上运行着 AutoJs6 的手机（或先从模板库载入基础流程）。")
-                HelpItem("2. 用「分步搭建」或画布积木编排操作，拾取真实页面控件写入选择器。")
-                HelpItem("3. 点顶栏「▶ 运行」直接下发到真机执行，并在「运行」页查看实时真机日志与诊断。")
-                Spacer(Modifier.height(4.dp))
-                androidx.compose.foundation.layout.FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SmallButton("5 步图文教程", primary = true) { onGuide() }
-                    SmallButton("打开模板库") { onTemplates() }
-                }
-            }
-
-            StudioCard {
-                HelpSection("积木与找控件小贴士")
-                HelpItem("积木 = 一个个动作。宽屏在左侧、手机在右下角「+ 添加积木」，点一下加到画布。")
-                HelpItem("「点击控件 立即领取」= 找到屏幕上写着「立即领取」的按钮并点它。")
-                HelpItem("连着手机时，点积木上的「拾取」可直接从屏幕上点选控件，不用自己打字。")
-                HelpItem("跑不通时点「检查问题」或看日志最后一行，常见原因是字写错或没等加载完。")
-            }
-
-            Text(
-                "想查看代码、连接真机、录制操作？点顶栏「⋯」→「切换到完整模式」。",
-                fontSize = 11.sp, color = P.textDim,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-            return@Column
-        }
-
         StudioCard {
             HelpSection("快速上手")
             HelpItem("1. 点积木（宽屏在左侧、手机在右下角）追加到画布；选中积木可在「代码」页高亮对应行。")
-            HelpItem("2. 在「真机 → 连接」连上 AutoJs6 后，点顶栏「▶ 运行」直接发到真机执行并同步日志。")
+            HelpItem("2. 在「真机 → 连接」连上 AutoJs6 后，点「运行」页右上角「▶ 运行」直接发到真机执行并同步日志。")
             HelpItem("3. 积木参数旁的「拾取」可从真机界面树点选控件，验唯一后写回选择器或坐标。")
             HelpItem("4. 「⋯」→「选择器体检」(F8) 批量校验真机选择器；「真机操作录制」(F9) 把点击转成积木。")
             Spacer(Modifier.height(2.dp))

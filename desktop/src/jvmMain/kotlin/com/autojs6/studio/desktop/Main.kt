@@ -21,6 +21,7 @@ import com.autojs6.studio.ui.Pane
 import com.autojs6.studio.ui.openAudit
 import com.autojs6.studio.ui.openProjectLibrary
 import com.autojs6.studio.ui.openRecorder
+import com.autojs6.studio.ui.stepperGoToStage
 import com.autojs6.studio.ui.resolveDark
 import com.autojs6.studio.ui.StudioApp
 import com.autojs6.studio.ui.StudioState
@@ -192,6 +193,18 @@ private fun runScreenshot(path: String) {
             "audit" -> state.openAudit()
             "recorder" -> state.openRecorder()
             "run" -> state.showPane(Pane.RUN)
+            // 分步搭建第 3 步（选择节点/布局框），用来核对该页的头与工具栏。
+            "step" -> {
+                state.openStepBuilder()
+                state.stepperGoToStage(2)
+                // 给一张合成"手机截图"和几个布局框，截图模式下才能看到布局框的缩放效果。
+                // 这些字段是 internal（模块内可见），desktop 模块用反射写入（与单测里的做法一致）。
+                setInternal(state, "stepScreenWidth", 1080)
+                setInternal(state, "stepScreenHeight", 2376)
+                setInternal(state, "stepScreenshotBase64", fakePhoneScreenshot())
+                setInternal(state, "stepAllBoundsNodes", fakeLayoutNodes())
+                setInternal(state, "stepLayoutNodes", fakeLayoutNodes())
+            }
         }
         when (System.getenv("A6STUDIO_SCREENSHOT_PANE")?.trim()?.lowercase()) {
             "code" -> state.showPane(Pane.CODE)
@@ -213,6 +226,12 @@ private fun runScreenshot(path: String) {
         }.use { scene ->
             // 第一帧建立布局；第二帧让入场动画与 LaunchedEffect 收敛后再截。
             scene.render(0)
+            // UI 核对用：连接灯在没连设备时是灰的/不显示。A6STUDIO_FAKE_CONN=ok,err 可强制两路状态，
+            // 用来核对灯的位置与配色（只影响截图进程；放在首帧之后，避免被 30s 心跳覆盖）。
+            System.getenv("A6STUDIO_FAKE_CONN")?.split(',')?.let { parts ->
+                parts.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() }?.let { state.autojs6Conn = it }
+                parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { state.proxyPinConn = it }
+            }
             val image = scene.render(600_000_000L)
             val data = image.encodeToData(EncodedImageFormat.PNG)
                 ?: error("PNG 编码失败")
@@ -224,6 +243,40 @@ private fun runScreenshot(path: String) {
         state.dispose()
     }
 }
+
+
+
+/** 反射写 internal 属性：Kotlin 会给 internal setter 加模块后缀（如 `setStepScreenWidth$shared`）。 */
+private fun setInternal(target: Any, name: String, value: Any?) {
+    val setter = "set" + name.replaceFirstChar { it.uppercaseChar() }
+    target.javaClass.declaredMethods.firstOrNull { m ->
+        (m.name == setter || m.name.startsWith("$setter$")) && m.parameterCount == 1
+    }?.apply { isAccessible = true }?.invoke(target, value)
+}
+
+/** 截图核对专用：画一张 1080×2376 的假"手机截图"（顶部状态条 + 中部卡片 + 底部按钮）。 */
+private fun fakePhoneScreenshot(): String {
+    val w = 1080; val h = 2376
+    val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val g = img.createGraphics()
+    g.color = java.awt.Color(0xF7, 0xF8, 0xFA); g.fillRect(0, 0, w, h)
+    g.color = java.awt.Color(0xD9, 0x2C, 0x2C); g.fillRect(0, 0, w, 120)
+    g.color = java.awt.Color(0x25, 0x63, 0xEB); g.fillRect(60, 400, w - 120, 700)
+    g.color = java.awt.Color(0x15, 0x80, 0x3D); g.fillRect(60, 1400, w - 120, 300)
+    g.color = java.awt.Color(0xB4, 0x53, 0x09); g.fillRect(60, 1900, w - 120, 220)
+    g.dispose()
+    val out = java.io.ByteArrayOutputStream()
+    javax.imageio.ImageIO.write(img, "png", out)
+    return java.util.Base64.getEncoder().encodeToString(out.toByteArray())
+}
+
+/** 截图核对专用：与假截图对应的几个可点/普通布局框。 */
+private fun fakeLayoutNodes(): List<com.autojs6.studio.model.LayoutNode> = listOf(
+    com.autojs6.studio.model.LayoutNode(0, "android.widget.FrameLayout", "", "", "", false, 0, 0, 1080, 2376),
+    com.autojs6.studio.model.LayoutNode(1, "android.widget.TextView", "立即领取", "", "id/claim", true, 60, 1400, 1020, 1700),
+    com.autojs6.studio.model.LayoutNode(1, "android.widget.TextView", "查看详情", "", "id/detail", true, 60, 1900, 1020, 2120),
+    com.autojs6.studio.model.LayoutNode(1, "android.widget.ImageView", "", "", "", false, 60, 400, 1020, 1100)
+)
 
 fun main() {
     System.getenv("A6STUDIO_SCREENSHOT")?.takeIf { it.isNotBlank() }?.let { out ->

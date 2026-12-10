@@ -143,21 +143,7 @@ private fun OverlayFrame(
                                 headerActions()
                             }
                         }
-                        Box(
-                            Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(Palette.panelAlt)
-                                .clickable(onClick = onClose),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "关闭",
-                                tint = Palette.textDim,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        com.autojs6.studio.ui.components.ModalCloseButton(onClose = onClose)
                     }
                     if (compactHeader && headerActions != null) {
                         FlowRow(
@@ -334,10 +320,18 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
         EmptyHint("正在抓取界面…", modifier.padding(12.dp))
         return
     }
-    val rows = s.visibleNodes
+    // visibleNodes 是 PickerState 的计算属性：每次读都会对全部节点跑一遍
+    // PickerLogic.matches（多处 ignoreCase 的 contains）。真机 ui_dump 动辄几百上千个节点，
+    // 而这里每次重组都会读一次（搜索框每敲一个字符、点选节点、busy 变化都算）。
+    // 同文件的 PickerShot 早就 remember 了同一份数据，这里漏了。
+    val rows = remember(s.nodes, s.query, s.onlyClickable) { s.visibleNodes }
     LazyColumn(modifier) {
         if (rows.isEmpty()) item { EmptyHint("没有匹配的节点", Modifier.padding(12.dp)) }
-        items(count = rows.size) { i ->
+        // 拾取树没有稳定 id，用「位置+类名+文本」拼一个：同一次 dump 内唯一，换了 dump 本来就要重绘。
+        items(
+            count = rows.size,
+            key = { i -> "${rows[i].left}:${rows[i].top}:${rows[i].className}:${rows[i].text.hashCode()}" }
+        ) { i ->
             val n = rows[i]
             val isSel = s.selected === n
             Row(
@@ -431,8 +425,8 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
             // 使用 Canvas 高性能批量绘制 AutoJs6 经典荧光绿布局范围框 + 选中高亮
             Canvas(Modifier.fillMaxSize()) {
                 val area = (dw.toFloat() * dh.toFloat()).coerceAtLeast(1f)
-                val green = Color(0xFF00E676)
-                val greenSoft = Color(0xB300E676)
+                val green = OverlayColors.autoJsGreen
+                val greenSoft = OverlayColors.autoJsGreenSoft
 
                 visibleNodes.forEach { n ->
                     val w = n.width.toFloat()
@@ -556,7 +550,7 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
                             .background(if (i == 0) Palette.warn else Palette.ok),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (i == 0) "①" else "②", fontSize = 10.5.sp, color = Color.White)
+                        Text(if (i == 0) "①" else "②", fontSize = 10.5.sp, color = Palette.onSemantic)
                     }
                 }
             }
@@ -579,12 +573,28 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
         }
         if (manual) {
             Spacer(Modifier.height(6.dp))
+            var x by remember { mutableStateOf("0") }
+            var y by remember { mutableStateOf("0") }
+            // 手填坐标必须是"非负整数"才放行：旧写法 `toIntOrNull() ?: 0` 把打错字
+            // （"12 34"、"1200px"、留空）静默变成 (0,0) 写进积木，画布上看不出异常，
+            // 真机跑起来点在左上角，比崩溃更难查。
+            val px = x.trim().toIntOrNull()
+            val py = y.trim().toIntOrNull()
+            val coordValid = px != null && py != null && px >= 0 && py >= 0
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                var x by remember { mutableStateOf("0") }
-                var y by remember { mutableStateOf("0") }
                 InlineField(x, { x = it }, placeholder = "x", mono = true, modifier = Modifier.width(70.dp))
                 InlineField(y, { y = it }, placeholder = "y", mono = true, modifier = Modifier.width(70.dp))
-                SmallButton("取坐标") { state.pickerCoord(x.toIntOrNull() ?: 0, y.toIntOrNull() ?: 0) }
+                SmallButton("取坐标", enabled = coordValid) {
+                    if (px != null && py != null) state.pickerCoord(px, py)
+                }
+            }
+            if (!coordValid) {
+                Text(
+                    "请输入非负整数坐标，例如 540 / 1200",
+                    fontSize = 10.5.sp,
+                    color = Palette.warn,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
             }
         }
         if (s.coord != null) {
@@ -823,7 +833,8 @@ fun AuditOverlay(state: StudioState) {
         Column(bodyMod) {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (rows.isEmpty()) item { EmptyHint("项目里没有 by/value 选择器积木（只有表达式或坐标类积木时没有可体检项）。") }
-                items(count = rows.size) { i ->
+                // 逐条回填体检结果时列表内容在变，索引 key 会整表闪烁。
+                items(count = rows.size, key = { "${rows[it].blockId}|${rows[it].by}|${rows[it].value}" }) { i ->
                     val r = rows[i]
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp)

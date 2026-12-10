@@ -53,6 +53,24 @@ class IdentifierAndModuleTest {
     }
 
     @Test
+    fun `modules with colliding sanitized names get distinct functions`() {
+        // 清洗把空格和连字符都变成 `_`：两个模块都会得到 mod_A_B。JS 里后者覆盖前者，
+        // 调用方按 id 找到模块、却执行了另一个函数体。
+        val a = StudioModule(id = "m1", name = "A B")
+        val b = StudioModule(id = "m2", name = "A-B")
+        val p = projectWith(
+            newBlock("moduleCall", mapOf("module" to ParamValue.Text("m1"))),
+            newBlock("moduleCall", mapOf("module" to ParamValue.Text("m2"))),
+            modules = listOf(a, b)
+        )
+        val code = CodeGen.code(p)
+        assertContains(code, "function mod_A_B(")
+        assertContains(code, "function mod_A_B_2(")
+        assertContains(code, "mod_A_B();")
+        assertContains(code, "mod_A_B_2();")
+    }
+
+    @Test
     fun `moduleCall matches by id, not by name`() {
         val a = StudioModule(id = "m1", name = "签到")
         val b = StudioModule(id = "m2", name = "领券")

@@ -93,8 +93,6 @@ private fun Modifier.paletteDraggable(
 fun PalettePanel(
     onAdd: (String) -> Unit,
     modifier: Modifier = Modifier,
-    beginner: Boolean = false,
-    onSwitchToAdvanced: () -> Unit = {},
     drag: PaletteDragState? = null,
     longPressDrag: Boolean = false,
     onDrop: (String, DropTarget) -> Unit = { _, _ -> },
@@ -108,23 +106,17 @@ fun PalettePanel(
     // 默认展开首个分类，避免初见时只看到折叠标题
     val collapsed = remember { mutableStateOf(Catalog.CATS.drop(1).map { it.id }.toSet()) }
 
-    val grouped = remember(query, beginner) {
+    val grouped = remember(query) {
         val q = query.trim().lowercase()
         Catalog.CATS.map { cat ->
             val defs = Catalog.byCat(cat.id).filter { d ->
-                val textMatch = q.isEmpty() || (d.name + " " + d.type).lowercase().contains(q)
-                val beginnerOk = !beginner || (d.type in Friendly.starterBlocks && Friendly.isBeginnerCategory(d.cat))
-                textMatch && beginnerOk
+                q.isEmpty() || (d.name + " " + d.type).lowercase().contains(q)
             }
             cat to defs
         }.filter { it.second.isNotEmpty() }
     }
 
-    val popular = remember(beginner) {
-        POPULAR.mapNotNull { Catalog.byType(it) }.filter { d ->
-            !beginner || (d.type in Friendly.starterBlocks && Friendly.isBeginnerCategory(d.cat))
-        }
-    }
+    val popular = remember { POPULAR.mapNotNull { Catalog.byType(it) } }
 
     Column(modifier) {
         Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)) {
@@ -141,11 +133,7 @@ fun PalettePanel(
         }
         if (grouped.isEmpty()) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EmptyHint(
-                    if (beginner) "简单模式只显示入门积木，点下方切换完整模式可查看全部。"
-                    else "没有匹配的积木，换个关键词试试（如「点击」「等待」）。",
-                    Modifier
-                )
+                EmptyHint("没有匹配的积木，换个关键词试试（如「点击」「等待」）。", Modifier)
                 if (query.isNotEmpty()) {
                     Text(
                         "清空搜索",
@@ -170,7 +158,6 @@ fun PalettePanel(
                 item(key = "h-${cat.id}") {
                     CategoryHeader(
                         category = cat,
-                        beginner = beginner,
                         collapsed = isCollapsed,
                         count = defs.size,
                         onToggle = {
@@ -180,21 +167,8 @@ fun PalettePanel(
                 }
                 if (!isCollapsed) {
                     items(count = defs.size, key = { i -> "i-${cat.id}-${defs[i].type}" }) { idx ->
-                        PaletteItem(defs[idx], cat.color, beginner, drag, longPressDrag, onDrop) { onAdd(defs[idx].type) }
+                        PaletteItem(defs[idx], cat.color, drag, longPressDrag, onDrop) { onAdd(defs[idx].type) }
                     }
-                }
-            }
-            if (beginner) {
-                item(key = "more") {
-                    Text(
-                        "查看全部 ${Catalog.all().size} 个积木（完整模式）",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = P.accent,
-                        modifier = Modifier
-                            .padding(horizontal = 14.dp, vertical = 14.dp)
-                            .clickable(onClick = onSwitchToAdvanced)
-                    )
                 }
             }
         }
@@ -254,7 +228,7 @@ private fun PopularRow(
 }
 
 @Composable
-private fun CategoryHeader(category: Category, beginner: Boolean, collapsed: Boolean, count: Int, onToggle: () -> Unit) {
+private fun CategoryHeader(category: Category, collapsed: Boolean, count: Int, onToggle: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -267,7 +241,7 @@ private fun CategoryHeader(category: Category, beginner: Boolean, collapsed: Boo
         Box(Modifier.size(8.dp).clip(CircleShape).background(Color(category.color)))
         Spacer(Modifier.width(9.dp))
         Text(
-            if (beginner) Friendly.categoryName(category.id) else category.name,
+            category.name,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = P.text,
@@ -298,7 +272,6 @@ private fun CategoryHeader(category: Category, beginner: Boolean, collapsed: Boo
 private fun PaletteItem(
     def: BlockDef,
     color: Long,
-    beginner: Boolean,
     drag: PaletteDragState?,
     longPress: Boolean,
     onDrop: (String, DropTarget) -> Unit,
@@ -332,11 +305,6 @@ private fun PaletteItem(
             )
             if (def.slots.isNotEmpty()) {
                 Text("容器积木", fontSize = 10.5.sp, color = c.copy(alpha = 0.9f))
-            } else if (beginner) {
-                val hint = Friendly.describe(def.type)
-                if (hint.isNotEmpty()) {
-                    Text(hint, fontSize = 10.5.sp, color = P.textDim, maxLines = 2, lineHeight = 14.sp)
-                }
             }
         }
     }

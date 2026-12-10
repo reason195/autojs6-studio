@@ -222,6 +222,11 @@ jobs:
       - name: Legacy web tests (electron smoke)
         run: node legacy-web/tests/electron-smoke.mjs
 
+      # 仓库自检：不需要 JDK，几秒跑完。挡住的是"慢性变脏"——颜色写死、单文件无上限增长、
+      # 注释占位符、README 与代码对不上的测试数、函数体里现编正则。
+      - name: Repo audit (no JDK needed)
+        run: python3 tools/audit.py
+
       - name: Unit tests
         run: ./gradlew :shared:jvmTest --console=plain
 
