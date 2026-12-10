@@ -482,7 +482,7 @@ class StudioState(
         internal set
     var bridgeToken by mutableStateOf("")
         internal set
-    var rememberToken by mutableStateOf(false)
+    var rememberToken by mutableStateOf(true)
 
     var issues by mutableStateOf<List<Issue>>(emptyList())
         internal set
@@ -569,8 +569,8 @@ class StudioState(
             proxyPinConn = "idle"
             return
         }
+        // 心跳只做连通性轻量探测，不再每周期 configure（连接/测试路径已配置好客户端）。
         runCatching {
-            proxyPin.configure(url, proxyPinToken, allowLocal = true)
             proxyPin.listTools(timeoutMs = 8_000)
         }.onSuccess {
             proxyPinConn = "ok"

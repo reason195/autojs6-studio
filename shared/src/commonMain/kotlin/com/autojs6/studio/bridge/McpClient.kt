@@ -171,7 +171,7 @@ class McpClient(
         }
     }
 
-    fun authMap(): Map<String, String> = authByUrl
+    fun authMap(): Map<String, String> = authByUrl.toMap()
 
     fun setAuthMap(map: Map<String, String>) {
         // Keys may come from storage written by an older build (with a trailing slash); fold
@@ -1424,100 +1424,6 @@ class SseAccumulator(initialCapacity: Int = 8 * 1024) {
         const val MAX_BYTES = 8 * 1024 * 1024
         private const val LF: Byte = 10
         private const val CR: Byte = 13
-    }
-}
-
-/**
- * SSE framing helpers, kept separate so they can be unit-tested without a socket.
- *
- * Measured against AutoJs6 6.8.0: the whole reply arrives in one chunk that begins with a `:`
- * comment frame, e.g. `":\\n\\nid: 8\\nevent: message\\ndata: {…}`.
- * Any parser that stops at the first blank line finds nothing.
- */
-object SseFrames {
-
-    /** Line separator inside an SSE block. */
-    private const val LF = '\n'
-
-    /** Returns the first complete JSON payload carried by `data:` lines, or null. */
-    fun extractPayload(text: String): String? {
-        if (text.isBlank()) return null
-        val data = StringBuilder()
-        for (rawLine in text.split(LF)) {
-            val line = rawLine.trimEnd('\r')
-            when {
-                line.startsWith("data:") -> {
-                    if (data.isNotEmpty()) data.append(LF) // L5: multi-line data: joined by newline
-                    data.append(line.removePrefix("data:").trim())
-                }
-                // A blank line closes a frame; comments (`:`) and other fields are skipped.
-                line.isEmpty() && data.isNotEmpty() -> {
-                    val candidate = data.toString()
-                    if (isBalanced(candidate)) return candidate
-                    data.clear()
-                }
-            }
-        }
-        // The stream may end mid-frame; still accept what was collected.
-        val tail = data.toString()
-        return if (tail.isNotEmpty() && isBalanced(tail)) tail else null
-    }
-
-    /**
-     * Returns the first complete frame that is a JSON-RPC *answer* (has `result` or `error`),
-     * skipping notification frames (no id / no result) and server requests. Notification frames
-     * are a valid SSE signal and must not be mistaken for a tool result.
-     */
-    fun extractAnswer(text: String): String? {
-        if (text.isBlank()) return null
-        val data = StringBuilder()
-        fun check(candidate: String): String? {
-            if (!isBalanced(candidate)) return null
-            val obj = runCatching { Json.parseToJsonElement(candidate) as? JsonObject }.getOrNull()
-                ?: return null
-            // A JSON-RPC answer always carries result or error; notifications / server requests don't.
-            return if (obj.containsKey("result") || obj.containsKey("error")) candidate else null
-        }
-        for (rawLine in text.split(LF)) {
-            val line = rawLine.trimEnd('\r')
-            when {
-                line.startsWith("data:") -> {
-                    if (data.isNotEmpty()) data.append(LF)
-                    data.append(line.removePrefix("data:").trim())
-                }
-                line.isEmpty() && data.isNotEmpty() -> {
-                    check(data.toString())?.let { return it }
-                    data.clear()
-                }
-            }
-        }
-        val tail = data.toString()
-        if (tail.isNotEmpty()) check(tail)?.let { return it }
-        // Nothing that looks like a result yet (only notifications so far) — keep reading.
-        return null
-    }
-
-    /** True when [text] is one complete JSON object (brace depth returns to zero outside strings). */
-    fun isBalanced(text: String): Boolean {
-        val t = text.trim()
-        if (!t.startsWith("{")) return false
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for (ch in t) {
-            when {
-                escaped -> escaped = false
-                ch == '\\' && inString -> escaped = true
-                ch == '"' -> inString = !inString
-                inString -> Unit
-                ch == '{' -> depth++
-                ch == '}' -> {
-                    depth--
-                    if (depth == 0) return true
-                }
-            }
-        }
-        return false
     }
 }
 

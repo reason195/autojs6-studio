@@ -30,7 +30,7 @@ Windows / macOS / Linux 桌面端用 Compose Desktop，Android 用 Jetpack Compo
 ./gradlew :androidApp:assembleDebug
 # 产物：androidApp/build/outputs/apk/debug/androidApp-debug.apk
 
-# 核心逻辑单测（约 364 项）
+# 核心逻辑单测（约 370 项）
 ./gradlew :shared:jvmTest
 
 # 仓库自检（不需要 JDK：颜色写死、单文件超预算、注释占位符、文档漂移、函数体里现编正则）
@@ -183,7 +183,7 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
    `ui_explain_selector` 的首个失败条件）；命中多个时从命中节点反推候选并给一键修好。
 8. **录制（F9）**：把监听脚本推到手机，在手机上操作，回 IDE「读取并生成」把点击/滑动/按键转成积木。
    也支持「导出脚本」离线录制 + 「导入文件」。
-9. **多设备**：常用设备地址写进项目，下拉直接切换；令牌只存本机（默认记住在本机私有存储，可关闭「记住令牌」改为只留内存）。**源码与仓库里没有任何令牌**：想要开箱即用，把令牌写进本机 `~/.a6studio/tokens.presets.local.json`（格式见下），文件不会入库。
+9. **多设备**：常用设备地址写进项目，下拉直接切换；令牌只存本机（默认记住在本机私有存储，可关闭「记住令牌」改为只留内存）。本机存储是明文 JSON，依赖应用私有目录与系统文件权限隔离；不要同步、分享或提交 `~/.a6studio/`。**源码与仓库里没有任何令牌**：想要开箱即用，把令牌写进本机 `~/.a6studio/tokens.presets.local.json`（格式见下），文件不会入库。
 
 ## 快捷键
 

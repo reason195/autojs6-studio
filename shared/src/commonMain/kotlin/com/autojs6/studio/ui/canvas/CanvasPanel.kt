@@ -76,7 +76,6 @@ import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.Scope
 import com.autojs6.studio.picker.PickKind
 import com.autojs6.studio.store.ProjectRepo
-import com.autojs6.studio.ui.EmptyCanvasGuide
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.EmptyHint

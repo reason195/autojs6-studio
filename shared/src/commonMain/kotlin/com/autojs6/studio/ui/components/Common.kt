@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -304,14 +303,13 @@ fun SectionTabs(
             val count = badges[id] ?: 0
             Surface(
                 modifier = (if (fill && !scrollable) Modifier.weight(1f) else Modifier)
-                    // 页签原本只靠颜色/字重区分选中，读屏只知道「可点」。补 Tab 语义 + 选中态 +
-                    // 错误角标数量，读屏才会念「运行，当前」「诊断，3 条问题」。
+                    // 页签原本只靠颜色/字重区分选中，读屏只知道「可点」。补 Tab 语义 + 选中态；
+                    // 标签与角标数字由子 Text 合并朗读一次（不再重复设 contentDescription，否则读两遍）。
                     .semantics(mergeDescendants = true) {
                         role = Role.Tab
                         // `this.` 不能省：函数参数也叫 selected（String），裸写会被解析成
                         // 给那个 val 赋值 → 编译不过。
                         this.selected = active
-                        contentDescription = if (count > 0) "$label，$count 条问题" else label
                     }
                     .height(30.dp),
                 shape = RoundedCornerShape(7.dp),

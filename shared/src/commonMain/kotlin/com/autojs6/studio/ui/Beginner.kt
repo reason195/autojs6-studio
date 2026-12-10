@@ -392,69 +392,6 @@ private fun TemplateCard(
 }
 
 /**
- * Shown in place of an empty canvas: three concrete next actions, no jargon. Takes callbacks
- * rather than the whole state so it stays usable from any screen.
- */
-@Composable
-fun EmptyCanvasGuide(
-    onTemplates: () -> Unit,
-    onShowPalette: () -> Unit,
-    onShowGuide: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier.padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(20.dp))
-        Text("还没有任何积木", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-        Spacer(Modifier.height(6.dp))
-        Text("从这里开始，任选一种：", fontSize = 12.sp, color = Palette.textDim)
-        Spacer(Modifier.height(18.dp))
-
-        NextStepCard("① 用现成模板（最快）", "已经写好的脚本骨架，载入后按真机页面微调文字即可运行") {
-            onTemplates()
-        }
-        Spacer(Modifier.height(10.dp))
-        NextStepCard("② 点积木加动作", "一个积木 = 一个动作，比如「点按钮」「等一会儿」「上下滑」（手机在下方、宽屏在左侧）") {
-            onShowPalette()
-        }
-        Spacer(Modifier.height(10.dp))
-        NextStepCard("③ 重看上手指南", "用图文讲清楚每一步点哪里") {
-            onShowGuide()
-        }
-    }
-}
-
-@Composable
-private fun NextStepCard(title: String, hint: String, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = Palette.card,
-        border = BorderStroke(1.dp, Palette.borderSoft),
-        shadowElevation = 1.dp
-    ) {
-        Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                Spacer(Modifier.height(3.dp))
-                Text(hint, fontSize = 11.5.sp, color = Palette.textDim, lineHeight = 17.sp)
-            }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = Palette.accent,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-/**
  * 快速开始首页：清爽直观的三条入口，去掉花哨厚重视觉。
  */
 @Composable

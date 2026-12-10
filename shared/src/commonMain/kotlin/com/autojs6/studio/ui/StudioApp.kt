@@ -71,7 +71,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -357,19 +356,6 @@ private fun DragGhost(state: StudioState) {
             color = if (ok) Palette.onAccent else Palette.text,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
-    }
-}
-
-@Composable
-private fun BrandMark() {
-    Box(
-        Modifier
-            .size(30.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Palette.accent),
-        contentAlignment = Alignment.Center
-    ) {
-        Text("A6", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Palette.onAccent)
     }
 }
 
@@ -885,12 +871,11 @@ private fun BottomNavItem(
         modifier
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            // 图标原本带 contentDescription = label、下面又有一个 Text(label)，读屏会读两遍
-            // 「画布 画布」，而且听不出哪个是当前页。合并成一个 Tab 节点：只说一次，并带上选中态。
+            // 图标 contentDescription 已置空、下方有 Text(label)：合并成一个 Tab 节点后由子文本朗读一次。
+            // 不要再在父节点设 contentDescription = label，否则 TalkBack 会念两遍「画布 画布」。
             .semantics(mergeDescendants = true) {
                 role = Role.Tab
                 this.selected = selected
-                contentDescription = label
             }
             .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

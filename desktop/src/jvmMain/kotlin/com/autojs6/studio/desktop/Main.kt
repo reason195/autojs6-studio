@@ -243,8 +243,8 @@ private fun runScreenshot(path: String) {
         state.dispose()
     }
 }
-
-
+// ---- 截图模式专用脚手架：仅由 runScreenshot 调用；正常 main 不经过这些函数。 ----
+// 反射与合成截图只用于无窗口 UI 回归，不是桌面运行时的业务路径。
 
 /** 反射写 internal 属性：Kotlin 会给 internal setter 加模块后缀（如 `setStepScreenWidth$shared`）。 */
 private fun setInternal(target: Any, name: String, value: Any?) {
