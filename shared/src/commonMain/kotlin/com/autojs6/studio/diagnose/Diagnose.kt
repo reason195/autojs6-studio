@@ -8,6 +8,7 @@ import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.TreeOps
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.picker.NodeSelectorEngine
+import com.autojs6.studio.runtime.RunLogMarkers
 import com.autojs6.studio.runtime.RunResult
 
 enum class Level { ERROR, WARN, INFO }
@@ -102,6 +103,10 @@ object Diagnose {
     /** Params pasted into a function signature as a comma-separated identifier list. */
     val identifierListParams: Map<String, List<String>> = mapOf("funcDef" to listOf("args"))
 
+    /** 坐标积木的 (x, y) 参数对，见 Catalog 的 coordClick / swipe / kitSwipe。 */
+    private val coordParams = listOf("x1" to "y1", "x2" to "y2")
+        .let { ends -> mapOf("coordClick" to listOf("x" to "y"), "swipe" to ends, "kitSwipe" to ends) }
+
     private data class Item(val b: Block, val scope: String, val index: Int, val ancestors: List<Block>)
 
     private fun collect(project: Project): List<Item> {
@@ -145,6 +150,11 @@ object Diagnose {
             )
         }
 
+
+        /** 与 AutoJs6 内置名字同名（生成的 `text(…)` 会调到用户的值上）；这类积木生成时会被跳过。 */
+        fun warnShadow(ident: String, kind: String, item: Item? = null) =
+            AutoJs6Globals.reservedKind(ident)?.let { add(AutoJs6Globals.levelFor(ident), "$kind $ident $it", AutoJs6Globals.hintFor(ident), item, ruleId = "shadow_builtin") }
+
         if (project.root.children["body"].isNullOrEmpty()) {
             add(
                 Level.INFO,
@@ -155,9 +165,15 @@ object Diagnose {
             )
         }
 
-        val hasAutoWait = items.any { it.b.type == "autoWait" }
         val firstUi = items.firstOrNull { it.b.type in uiTypes }
         val scopeHasFunc = firstUi != null && items.any { it.scope == firstUi.scope && it.b.type == "funcDef" }
+        // 等待只有写在顶层、且排在第一个 UI 操作之前才算数：嵌在 if 里可能不执行，排在后面等于没等，
+        // 写在别的模块里也管不到这里。模块由主程序调用，所以主程序顶层的等待同样覆盖模块里的 UI 操作。
+        val uiTop = firstUi?.let { u -> u.ancestors.firstOrNull()?.let { a -> items.first { it.b === a }.index } ?: u.index }
+        val hasAutoWait = firstUi != null && items.any { w ->
+            w.b.type == "autoWait" && w.ancestors.isEmpty() &&
+                (if (w.scope == firstUi.scope) w.index < uiTop!! else w.scope == "主程序")
+        }
         if (firstUi != null && !hasAutoWait && !scopeHasFunc) {
             add(
                 Level.WARN,
@@ -186,6 +202,26 @@ object Diagnose {
                 if (!isJsIdentifierList(v)) {
                     add(Level.ERROR, "参数列表不合法：$v",
                         "用英文逗号分隔的变量名，如 a, b；不合法的项生成代码时会被丢弃", it)
+                }
+            }
+        }
+
+        // 坐标积木：负数一定落在屏幕外（ERROR）；连着真机、知道分辨率时，横竖屏都放不下的给 WARN。
+        // 参数写成表达式（如 device.width / 2）时无法静态判断，跳过。
+        val sw = deviceInfo?.screenWidth ?: 0
+        val sh = deviceInfo?.screenHeight ?: 0
+        fun fits(x: Double, y: Double, w: Int, h: Int) = x < w && y < h
+        items.forEach { it ->
+            coordParams[it.b.type]?.forEach { (kx, ky) ->
+                val x = it.b.params[kx]?.asNumber(Double.NaN) ?: Double.NaN
+                val y = it.b.params[ky]?.asNumber(Double.NaN) ?: Double.NaN
+                val pt = "($kx, $ky) = (${if (x.isNaN()) "?" else x.toLong()}, ${if (y.isNaN()) "?" else y.toLong()})"
+                if (x < 0 || y < 0) {
+                    add(Level.ERROR, "坐标为负数 $pt", "屏幕坐标从左上角 (0, 0) 起算，负数会点到屏幕外", it,
+                        ruleId = "coord_negative", plainReason = "坐标是负数，手指会落在屏幕外面，这一步不会生效。")
+                } else if (sw > 0 && sh > 0 && !x.isNaN() && !y.isNaN() && !fits(x, y, sw, sh) && !fits(x, y, sh, sw)) {
+                    add(Level.WARN, "坐标超出屏幕 $pt", "当前设备分辨率 ${sw}x$sh（坐标最大到宽高减 1），请改小或改用控件定位", it,
+                        ruleId = "coord_off_screen", plainReason = "坐标比这台手机的屏幕还大，点不到任何东西。")
                 }
             }
         }
@@ -336,8 +372,7 @@ object Diagnose {
                     if (rawCode.isNotBlank()) {
                         val stripped = stripJsCommentsAndStrings(rawCode)
                         // 6.8.0+ Rhino 严格对齐 ECMAScript 规范：const 变量重新赋值将直接抛出 TypeError
-                        val constNames = Regex("""(?:^|[;{(\s])const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=""")
-                            .findAll(stripped).map { it.groupValues[1] }.toSet()
+                        val constNames = constDeclRe.findAll(stripped).map { it.groupValues[1] }.toSet()
                         constNames.forEach { cname ->
                             val esc = Regex.escape(cname)
                             // 排除 `==`、`===` 与箭头函数 `=>`，覆盖 `=`、复合赋值及前后置 `++`/`--`
@@ -357,23 +392,9 @@ object Diagnose {
                                 )
                             }
                         }
-                        if (pluginStatusMap.isNotEmpty()) {
-                            val ocrMissing = pluginStatusMap["ocr"]?.available == false
-                            if (ocrMissing && Regex("""\bocr\.""").containsMatchIn(stripped)) {
-                                add(Level.WARN, "脚本调用了 ocr，但真机未安装 OCR 插件", "请在手机 AutoJs6 → 插件中心安装 OCR 插件", it)
-                            }
-                            val cvMissing = pluginStatusMap["opencv"]?.available == false
-                            if (cvMissing && Regex("""images\.(findImage|findColor|findMultiColors|matchTemplate)""").containsMatchIn(stripped)) {
-                                add(Level.WARN, "脚本调用了找图/找色，但真机未安装 OpenCV 插件", "请在手机 AutoJs6 → 插件中心安装 OpenCV 插件", it)
-                            }
-                            val barcodeMissing = pluginStatusMap["barcode"]?.available == false
-                            if (barcodeMissing && Regex("""\bbarcode\.""").containsMatchIn(stripped)) {
-                                add(Level.WARN, "脚本调用了条码识别，但真机未安装 Barcode 插件", "请在手机 AutoJs6 → 插件中心安装 ML Kit Barcode 插件", it)
-                            }
-                            val yoloMissing = isYoloPluginMissing(pluginStatusMap)
-                            if (yoloMissing && Regex("""\byolo\.(load|detect)\b""").containsMatchIn(stripped)) {
-                                add(Level.WARN, "脚本调用了 yolo.load，但真机未启用 YOLO NCNN 插件", "请在手机 AutoJs6 → 插件中心安装并启用 YOLO NCNN 插件", it)
-                            }
+                        if (pluginStatusMap.isNotEmpty()) rawJsPluginCalls.forEach { (key, re, title, hint) ->
+                            val missing = if (key == "yolo") isYoloPluginMissing(pluginStatusMap) else pluginStatusMap[key]?.available == false
+                            if (missing && re.containsMatchIn(stripped)) add(Level.WARN, title, hint, it)
                         }
                     }
                 }
@@ -422,30 +443,28 @@ object Diagnose {
                 }
             }
 
-            if (b.type.startsWith("kit") && b.type != "kitBoot" && items.none { x -> x.b.type == "kitBoot" }) {
-                add(
-                    Level.ERROR,
-                    "缺少「初始化护栏运行时」",
-                    "使用护栏积木前，需在脚本开头添加「初始化护栏运行时 (kitBoot)」以创建 \$kit 实例",
-                    it,
-                    ruleId = "missing_kit_boot",
-                    plainReason = "后面用到了护栏积木，但开头还没启动护栏环境，跑起来一定会报错。",
-                    quickFix = QuickFix(QuickFixKind.PREPEND_KIT_BOOT, "开头补上护栏初始化")
-                )
-            }
-
-            // N-L9：Kit 和 $kit 是运行时保留名，用户不能用这些名字定义变量/函数
-            val reservedKitNames = setOf("Kit", "\$kit")
+            // N-L9：Kit / $kit / AutoJs6 全局 API 都是运行时保留名，用户不能拿来定义变量/函数
             identifierParams[b.type].orEmpty().forEach { key ->
-                val ident = s(key).trim()
-                if (ident in reservedKitNames) {
-                    val label = if (b.type == "funcDef") "函数名" else "变量名"
-                    add(Level.ERROR, "$label $ident 是护栏运行时保留名", "Kit 和 \$kit 由 kitBoot 创建，请使用其他名称", it)
-                }
+                warnShadow(s(key).trim(), if (b.type == "funcDef") "函数名" else "变量名", it)
             }
 
             if (b.type in containerTypes && b.children.values.all { it.isEmpty() }) {
                 add(Level.WARN, "容器积木是空的", "容器内没有子积木，执行时会空跑或仅做条件等待", it)
+            }
+        }
+
+        // 缺 kitBoot 是工程级问题：放在逐块循环里，每个护栏积木都会各报一条，而且每块都要 O(n) 扫一遍 items。
+        if (items.none { x -> x.b.type == "kitBoot" }) {
+            items.firstOrNull { x -> x.b.type.startsWith("kit") && x.b.type != "kitBoot" }?.let { first ->
+                add(
+                    Level.ERROR,
+                    "缺少「初始化护栏运行时」",
+                    "使用护栏积木前，需在脚本开头添加「初始化护栏运行时 (kitBoot)」以创建 \$kit 实例",
+                    first,
+                    ruleId = "missing_kit_boot",
+                    plainReason = "后面用到了护栏积木，但开头还没启动护栏环境，跑起来一定会报错。",
+                    quickFix = QuickFix(QuickFixKind.PREPEND_KIT_BOOT, "开头补上护栏初始化")
+                )
             }
         }
 
@@ -565,7 +584,7 @@ object Diagnose {
             }
             if (m.args.isNotBlank() && !isJsIdentifierList(m.args)) {
                 add(Level.ERROR, "模块「$name」参数列表不合法：${m.args}", "参数应为逗号分隔的合法 JS 变量名，例如 title, count")
-            }
+            } else m.args.split(',').forEach { a -> warnShadow(a.trim(), "模块「$name」参数") }
             if (m.children["body"].isNullOrEmpty()) add(Level.INFO, "模块「$name」是空的", "空模块可以占位，但调用它什么也不做")
         }
 
@@ -587,27 +606,41 @@ object Diagnose {
         if (run.status == "timeout") {
             issues += Issue(Level.ERROR, "真机运行超时被停止", run.error ?: "脚本可能卡在等待或死循环里", "运行日志")
         }
+        // 只认运行时自己写出的固定标记（见 RunLogMarkers），用户脚本里 log 的普通文字不算。
         val logs = run.logs
-        fun count(pattern: Regex) = logs.count { pattern.containsMatchIn(it.msg) }
+        fun count(vararg markers: String) = logs.count { e -> markers.any { e.msg.contains(it) } }
 
-        count(Regex("等待控件超时|waitFor.*超时|timeout", RegexOption.IGNORE_CASE)).let { miss ->
+        count(RunLogMarkers.WAIT_TIMEOUT).let { miss ->
             if (miss > 0) issues += Issue(Level.WARN, "有 $miss 次控件等待超时", "请检查目标控件文本/desc/id 是否变化，或是否需要先进入对应活动页/延长超时", "运行日志")
         }
-        count(Regex("循环保护触发")).let { guard ->
+        count(RunLogMarkers.LOOP_GUARD).let { guard ->
             if (guard > 0) issues += Issue(Level.ERROR, "循环保护触发 $guard 次", "循环条件可能永远为真，或没在成功分支里更新条件", "运行日志")
         }
-        count(Regex("无障碍服务|AccessibilityService", RegexOption.IGNORE_CASE)).let { acc ->
+        // 无障碍异常由 AutoJs6 自己抛错报告：只看 error 级别，「等待无障碍服务就绪」之类的提示不算
+        logs.count { it.level == "error" && accessibilityErrorRe.containsMatchIn(it.msg) }.let { acc ->
             if (acc > 0) issues += Issue(Level.ERROR, "无障碍服务异常（$acc 次）", "请到「真机」页检测并重新开启 AutoJs6 无障碍服务", "运行日志")
         }
-        count(Regex("安全验证|触发风控|guardRisk|滑动验证")).let { risk ->
+        count(RunLogMarkers.RISK_HIT).let { risk ->
             if (risk > 0) issues += Issue(Level.WARN, "触发安全验证或风控停手（$risk 次）", "护栏已自动暂停等待人工处理，请勿强行重试", "运行日志")
         }
-        count(Regex("危险落地页|guardRisky|结算|支付页")).let { risky ->
+        count(RunLogMarkers.RISKY_BACK, RunLogMarkers.RISKY_STUCK).let { risky ->
             if (risky > 0) issues += Issue(Level.WARN, "拦截危险落地页并回退（$risky 次）", "请检查点击目标选择器是否过宽误点到商品/结算入口", "运行日志")
         }
         return issues
     }
 
+    private val constDeclRe = Regex("""(?:^|[;{(\s])const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=""")
+    private val compassStrayGtRe = Regex(">([pk])")
+
+    /** rawJs 调用了真机没装的插件 API 时提示；yolo 是否可用另按 [isYoloPluginMissing] 判断。 */
+    private data class PluginCall(val key: String, val re: Regex, val title: String, val hint: String)
+    private val rawJsPluginCalls = listOf(
+        PluginCall("ocr", Regex("""\bocr\."""), "脚本调用了 ocr，但真机未安装 OCR 插件", "请在手机 AutoJs6 → 插件中心安装 OCR 插件"),
+        PluginCall("opencv", Regex("""images\.(findImage|findColor|findMultiColors|matchTemplate)"""), "脚本调用了找图/找色，但真机未安装 OpenCV 插件", "请在手机 AutoJs6 → 插件中心安装 OpenCV 插件"),
+        PluginCall("barcode", Regex("""\bbarcode\."""), "脚本调用了条码识别，但真机未安装 Barcode 插件", "请在手机 AutoJs6 → 插件中心安装 ML Kit Barcode 插件"),
+        PluginCall("yolo", Regex("""\byolo\.(load|detect)\b"""), "脚本调用了 yolo.load，但真机未启用 YOLO NCNN 插件", "请在手机 AutoJs6 → 插件中心安装并启用 YOLO NCNN 插件")
+    )
+    private val accessibilityErrorRe = Regex("无障碍服务|AccessibilityService|accessibility", RegexOption.IGNORE_CASE)
     private val loopTypesWithSleepCheck = setOf("forRange", "forOf", "whileGuard")
     private val waitLikeTypes = setOf(
         "sleep", "waitText", "kitWaitFor", "kitWaitCountdown", "flowWhenPresent", "flowRepeatUntil"
@@ -641,8 +674,10 @@ object Diagnose {
         val next = when (fix.kind) {
             QuickFixKind.PREPEND_AUTO_WAIT -> {
                 val mainBody = project.root.children["body"].orEmpty()
-                if (mainBody.any { it.type == "autoWait" }) return null
-                updateMainBody(project, listOf(newBlock("autoWait")) + mainBody)
+                if (mainBody.firstOrNull()?.type == "autoWait") return null
+                // 顶层已有一块但排在 UI 操作之后：挪到最前面（保留原参数），不再叠一块新的
+                val existing = mainBody.firstOrNull { it.type == "autoWait" } ?: newBlock("autoWait")
+                updateMainBody(project, listOf(existing) + mainBody.filter { it !== existing })
             }
             QuickFixKind.PREPEND_KIT_BOOT -> {
                 val mainBody = project.root.children["body"].orEmpty()
@@ -758,7 +793,7 @@ object Diagnose {
                 updateBlockById(project, id) { b ->
                     val raw = b.params["compass"]?.asText().orEmpty().trim()
                     if (NodeSelectorEngine.isValidCompass(raw)) return@updateBlockById b
-                    val repaired = raw.replace(Regex(">([pk])"), "$1")
+                    val repaired = raw.replace(compassStrayGtRe, "$1")
                     val finalCompass = if (NodeSelectorEngine.isValidCompass(repaired)) repaired else ""
                     b.copy(params = b.params + ("compass" to ParamValue.Text(finalCompass)))
                 }
@@ -885,50 +920,6 @@ object Diagnose {
         return matched.isEmpty() || matched.none { it.available }
     }
 
-    /**
-     * 剥离 JS 行注释、块注释与单/双/反引号字符串内容（保留换行符），
-     * 避免对注释和字符串内的 `const` 或 `ocr.`/`yolo.` 产生误报。
-     */
-    internal fun stripJsCommentsAndStrings(code: String): String {
-        val sb = StringBuilder(code.length)
-        var i = 0
-        val n = code.length
-        while (i < n) {
-            val ch = code[i]
-            val next = if (i + 1 < n) code[i + 1] else '\u0000'
-            when {
-                ch == '/' && next == '/' -> {
-                    i += 2
-                    while (i < n && code[i] != '\n') i++
-                }
-                ch == '/' && next == '*' -> {
-                    i += 2
-                    while (i + 1 < n && !(code[i] == '*' && code[i + 1] == '/')) {
-                        if (code[i] == '\n') sb.append('\n')
-                        i++
-                    }
-                    i = (i + 2).coerceAtMost(n)
-                }
-                ch == '"' || ch == '\'' || ch == '`' -> {
-                    val q = ch
-                    sb.append(' ')
-                    i++
-                    while (i < n && code[i] != q) {
-                        if (code[i] == '\\' && i + 1 < n) {
-                            i += 2
-                        } else {
-                            if (code[i] == '\n') sb.append('\n')
-                            i++
-                        }
-                    }
-                    if (i < n) i++
-                }
-                else -> {
-                    sb.append(ch)
-                    i++
-                }
-            }
-        }
-        return sb.toString()
-    }
+    /** 剥离 JS 的注释、字符串和正则字面量，实现见 [JsSourceMask]。 */
+    internal fun stripJsCommentsAndStrings(code: String): String = JsSourceMask.strip(code)
 }

@@ -3,6 +3,7 @@ package com.autojs6.studio.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.autojs6.studio.catalog.CodeGen
+import com.autojs6.studio.config.StudioAppIds
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Project
@@ -42,7 +43,7 @@ import kotlinx.serialization.json.put
             withContext(Dispatchers.Default) { bridge.currentWindow() }
         }.getOrNull() ?: return
         val pkg = win.packageName.trim()
-        if (pkg.isBlank() || pkg == "com.autojs6.studio" || pkg.startsWith("com.android.systemui")) return
+        if (pkg.isBlank() || StudioAppIds.isStudio(pkg) || pkg.startsWith("com.android.systemui")) return
         val apps = runSuspendCatching {
             withContext(Dispatchers.Default) { bridge.listApps() }
         }.getOrDefault(emptyList())
@@ -54,7 +55,6 @@ import kotlinx.serialization.json.put
     fun StudioState.stepperRecognize() {
         if (stepBusy) return
         launchStepper {
-            stepBusy = true
             stepperRecognizeInternal()
         }
     }
@@ -80,7 +80,7 @@ import kotlinx.serialization.json.put
             applyBridgeConfig()
             val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
             val pkg = win.packageName
-            if (pkg.isBlank() || pkg == "com.autojs6.studio") {
+            if (pkg.isBlank() || StudioAppIds.isStudio(pkg)) {
                 stepStatus = "没读到目标窗口：请把手机切到要自动化的 App，保持亮屏，再点识别。"
                 return false
             }
@@ -191,7 +191,6 @@ import kotlinx.serialization.json.put
         }
         if (stepBusy) return
         launchStepper {
-            stepBusy = true
             val prevCandidates = stepCandidates
             stepWaitInProgress = false
             stepWaitAttempt = 0
@@ -337,7 +336,6 @@ import kotlinx.serialization.json.put
             return
         }
         launchStepper {
-            stepBusy = true
             stepWaitInProgress = true
             stepWaitAttempt = 0
             stepWaitNeedsRetry = false
@@ -796,7 +794,6 @@ import kotlinx.serialization.json.put
     fun StudioState.stepperRefreshBoundsShot() {
         if (stepBusy) return
         launchStepper {
-            stepBusy = true
             stepStatus = "正在刷新布局范围与截屏…"
             try {
                 applyBridgeConfig()
@@ -809,7 +806,7 @@ import kotlinx.serialization.json.put
                 val fg = runSuspendCatching {
                     withContext(Dispatchers.Default) { bridge.currentWindow() }.packageName.trim()
                 }.getOrNull().orEmpty()
-                if (fg.isNotBlank() && fg != "com.autojs6.studio" && !fg.startsWith("com.android.systemui")) {
+                if (fg.isNotBlank() && !StudioAppIds.isStudio(fg) && !fg.startsWith("com.android.systemui")) {
                     if (stepTargetPkg.isNotBlank() && fg != stepTargetPkg) {
                         if (stepTargetMismatchPkg != fg) {
                             val apps = runSuspendCatching { bridge.listApps() }.getOrDefault(emptyList())
@@ -938,7 +935,6 @@ import kotlinx.serialization.json.put
         val x = node.centerX
         val y = node.centerY
         launchStepper {
-            stepBusy = true
             stepStatus = "正在按坐标点击 (${x}, ${y})…"
             try {
                 applyBridgeConfig()
@@ -1332,7 +1328,7 @@ fun StudioState.stepperImportFromLocalScript() {
         if (fileName.endsWith(".json", ignoreCase = true)) {
             val parsed = try {
                 com.autojs6.studio.importer.FlowIrImporter.tryImport(content, name)?.project
-                    ?: lenientJson.decodeFromString(Project.serializer(), content)
+                    ?: com.autojs6.studio.model.LenientProject.strictOrLenientProject(content) ?: error("不是可识别的工程文件")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1472,7 +1468,7 @@ internal fun expandStepEntriesWithGuard(entries: List<StepEntry>): List<Block> {
 internal fun buildControlSwitchAppStep(title: String, packageName: String = ""): TemplateStep {
     val id = Ids.nextWith("step")
     val pkg = packageName.trim()
-    val blocks = if (pkg.isNotBlank() && pkg != "com.autojs6.studio") {
+    val blocks = if (pkg.isNotBlank() && !StudioAppIds.isStudio(pkg)) {
         listOf(
             newBlock(
                 "launchPackage",
@@ -1511,8 +1507,8 @@ fun StudioState.stepperQuickPressKey(
     recordToScript: Boolean = true
 ) {
     if (quickControlBusy) return
+    quickControlBusy = true
     scope.launch {
-        quickControlBusy = true
         quickControlStatus = "正在执行：$label…"
         stepStatus = "真机控制：$label…"
         try {
@@ -1532,7 +1528,7 @@ fun StudioState.stepperQuickPressKey(
             if (win != null) {
                 quickControlForeground = listOf(win.packageName, win.activityName)
                     .filter { it.isNotBlank() }.joinToString("\n")
-                if (stepTargetPkg.isBlank() && win.packageName.isNotBlank() && win.packageName != "com.autojs6.studio") {
+                if (stepTargetPkg.isBlank() && win.packageName.isNotBlank() && !StudioAppIds.isStudio(win.packageName)) {
                     stepTargetPkg = win.packageName
                 }
             }
@@ -1568,8 +1564,8 @@ fun StudioState.stepperQuickScroll(
     recordToScript: Boolean = true
 ) {
     if (quickControlBusy) return
+    quickControlBusy = true
     scope.launch {
-        quickControlBusy = true
         quickControlStatus = "正在执行：$label…"
         stepStatus = "真机控制：$label…"
         try {
@@ -1593,7 +1589,7 @@ fun StudioState.stepperQuickScroll(
             if (win != null) {
                 quickControlForeground = listOf(win.packageName, win.activityName)
                     .filter { it.isNotBlank() }.joinToString("\n")
-                if (stepTargetPkg.isBlank() && win.packageName.isNotBlank() && win.packageName != "com.autojs6.studio") {
+                if (stepTargetPkg.isBlank() && win.packageName.isNotBlank() && !StudioAppIds.isStudio(win.packageName)) {
                     stepTargetPkg = win.packageName
                 }
             }
@@ -1628,8 +1624,8 @@ fun StudioState.stepperPickQuickRecentTask(
     recordToScript: Boolean = true
 ) {
     if (quickControlBusy) return
+    quickControlBusy = true
     scope.launch {
-        quickControlBusy = true
         quickControlStatus = "正在切换到 $title…"
         stepStatus = "真机控制：切换到 $title…"
         try {
@@ -1643,7 +1639,7 @@ fun StudioState.stepperPickQuickRecentTask(
             if (win != null) {
                 quickControlForeground = listOf(win.packageName, win.activityName)
                     .filter { it.isNotBlank() }.joinToString("\n")
-                if (stepTargetPkg.isBlank() && pkg.isNotBlank() && pkg != "com.autojs6.studio") {
+                if (stepTargetPkg.isBlank() && pkg.isNotBlank() && !StudioAppIds.isStudio(pkg)) {
                     stepTargetPkg = pkg
                 }
             }

@@ -1,3 +1,5 @@
+import java.math.BigInteger
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -49,11 +51,24 @@ kotlin {
     }
 }
 
+/** 令牌的 SHA-256 摘要（小写十六进制）。空值保持空串，避免把「没设令牌」当成一个哈希。 */
+fun sha256Hex(value: String): String =
+    if (value.isEmpty()) "" else
+        BigInteger(1, MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)))
+            .toString(16).padStart(64, '0')
+
 // LiveMcpTest 靠环境变量连真机。Gradle 默认不把环境变量当输入，换一台手机（或换令牌）后
 // 任务仍是 UP-TO-DATE，跑的还是上一台的日志——实测踩过。声明成输入后每次都会真的重跑。
 tasks.withType<Test>().configureEach {
-    inputs.property("A6_MCP_URL", providers.environmentVariable("A6_MCP_URL").orElse(""))
-    inputs.property("A6_MCP_TOKEN", providers.environmentVariable("A6_MCP_TOKEN").orElse(""))
+    val mcpUrl = providers.environmentVariable("A6_MCP_URL").orElse("")
+    val mcpToken = providers.environmentVariable("A6_MCP_TOKEN").orElse("")
+    // URL 不是凭据（只是内网地址），保持明文输入：一眼能看出这次是为哪台设备重跑。
+    inputs.property("A6_MCP_URL", mcpUrl)
+    // 令牌是凭据：输入快照里只放 SHA-256。换令牌 → 摘要变 → 任务重跑（保留原语义）；
+    // 而 .gradle 任务历史与构建缓存里只有哈希，拿不到可用的明文令牌。
+    inputs.property("A6_MCP_TOKEN_SHA256", mcpToken.map { sha256Hex(it) })
+    // 令牌本身只经环境变量交给测试进程（LiveMcpTest 从 System.getenv 读取），不进 inputs 快照。
+    environment("A6_MCP_TOKEN", mcpToken.get())
 }
 
 android {

@@ -143,7 +143,11 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
                     }
                 }
             } else {
-                items(count = shownIssues.size) { i ->
+                items(
+                    count = shownIssues.size,
+                    // 过滤「只看可修复」时位置会整体前移：按内容给 key，避免卡片内部状态错位。
+                    key = { i -> val it = shownIssues[i]; "${it.ruleId}|${it.blockId}|${it.loc}|${it.title}" }
+                ) { i ->
                     val issue = shownIssues[i]
                     DiagIssueCard(
                         issue = issue,

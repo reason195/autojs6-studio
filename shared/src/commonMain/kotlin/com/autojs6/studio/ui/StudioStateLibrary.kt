@@ -20,13 +20,34 @@ fun StudioState.closeProjectLibrary() { LibraryUi.open = false }
 /** 顶栏「新建空项目」前把当前项目存进库里，避免它被下一个空项目直接覆盖掉。 */
 internal fun StudioState.stashCurrentToLibrary(): Boolean = library.stashCurrent()
 
-private fun StudioState.afterLibraryOp(err: String?, ok: String) {
-    if (err != null) toast(err) else { refreshAll(); toast(ok) }
+/** [projectChanged]：当前项目已被换掉（切换/新建成功）。复制只写库、删除只删库里的其他项目，都不算。 */
+private fun StudioState.afterLibraryOp(err: String?, ok: String, projectChanged: Boolean = false) {
+    if (err != null) toast(err) else { if (projectChanged) cancelProjectScopedWork(); refreshAll(); toast(ok) }
     LibraryUi.entries = library.list()
 }
 
-fun StudioState.switchProject(slot: String) { flushSave(); afterLibraryOp(library.switchTo(slot), "已切换项目") }
-fun StudioState.newLibraryProject(name: String = "") { flushSave(); afterLibraryOp(library.createNew(name), "已新建项目，原项目已存入项目库") }
+/**
+ * 停掉仍在为旧项目工作的 AI / 拾取任务，清掉绑定旧项目的待审内容。否则迟到的生成结果会写进新项目的
+ * aiWorkflowPlan，用户一点「写入画布」就落到了别的项目上；拾取器按 blockId 回填，也会写错项目。
+ */
+internal fun StudioState.cancelProjectScopedWork() {
+    if (aiAgentRunning || aiAgentJob != null) stopAiDeviceAgent()
+    aiWorkflowJob?.cancel()
+    aiWorkflowJob = null
+    aiWorkflowBusy = false
+    aiWorkflowStatus = ""
+    aiWorkflowPlan = null
+    aiLastFixErrorLog = ""
+    pendingAiWorkflowPreview = null
+    pendingAiWorkflowRequest = null
+    pendingAiAgentAction = null
+    pendingAiAgentCloudConfirm = null
+    aiAgentRepairLogs = emptyList()
+    closeOverlay()
+}
+
+fun StudioState.switchProject(slot: String) { flushSave(); afterLibraryOp(library.switchTo(slot), "已切换项目", projectChanged = true) }
+fun StudioState.newLibraryProject(name: String = "") { flushSave(); afterLibraryOp(library.createNew(name), "已新建项目，原项目已存入项目库", projectChanged = true) }
 fun StudioState.duplicateCurrentProject() { flushSave(); afterLibraryOp(library.duplicateCurrent(), "已复制为副本") }
 fun StudioState.deleteLibraryProject(slot: String) {
     flushSave()

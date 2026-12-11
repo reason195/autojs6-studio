@@ -9,11 +9,12 @@ import com.autojs6.studio.bridge.CallMcpGatewayOptions
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.McpServerId
 import com.autojs6.studio.bridge.ProxyPinFlow
+import com.autojs6.studio.config.StudioAppIds
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.model.Ids
-import com.autojs6.studio.runtime.LogEntry
+import com.autojs6.studio.runtime.appendCapped
 import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.TemplateStep
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +50,6 @@ import kotlinx.serialization.json.put
     internal fun StudioState.stepperLaunchAppAfterDiscard(pkg: String, label: String) {
         if (pkg.isBlank() || stepBusy) return
         launchStepper {
-            stepBusy = true
             stepStatus = "正在启动 $label…"
             try {
                 applyBridgeConfig()
@@ -78,8 +78,8 @@ import kotlinx.serialization.json.put
     /** 快捷控制：刷新当前前台窗口，仅读取包名与活动名，不抓取页面内容。 */
     fun StudioState.refreshQuickControlForeground() {
         if (quickControlBusy) return
+        quickControlBusy = true
         scope.launch {
-            quickControlBusy = true
             quickControlStatus = "正在读取当前前台应用…"
             try {
                 applyBridgeConfig()
@@ -100,8 +100,8 @@ import kotlinx.serialization.json.put
     /** 快捷控制条统一执行入口：系统键和滚动调用都完成后再刷新前台应用标识。 */
     private fun StudioState.runQuickControl(label: String, action: suspend () -> Unit) {
         if (quickControlBusy) return
+        quickControlBusy = true
         scope.launch {
-            quickControlBusy = true
             quickControlStatus = "正在执行：$label…"
             try {
                 applyBridgeConfig()
@@ -187,8 +187,8 @@ import kotlinx.serialization.json.put
      */
     fun StudioState.openQuickRecents() {
         if (quickControlBusy) return
+        quickControlBusy = true
         scope.launch {
-            quickControlBusy = true
             quickControlStatus = "正在打开最近任务…"
             try {
                 applyBridgeConfig()
@@ -220,8 +220,8 @@ import kotlinx.serialization.json.put
     fun StudioState.scrollQuickRecents(direction: String) {
         if (quickControlBusy) return
         if (!quickRecentsOpen) { openQuickRecents(); return }
+        quickControlBusy = true
         scope.launch {
-            quickControlBusy = true
             quickControlStatus = "正在滑动最近任务…"
             try {
                 applyBridgeConfig()
@@ -250,8 +250,8 @@ import kotlinx.serialization.json.put
     /** 点选最近任务卡片切回该应用；面板关闭后清空任务列表，避免继续点到过期卡片。 */
     fun StudioState.pickQuickRecentTask(title: String) {
         if (quickControlBusy) return
+        quickControlBusy = true
         scope.launch {
-            quickControlBusy = true
             quickControlStatus = "正在切换到 $title…"
             try {
                 applyBridgeConfig()
@@ -283,14 +283,13 @@ import kotlinx.serialization.json.put
     fun StudioState.stepperOcrRecognize() {
         if (stepBusy) return
         launchStepper {
-            stepBusy = true
             stepStatus = "正在用 OCR 识别屏幕文字…"
             try {
                 applyBridgeConfig()
                 // 1. 先拿当前窗口确定目标 App；与已选目标不一致时只提示，不覆盖。
                 val win = withContext(Dispatchers.Default) { bridge.currentWindow() }
                 val pkg = win.packageName
-                if (pkg.isNotBlank() && pkg != "com.autojs6.studio") {
+                if (pkg.isNotBlank() && !StudioAppIds.isStudio(pkg)) {
                     val apps = try {
                         bridge.listApps()
                     } catch (e2: kotlinx.coroutines.CancellationException) {
@@ -353,7 +352,6 @@ import kotlinx.serialization.json.put
     fun StudioState.stepperFetchLayouts() {
         if (stepBusy) return
         launchStepper {
-            stepBusy = true
             stepStatus = "正在抓取页面 layouts…"
             try {
                 applyBridgeConfig()
@@ -515,8 +513,8 @@ import kotlinx.serialization.json.put
      */
     fun StudioState.stepperFetchDeepLinksFromProxyPin() {
         if (stepDeepLinkBusy) return
+        stepDeepLinkBusy = true
         scope.launch {
-            stepDeepLinkBusy = true
             stepDeepLinkStatus = "正在从 ProxyPin 提取深链与活动页…"
             try {
                 proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
@@ -554,8 +552,8 @@ import kotlinx.serialization.json.put
         val link = url.trim()
         if (link.isEmpty()) return
         if (stepDeepLinkBusy) return
+        stepDeepLinkBusy = true
         scope.launch {
-            stepDeepLinkBusy = true
             val short = if (link.length > 48) link.take(46) + "…" else link
             stepDeepLinkStatus = "正在真机试跳：$short"
             try {
@@ -621,12 +619,10 @@ import kotlinx.serialization.json.put
         stepDeepLinkStatus = "✓ 已插入深链积木（在启动 App 之后打开该页面）：$short"
     }
 
-    /** OCR 识别出的行 → 候选（过滤空行/短行，去掉明显的连续时间/导航垃圾）。 */
-    /** 解析 OCR 文本：兼容纯文本行与结构化 JSON(items[].text)；顶层函数便于单测。 */
+    /** 解析 OCR 文本 → 候选行：兼容纯文本行与结构化 JSON(items[].text)，滤掉空行/短行与时间、序号之类的垃圾。 */
     internal fun parseOcrLines(raw: String): List<String> {
         if (raw.isBlank()) return emptyList()
         val out = LinkedHashSet<String>()
-        val skip = Regex("^[\\d:：．.·\\s-]{0,6}\\d{1,4}$|^\\d{1,2}:\\d{2}$")
         val trimmed = raw.trim()
         // ocr_recognize 可能返回结构化 JSON（items[].text）：先按 JSON 抽取 text 字段
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
@@ -649,7 +645,7 @@ import kotlinx.serialization.json.put
         if (out.isEmpty()) {
             raw.lines().forEach { ln ->
                 val t = ln.trim().trim('"', '\'', '，', '。', ',', '.')
-                if (t.length in 2..30 && !skip.matches(t)) out += t
+                if (t.length in 2..30 && !OCR_NOISE_LINE_RE.matches(t)) out += t
             }
         }
         return out.toList().take(24)
@@ -768,8 +764,8 @@ import kotlinx.serialization.json.put
         if (deviceToolRunning) return
         val tool = name.trim()
         if (tool.isEmpty()) { deviceToolResult = "先填工具名，或点上面的「工具清单」挑一个"; return }
+        deviceToolRunning = true
         scope.launch {
-            deviceToolRunning = true
             deviceToolResult = "正在调用 $tool …"
             try {
                 val argsObj = runCatching {
@@ -984,8 +980,8 @@ import kotlinx.serialization.json.put
 
     private fun StudioState.executeDeviceToolJson(tool: String, argsObj: JsonObject) {
         if (deviceToolRunning) return
+        deviceToolRunning = true
         scope.launch {
-            deviceToolRunning = true
             // 结果标题跟着「真正执行过的工具」走：高危工具被拦下又取消时，
             // 不能把上一次的结果改标题成「停止全部脚本 · 成功」，那会骗用户。
             deviceToolResultName = tool
@@ -1026,7 +1022,7 @@ import kotlinx.serialization.json.put
             try {
                 applyBridgeConfig()
                 installedApps = withContext(Dispatchers.Default) {
-                    kotlinx.coroutines.withTimeout(20_000) { bridge.listApps() }
+                    kotlinx.coroutines.withTimeoutOrNull(20_000) { bridge.listApps() } ?: throw BridgeException("读取应用列表超时（20s）", "TIMEOUT")
                 }.sortedBy { it.second.lowercase() }
                 if (installedApps.isEmpty()) {
                     val msg = "没读到应用列表：请确认 AutoJs6 MCP 的 app_list 工具可用（工具组已开）"
@@ -1060,8 +1056,8 @@ import kotlinx.serialization.json.put
 
     fun StudioState.autoAnalyzeProxyPin() {
         if (aiBusy) return
+        aiBusy = true
         scope.launch {
-            aiBusy = true
             trafficStatus = "正在读取 ProxyPin 抓包…"
             try {
                 proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
@@ -1152,8 +1148,8 @@ import kotlinx.serialization.json.put
             ?: trafficFlows.firstOrNull()
         if (f == null) { trafficStatus = "先点「自动解析接口」拿到抓包"; return }
         if (aiBusy) return
+        aiBusy = true
         scope.launch {
-            aiBusy = true
             trafficStatus = "正在按抓包生成请求积木…"
             try {
                 proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
@@ -1254,7 +1250,7 @@ import kotlinx.serialization.json.put
     }
 
     internal fun StudioState.appendDevice(level: String, msg: String) {
-        deviceLog = deviceLog + LogEntry(level, msg, 0)
+        deviceLog = deviceLog.appendCapped(level, msg)
     }
 
     fun StudioState.updateBridgeUrl(url: String) {
@@ -1574,6 +1570,8 @@ private val DEEP_LINK_SCHEME_RE = Regex("^([a-z][a-z0-9+.\\-]{1,30})://", RegexO
 private val API_HOST_RE = Regex("^(api|gw|ajax|rest|graphql|static|img|cdn|log|monitor|collect|upload)\\.")
 private val API_PATH_SEGMENT_RE = Regex("/(gw|api|ajax|rest|graphql)/")
 private val MOBILE_HOST_RE = Regex("^(m|pro\\.m|item\\.m|h5|msec|so\\.m|u\\.j|pc)\\.")
+/** parseOcrLines：纯数字 / 时间行（「12:30」「· 3」）不当候选。 */
+private val OCR_NOISE_LINE_RE = Regex("^[\\d:：．.·\\s-]{0,6}\\d{1,4}$|^\\d{1,2}:\\d{2}$")
 
 private val API_FIRST_SEGMENTS = setOf("api", "gw", "ajax", "rest", "graphql", "upload", "log", "monitor", "collect", "wq")
 

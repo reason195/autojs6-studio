@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -398,16 +399,22 @@ private fun TitleNameField(value: String, onChange: (String) -> Unit, modifier: 
 }
 
 @Composable
-private fun QuietTextAction(label: String, onClick: () -> Unit) {
+private fun QuietTextAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
             .height(34.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Palette.textDim)
+        // 禁用时文字也变淡：只说"没反应"会让用户以为点了没生效，而不是本来就不能点。
+        Text(
+            label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) Palette.textDim else Palette.textDim.copy(alpha = 0.4f)
+        )
     }
 }
 
@@ -812,6 +819,14 @@ private fun StudioBottomBar(state: StudioState, wide: Boolean) {
 }
 
 /** 连接状态 → 灯的颜色（idle 灰、连接中蓝、成功绿、失败红）。 */
+/** 连接灯的中文状态：读屏只念"AutoJs6"不够，还要知道它当前是连上还是断了。 */
+internal fun connStateText(level: String): String = when (level) {
+    "ok" -> "已连接"
+    "run" -> "连接中"
+    "err" -> "连接失败"
+    else -> "未连接"
+}
+
 internal fun connDotColor(level: String): Color? = when (level) {
     "ok" -> Palette.ok
     "run" -> Palette.accent
@@ -836,7 +851,11 @@ private fun ConnectionBadge(label: String, level: String, onClick: () -> Unit) {
     Row(
         Modifier
             .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                stateDescription = "$label ${connStateText(level)}"
+            }
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -849,8 +868,9 @@ private fun ConnectionBadge(label: String, level: String, onClick: () -> Unit) {
 /** 撤销 / 重做：宽屏放在底栏，窄屏放在画布头部——都挨着"它生效的地方"。 */
 @Composable
 private fun UndoRedoActions(state: StudioState) {
-    QuietTextAction("撤销") { state.undo() }
-    QuietTextAction("重做") { state.redo() }
+    // repo 的 historyVersion 让这两个判断在快照里可观察；没有可撤销/重做的操作时就置灰。
+    QuietTextAction("撤销", enabled = state.repo.canUndo()) { state.undo() }
+    QuietTextAction("重做", enabled = state.repo.canRedo()) { state.redo() }
 }
 
 @Composable

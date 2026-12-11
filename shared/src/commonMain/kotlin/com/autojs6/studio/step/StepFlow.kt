@@ -185,6 +185,9 @@ data class ImportedStepBundle(
     val sourceName: String
 )
 
+/** rawJs 里的 `launch("京东")` / `app.launchApp(...)` / `launchPackage(...)`：取出要启动的 App。 */
+private val LAUNCH_CALL_RE = Regex("""(?:app\.)?launch(?:App|Package)?\s*\(\s*['"]([^'"]+)['"]\s*\)""")
+
 private val KNOWN_APP_NAME_TO_PKG: Map<String, String> = mapOf(
     "微信" to "com.tencent.mm",
     "淘宝" to "com.taobao.taobao",
@@ -338,7 +341,7 @@ fun projectToStepEntries(project: Project, sourceName: String = ""): ImportedSte
                 "rawJs" -> {
                     val code = b.textParam("code")
                     if (targetPkg.isBlank() && code.isNotBlank()) {
-                        val m = Regex("""(?:app\.)?launch(?:App|Package)?\s*\(\s*['"]([^'"]+)['"]\s*\)""").find(code)
+                        val m = LAUNCH_CALL_RE.find(code)
                         val raw = m?.groupValues?.getOrNull(1)?.trim().orEmpty()
                         if (raw.isNotBlank()) {
                             val mappedPkg = KNOWN_APP_NAME_TO_PKG[raw.lowercase()] ?: KNOWN_APP_NAME_TO_PKG[raw]
@@ -641,14 +644,19 @@ private fun blockRefsOuterTempVar(block: Block): Boolean {
     return block.children.values.any { list -> list.any(::blockRefsOuterTempVar) }
 }
 
+/** 模块命名：标签里的「引号内容」/ 去掉动作前缀，截到第一个空格或括号。 */
+private val MODULE_LABEL_QUOTED_RE = Regex("「([^」]{1,10})」")
+private val MODULE_LABEL_PREFIX_RE = Regex("^(点|点击|积木：|模块：|控键 · |手势 · )")
+private val MODULE_LABEL_TAIL_RE = Regex("[\\s（(].*$")
+
 private fun suggestModuleNameFromLabels(labels: List<String>, fallback: String): String {
     val first = labels.firstOrNull().orEmpty()
-    val quoted = Regex("「([^」]{1,10})」").find(first)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+    val quoted = MODULE_LABEL_QUOTED_RE.find(first)?.groupValues?.getOrNull(1)?.trim().orEmpty()
     val raw = when {
         quoted.isNotBlank() -> "${quoted}流程"
         first.isNotBlank() -> first
-            .replace(Regex("^(点|点击|积木：|模块：|控键 · |手势 · )"), "")
-            .replace(Regex("[\\s（(].*$"), "")
+            .replace(MODULE_LABEL_PREFIX_RE, "")
+            .replace(MODULE_LABEL_TAIL_RE, "")
             .take(8)
             .let { if (it.isNotBlank()) "${it}流程" else fallback }
         else -> fallback

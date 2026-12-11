@@ -39,9 +39,20 @@ class AndroidPlatform(private val ctx: Context) : Platform {
         val f = resolve(path) ?: return false
         // 令牌/配置/界面状态都走这里：直接 writeText 会在崩溃/断电时留下半截 JSON，
         // 下次启动解析失败就把已记住的令牌全丢了。复用临时文件 + fsync + 原子 rename。
-        AtomicFiles.write(f, content)
+        if (isSecret(f.name)) {
+            // 凭据不留 `.bak`：备份规则只按精确文件名排除，`.bak` 会随云备份/换机迁移带走；
+            // 而「关闭记住令牌」写入 `{}` 时，旧令牌恰好被备份进 `.bak`，用户以为删了却还在。
+            AtomicFiles.write(f, content, keepBackup = false)
+            runCatching { java.io.File(f.path + ".bak").delete() }
+        } else {
+            AtomicFiles.write(f, content)
+        }
         true
     }.getOrDefault(false)
+
+    /** 能驱动真机（MCP 令牌）或调用付费模型（AI key）的文件。 */
+    private fun isSecret(name: String) =
+        name.startsWith("a6studio.tokens") || name.startsWith("a6studio.ai.")
 
     override suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String? =
         suspendCancellableCoroutine { cont ->
@@ -82,12 +93,8 @@ class AndroidPlatform(private val ctx: Context) : Platform {
 
     override fun setWindowTitle(title: String) { }
 
-    override fun startKeepAlive() {
-        // 用 applicationContext：Activity 旋转/离开都不影响前台服务
-        KeepAliveService.start(ctx.applicationContext)
-    }
+    // 用 applicationContext：Activity 旋转/离开都不影响前台服务。结果透传给调用方，失败时 UI 能提示。
+    override fun startKeepAlive(): Boolean = KeepAliveService.start(ctx.applicationContext)
 
-    override fun stopKeepAlive() {
-        KeepAliveService.stop(ctx.applicationContext)
-    }
+    override fun stopKeepAlive(): Boolean = KeepAliveService.stop(ctx.applicationContext)
 }

@@ -201,7 +201,7 @@ private fun PopularRow(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(defs.size) { idx ->
+            items(count = defs.size, key = { defs[it].type }) { idx ->
                 val def = defs[idx]
                 val c = Color(Catalog.colorOf(def.cat))
                 Surface(

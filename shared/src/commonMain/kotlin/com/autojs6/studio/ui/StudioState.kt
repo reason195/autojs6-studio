@@ -144,6 +144,7 @@ class StudioState(
     var pendingAiWorkflowPreview by mutableStateOf<String?>(null)
         internal set
     internal var pendingAiWorkflowRequest: com.autojs6.studio.ai.AiWorkflowRequest? = null
+    internal var aiWorkflowJob: kotlinx.coroutines.Job? = null // 见 launchAiWorkflow：切换项目时取消
 
     // ---- AI Agent 自主控机探索 & 自动试跑修复闭环状态 ----
     var aiAgentRunning by mutableStateOf(false)
@@ -166,6 +167,8 @@ class StudioState(
         internal set
     internal var pendingAiAgentAction: String? = null
     internal var aiAgentJob: kotlinx.coroutines.Job? = null
+    /** AI 控机任务代次：重启/停止时递增，旧任务的 catch/finally 只在代次未变时才复位共享状态。 */
+    internal var aiAgentToken: Long = 0L
     internal var aiAgentApprovalDeferred: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
 
     // ---- ProxyPin 深度抓包增强状态（历史会话 / 全文搜索 / 单条详情 / 重放 / SSL 诊断）----
@@ -203,7 +206,6 @@ class StudioState(
     var showNewProjectConfirm by mutableStateOf(false)
     val textFocusTracker = com.autojs6.studio.ui.fields.TextFocusTracker()
 
-
     var pickerState by mutableStateOf(PickerState())
         internal set
     var auditRows by mutableStateOf<List<AuditRow>>(emptyList())
@@ -212,7 +214,7 @@ class StudioState(
         internal set
     var recorderState by mutableStateOf(RecorderState())
         internal set
-
+    var confirmClearRecording by mutableStateOf(false)  // 录制面板「清空」二次确认
     // run pane (真机运行与实时日志)
     var runStatus by mutableStateOf("未运行")
         internal set
@@ -530,7 +532,6 @@ class StudioState(
         }
     }
 
-
     // ---- 连接探活 ------------------------------------------------------------
     private var connJob: Job? = null
 
@@ -558,7 +559,7 @@ class StudioState(
             return
         }
         if (running) return
-        runCatching { bridge.ping() }
+        runSuspendCatching { bridge.ping() }
             .onSuccess { autojs6Conn = "ok" }
             .onFailure { if (autojs6Conn != "run") autojs6Conn = "err" }
     }
@@ -570,7 +571,7 @@ class StudioState(
             return
         }
         // 心跳只做连通性轻量探测，不再每周期 configure（连接/测试路径已配置好客户端）。
-        runCatching {
+        runSuspendCatching {
             proxyPin.listTools(timeoutMs = 8_000)
         }.onSuccess {
             proxyPinConn = "ok"
@@ -897,18 +898,21 @@ class StudioState(
 
     /** 当前真机运行任务：停止时要能取消本地在途请求，避免与下一次运行并行。 */
     internal var runJob: Job? = null
+    /** 真机运行代次（同 [stepperToken]）：旧运行或迟到的「停止」不能把新运行的 running/lastRun 改掉。 */
+    internal var runToken: Long = 0L
 
-    /** 击键热路径只标脏：300ms 内的连续编辑合并为一次落盘。 */
+    /** 击键热路径只标脏：300ms 内的连续编辑合并为一次落盘，编码与写盘在 IO 线程。 */
     fun scheduleSave() {
         if (disposed) return
         saveJob?.cancel()
         saveJob = scope.launch {
             delay(300)
-            flushSave()
+            repo.saveInBackground()
+            reportSaveFailure()
         }
     }
 
-    /** 同步落盘；退出、运行、导出、切项目前以及单测里调用。 */
+    /** 同步落盘（会等在途的后台写入结束）；退出、运行、导出、切项目前以及单测里调用。 */
     fun flushSave(): Boolean {
         saveJob?.cancel()
         saveJob = null

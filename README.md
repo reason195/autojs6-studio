@@ -22,15 +22,17 @@ Windows / macOS / Linux 桌面端用 Compose Desktop，Android 用 Jetpack Compo
 ./gradlew :desktop:packageMsi
 # 产物：desktop/build/compose/binaries/main/msi/AutoJs6 Studio-<版本>.msi
 # 版本号只有一个来源：gradle.properties 的 a6studio.version（桌面 packageVersion 与
-# Android versionName 都读它，Android 的 versionCode 记得同步 +1）
+# Android versionName 都读它；Android versionCode 由它自动推导（major*10000+minor*100+patch），不必手改）
 # 注意：nativeDistributions.description 必须是纯 ASCII —— jpackage 会把它写进 MSI
 # 摘要信息，WiX 3.x 遇到中文只报一个 `light.exe ... exited with 311 code`（无更多信息）。
 
 # Android APK
 ./gradlew :androidApp:assembleDebug
 # 产物：androidApp/build/outputs/apk/debug/androidApp-debug.apk
+# debug 包的 applicationId 带 .debug 后缀（com.autojs6.studio.debug），与正式版数据隔离：
+# 工程库、令牌各存各的——debug 版读不到正式版的私有数据，这是预期行为。
 
-# 核心逻辑单测（约 370 项）
+# 核心逻辑单测（约 460 项）
 ./gradlew :shared:jvmTest
 
 # 仓库自检（不需要 JDK：颜色写死、单文件超预算、注释占位符、文档漂移、函数体里现编正则）
@@ -307,7 +309,7 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
 
 **已在本次改版中实测：**
 
-- `./gradlew :shared:jvmTest` 约 370 项通过（代码生成、语法守卫、旧版逐行对齐、id 唯一性、树操作/撤销、模块作用域、
+- `./gradlew :shared:jvmTest` 约 460 项通过（代码生成、语法守卫、旧版逐行对齐、id 唯一性、树操作/撤销、模块作用域、
   Rhino 后台运行完整示例、死循环超时与手动停止控制、三个内置测试用例、SSE 分帧与分块 UTF-8 解码、导入脚本的
   语句顺序与嵌套、模拟器 Java 互操作拦截、拾取器候选/评分/兜底链/区域层级、录制解析与坐标归一化、坏项目文件
   备份与保存失败上报、转义一致性）。

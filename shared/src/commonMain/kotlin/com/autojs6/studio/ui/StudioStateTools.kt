@@ -100,8 +100,8 @@ private fun parseToolArgs(json: String): JsonObject =
 /** 运行单个工具模块：按模块记录的服务器（AutoJs6 / ProxyPin）路由调用。 */
 fun StudioState.runToolModule(m: ToolModule) {
     if (deviceToolRunning) return
+    deviceToolRunning = true
     scope.launch {
-        deviceToolRunning = true
         deviceToolResultName = m.tool
         deviceToolResult = "正在调用 ${m.name}（${com.autojs6.studio.bridge.McpToolLabels.name(m.tool)}）…"
         try {
@@ -137,8 +137,8 @@ fun StudioState.runAllToolModules() {
     if (toolFlowRunning) return
     val modules = toolModules
     if (modules.isEmpty()) { toast("还没有工具模块，先把工具+参数保存为模块"); return }
+    toolFlowRunning = true
     scope.launch {
-        toolFlowRunning = true
         toolFlowResult = ""
         val sb = StringBuilder()
         try {

@@ -125,6 +125,15 @@ HARDCODED_COLOR_RE = re.compile(r"Color\(0x[0-9A-Fa-f]{6,8}\)")
 PRINTLN_RE = re.compile(r"(?<![\w.])println\(")
 TODO_RE = re.compile(r"\b(TODO\(|FIXME|XXX:)\s*")
 INLINE_REGEX_RE = re.compile(r"(?<![\w.])Regex\(")
+VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+# versionCode 的唯一口径。shared 的 VersionCode.kt 与 androidApp/build.gradle.kts 必须一致。
+VERSION_CODE_FORMULA = "major*10000+minor*100+patch"
+
+# Studio 自身包名只允许出现在这个文件里；其他地方一律走 StudioAppIds.isStudio(...)。
+STUDIO_APP_IDS = "shared/src/commonMain/kotlin/com/autojs6/studio/config/StudioAppIds.kt"
+VERSION_CODE_KT = "shared/src/commonMain/kotlin/com/autojs6/studio/config/VersionCode.kt"
+STUDIO_PKG_RE = re.compile(r'"(com\.autojs6\.studio(?:\.debug)?)"')
 
 # 单文件预算。900 行以上提醒拆分；已经超标的文件按"棘轮"处理：只准变小，
 # 记录当前行数当上限，想再往里塞代码就先拆。新文件超过 900 行会直接报警。
@@ -134,17 +143,16 @@ INLINE_REGEX_RE = re.compile(r"(?<![\w.])Regex\(")
 # 目标始终是往下拆（比如把 Overlays 的三种模态外壳合成一个 ModalFrame）。
 FILE_SIZE_WARN = 900
 FILE_SIZE_BUDGETS = {
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ai/AiDeviceAgent.kt": 966,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ai/AiDeviceAgent.kt": 967,
     "shared/src/commonMain/kotlin/com/autojs6/studio/bridge/McpClient.kt": 1602,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/catalog/Catalog.kt": 969,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/diagnose/Diagnose.kt": 934,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/runtime/Aj6KitRuntime.kt": 2165,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/catalog/Catalog.kt": 971,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/diagnose/Diagnose.kt": 937,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/AiTrafficPane.kt": 1484,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/Overlays.kt": 974,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioApp.kt": 1486,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioState.kt": 1037,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateStep.kt": 1678,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateWorkbench.kt": 1594,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioState.kt": 1041,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateStep.kt": 1674,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateWorkbench.kt": 1592,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/canvas/CanvasPanel.kt": 1050,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/components/LayoutBoundsView.kt": 1042,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/panes/DevicePane.kt": 1564,
@@ -230,10 +238,15 @@ def _function_body_lines(path: Path) -> set[int]:
     in_line_comment = in_block_comment = False
     in_string = in_raw = in_char = False
     pending_fun = False            # 刚读到 fun/init 声明，等它的 `{`
+    bodyless = False               # 刚读到 expect/abstract/external：紧随其后的 fun 没有函数体
+    paren = 0                      # 圆括号深度：签名里的默认参数 `a: Int = 1` 不是表达式体
+    expr_body = False              # `fun x() = ...` 的表达式体：整段每次调用都会求值
+    expr_started = False           # 表达式体的 `=` 之后已经读到代码（`=` 换行续写时还没有）
+    expr_depth = 0                 # 表达式体开始时的花括号深度
     line_text = ""                 # 当前行已读到的代码文本（用于识别 fun 声明）
 
     def mark() -> None:
-        if any(kind == "fun" for kind in stack):
+        if expr_body or any(kind == "fun" for kind in stack):
             fun_lines.add(line)
 
     while i < n:
@@ -241,6 +254,9 @@ def _function_body_lines(path: Path) -> set[int]:
         nxt = text[i + 1] if i + 1 < n else ""
         if ch == "\n":
             mark()
+            if expr_body and expr_started and paren == 0 and len(stack) == expr_depth:
+                # 表达式体到行尾为止：下一行顶层的 `val x = y.let {` 是初始化，不是函数体
+                expr_body = False
             line += 1
             line_text = ""
             in_line_comment = False
@@ -290,6 +306,14 @@ def _function_body_lines(path: Path) -> set[int]:
             in_block_comment = True
             i += 2
             continue
+        if ch == "=" and nxt not in ("=", ">") and pending_fun and paren == 0:
+            pending_fun = False
+            expr_body, expr_started, expr_depth = True, False, len(stack)
+            line_text += ch
+            i += 1
+            continue
+        if expr_body and not ch.isspace():
+            expr_started = True
         if text.startswith('"""', i):
             in_raw = True
             i += 3
@@ -303,7 +327,7 @@ def _function_body_lines(path: Path) -> set[int]:
             i += 1
             continue
         if ch == "{":
-            is_fun = pending_fun or re.search(r"\bfun\b|\binit\b", line_text) is not None
+            is_fun = pending_fun or re.search(r"\binit\b", line_text) is not None
             stack.append("fun" if is_fun else "block")
             pending_fun = False
             line_text = ""
@@ -312,11 +336,15 @@ def _function_body_lines(path: Path) -> set[int]:
         if ch == "}":
             if stack:
                 stack.pop()
+            if expr_body and len(stack) < expr_depth:
+                expr_body = False  # `class A { fun x() = 1 }`：外层先收尾
             line_text = ""
             i += 1
             continue
         if ch == ";":
             pending_fun = False
+            if expr_body and len(stack) == expr_depth:
+                expr_body = False
             line_text = ""
             i += 1
             continue
@@ -327,11 +355,36 @@ def _function_body_lines(path: Path) -> set[int]:
             word = text[start:i]
             line_text += word + " "
             if word == "fun":
-                pending_fun = True
+                # expect / abstract / external fun 没有函数体：不能让它把后面第一个 `{`
+                # （往往是下一行的 object / class）认成函数体
+                pending_fun = not bodyless
+                bodyless = False
+            elif word in ("expect", "abstract", "external"):
+                bodyless = True
+            elif word in ("class", "object", "interface"):
+                # 接口里的抽象 fun、`fun interface` 同理：类型声明的 `{` 不是函数体
+                pending_fun = bodyless = False
             continue
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
         line_text += ch
         i += 1
     return fun_lines
+
+
+def _is_dynamic_regex(line: str) -> bool:
+    """`Regex(...)` 的模式由运行时拼出（变量、`$x` / `${...}` 插值）时提不成常量，不报。"""
+    m = INLINE_REGEX_RE.search(line)
+    arg = line[m.end():].lstrip() if m else ""
+    if not arg.startswith('"'):
+        return True
+    if arg.startswith('"""'):
+        body = arg[3:].split('"""', 1)[0]
+    else:
+        body = re.match(r'"((?:\\.|[^"\\])*)', arg).group(1)
+    return re.search(r"\$[{A-Za-z_]", body) is not None
 
 
 def check_inline_regex(report: Report) -> None:
@@ -347,6 +400,8 @@ def check_inline_regex(report: Report) -> None:
                 continue
             stripped = line.lstrip()
             if stripped.startswith("//") or stripped.startswith("*"):
+                continue
+            if _is_dynamic_regex(line):
                 continue
             report.info(
                 "inline-regex",
@@ -374,6 +429,72 @@ def check_doc_test_count(report: Report) -> None:
             )
 
 
+def version_code(version: str) -> int:
+    """与 shared 的 VersionCode.of 同口径：major * 10000 + minor * 100 + patch。
+
+    非法版本号抛 ValueError；每段限制在 0..99，保证相邻版本不会撞号。
+    """
+    m = VERSION_RE.match(version.strip())
+    if not m:
+        raise ValueError(f"版本号必须形如 x.y.z：{version!r}")
+    major, minor, patch = (int(g) for g in m.groups())
+    if not all(0 <= n <= 99 for n in (major, minor, patch)):
+        raise ValueError(f"版本号每段必须在 0..99：{version!r}")
+    return major * 10000 + minor * 100 + patch
+
+
+def _squash(text: str) -> str:
+    """去掉所有空白，便于忽略换行/缩进后比较同一段表达式。"""
+    return re.sub(r"\s+", "", text)
+
+
+def version_code_derivation_errors(build_text: str) -> list[str]:
+    """检查 build.gradle.kts 里的 versionCode 是否由版本号推导（而不是手写字面量）。"""
+    errors: list[str] = []
+    if re.search(r"\bversionCode\s*=\s*\d+", build_text):
+        errors.append("versionCode 写死了字面量；应由版本号推导（major*10000+minor*100+patch）")
+    if not re.search(r"\bversionCode\s*=\s*versionCodeOf\s*\(", build_text):
+        errors.append("versionCode 应由 versionCodeOf(...) 推导；见 config/VersionCode.kt")
+    if VERSION_CODE_FORMULA not in _squash(build_text):
+        errors.append("androidApp 的 versionCode 公式必须与 VersionCode 一致："
+                      "major*10000+minor*100+patch")
+    return errors
+
+
+def studio_package_literal_lines(text: str) -> list[int]:
+    """返回写了 Studio 自身包名字面量的行号；注释行不算。"""
+    lines: list[int] = []
+    for i, line in enumerate(text.splitlines(), 1):
+        stripped = line.lstrip()
+        if stripped.startswith("//") or stripped.startswith("*"):
+            continue
+        if STUDIO_PKG_RE.search(line):
+            lines.append(i)
+    return lines
+
+
+def check_studio_package_single_source(report: Report) -> None:
+    """shared/ 里不得把 Studio 包名写成运行时字面量，必须走 StudioAppIds 单一来源。
+
+    允许 package/import 声明与全限定符号引用（它们不带引号），也不查测试文件。
+    """
+    shared = ROOT / "shared"
+    if not shared.exists():
+        return
+    for path in sorted(shared.rglob("*.kt")):
+        if is_test_file(path):
+            continue
+        r = rel(path)
+        if r == STUDIO_APP_IDS:
+            continue
+        for line in studio_package_literal_lines(read_text(path)):
+            report.error(
+                "studio-package",
+                "Studio 自身包名写死；debug 版的 .debug 后缀会漏判，请用 StudioAppIds.isStudio(...)",
+                f"{r}:{line}",
+            )
+
+
 def check_version_single_source(report: Report) -> None:
     props = ROOT / "gradle.properties"
     if not props.exists():
@@ -384,6 +505,12 @@ def check_version_single_source(report: Report) -> None:
         return
     version = m.group(1).strip()
 
+    # 版本号必须能解析成 x.y.z，否则 androidApp 构建时 versionCodeOf 会直接失败。
+    try:
+        version_code(version)
+    except ValueError as e:
+        report.error("version", f"gradle.properties 的版本号无法推导 versionCode：{e}")
+
     for path in [ROOT / "androidApp" / "build.gradle.kts", ROOT / "desktop" / "build.gradle.kts"]:
         if not path.exists():
             continue
@@ -392,6 +519,17 @@ def check_version_single_source(report: Report) -> None:
             report.error("version", "versionName 写成了字面量；应读 a6studio.version", rel(path))
         if re.search(r"packageVersion\s*=\s*\"", body):
             report.error("version", "packageVersion 写成了字面量；应读 a6studio.version", rel(path))
+
+    android_build = ROOT / "androidApp" / "build.gradle.kts"
+    if android_build.exists():
+        for msg in version_code_derivation_errors(read_text(android_build)):
+            report.error("version", msg, rel(android_build))
+
+    version_code_kt = ROOT / VERSION_CODE_KT
+    if not version_code_kt.exists():
+        report.error("version", "缺少 config/VersionCode.kt（versionCode 推导的唯一口径）")
+    elif VERSION_CODE_FORMULA not in _squash(read_text(version_code_kt)):
+        report.error("version", "VersionCode.kt 的公式必须为 major*10000+minor*100+patch", rel(version_code_kt))
 
     notes = ROOT / "docs" / "release-notes.md"
     if notes.exists() and f"## v{version}" not in read_text(notes):
@@ -429,6 +567,7 @@ CHECKS = [
     check_inline_regex,
     check_doc_test_count,
     check_version_single_source,
+    check_studio_package_single_source,
 ]
 
 

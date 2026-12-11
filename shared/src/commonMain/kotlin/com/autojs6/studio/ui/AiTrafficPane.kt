@@ -185,13 +185,13 @@ private fun AiWorkflowSubPane(state: StudioState) {
             val curSteps = state.repo.current.root.children["body"].orEmpty().size
             val curModules = state.repo.current.modules.size
             val activeLogs = state.deviceLog
-            val errLogs = activeLogs.filter {
+            // 重组不扫上千条日志：remember 按 activeLogs 重算。
+            val errLogs = remember(activeLogs) { activeLogs.filter {
                 it.level == "error" || it.level == "warn" ||
                     it.msg.contains("失败") || it.msg.contains("未找到") ||
                     it.msg.contains("超时") || it.msg.contains("找不到") ||
-                    it.msg.contains("error", ignoreCase = true) ||
-                    it.msg.contains("exception", ignoreCase = true)
-            }
+                    it.msg.contains("error", true) || it.msg.contains("exception", true)
+            } }
             val diagCount = state.issues.size
             Column(
                 Modifier

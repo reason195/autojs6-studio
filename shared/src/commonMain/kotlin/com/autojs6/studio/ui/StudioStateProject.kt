@@ -48,8 +48,8 @@ import kotlinx.serialization.json.contentOrNull
 
     fun StudioState.fetchProxyPinTraffic() {
         if (aiBusy) return
+        aiBusy = true
         scope.launch {
-            aiBusy = true
             trafficStatus = "正在读取 ProxyPin 运行状态与抓包…"
             try {
                 proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)

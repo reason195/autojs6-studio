@@ -507,13 +507,15 @@ object ScriptImporter {
 
     private const val SYM_SQUOTE = '\''
     private const val SYM_BACKTICK = '`'
+    private val arithWsRe = Regex("""\s+""")
+    private val arithTokenRe = Regex("""\d+\.?\d*|[()*/+-]""")
 
     /** Evaluates a simple numeric expression like `13*1000`; null when not purely arithmetic. */
     private fun evalArithmetic(expr: String): Double? {
-        val clean = expr.replace(Regex("""\s+"""), "").trimEnd(';')
+        val clean = expr.replace(arithWsRe, "").trimEnd(';')
         if (clean.isEmpty()) return null
         if (!clean.all { it.isDigit() || it in "+-*/.()" }) return null
-        val tokens = Regex("""\d+\.?\d*|[()*/+-]""").findAll(clean).map { it.value }.toList()
+        val tokens = arithTokenRe.findAll(clean).map { it.value }.toList()
         if (tokens.joinToString("") != clean) return null
         // `1/0` and `0/0` evaluate to Infinity / NaN. The project JSON cannot encode either, so
         // importing `sleep(1/0)` left a project that failed on every save; keep it as raw code.

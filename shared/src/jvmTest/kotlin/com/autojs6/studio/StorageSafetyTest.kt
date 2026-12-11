@@ -90,6 +90,18 @@ class StorageSafetyTest {
     }
 
     @Test
+    fun `atomic write without backup leaves no bak behind`() {
+        // 凭据文件走 keepBackup = false：关闭「记住令牌」写入 `{}` 时，旧令牌不能被备份进 `.bak`。
+        val dir = createTempDirectory("a6store").toFile()
+        val f = File(dir, "secret.tokens.v1")
+        AtomicFiles.write(f, "token", keepBackup = false)
+        AtomicFiles.write(f, "{}", keepBackup = false)
+        assertEquals("{}", f.readText())
+        assertFalse(File(dir, "secret.tokens.v1.bak").exists())
+        assertTrue(dir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+    }
+
+    @Test
     fun `deleting the project does not resurrect it from the backup`() {
         val dir = createTempDirectory("a6store").toFile()
         val f = File(dir, "project.json")

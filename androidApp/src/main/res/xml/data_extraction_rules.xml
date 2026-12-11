@@ -7,12 +7,18 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="a6studio.tokens.v1" />
+        <exclude domain="file" path="a6studio.tokens.v1.bak" />
         <exclude domain="file" path="a6studio.tokens.ai.v1" />
+        <exclude domain="file" path="a6studio.tokens.ai.v1.bak" />
         <exclude domain="file" path="a6studio.ai.v1" />
+        <exclude domain="file" path="a6studio.ai.v1.bak" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="a6studio.tokens.v1" />
+        <exclude domain="file" path="a6studio.tokens.v1.bak" />
         <exclude domain="file" path="a6studio.tokens.ai.v1" />
+        <exclude domain="file" path="a6studio.tokens.ai.v1.bak" />
         <exclude domain="file" path="a6studio.ai.v1" />
+        <exclude domain="file" path="a6studio.ai.v1.bak" />
     </device-transfer>
 </data-extraction-rules>

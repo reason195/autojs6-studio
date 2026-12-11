@@ -9,6 +9,7 @@ import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.platform.nowMillis
 import com.autojs6.studio.runtime.RunResult
+import com.autojs6.studio.runtime.after
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -36,6 +37,7 @@ import kotlinx.serialization.json.contentOrNull
     /** 停止真机上正在运行的脚本。 */
     fun StudioState.stopRun() {
         if (bridgeUrl.isBlank()) return
+        val token = runToken
         scope.launch {
             try {
                 applyBridgeConfig()
@@ -50,7 +52,8 @@ import kotlinx.serialization.json.contentOrNull
                 appendDevice("error", "停止失败：${e.message}")
                 runJob?.cancel()
             } finally {
-                running = false
+                // 停止请求在等桥接回复期间，用户可能已经重新运行：那时 running 属于新运行。
+                if (runToken == token) running = false
             }
         }
     }
@@ -80,6 +83,8 @@ import kotlinx.serialization.json.contentOrNull
     }
 
     internal fun StudioState.runOnDevice() {
+        val token = ++runToken
+        val logMark = deviceLog.lastOrNull() // 运行后诊断只看本次运行的日志
         running = true
         val script = CodeGen.code(repo.current)
         val encodedBytes = estimateJsonStringBytes(script)
@@ -99,7 +104,8 @@ import kotlinx.serialization.json.contentOrNull
                 // C4：运行期间每 2.5 秒增量拉取真机日志（按原始条目去重），结束后再补一次。
                 val seen = LinkedHashSet<String>()
                 suspend fun pullTail() {
-                    val tail = runCatching { bridge.consoleTail(120) }.getOrDefault("")
+                    // runSuspendCatching：裸 runCatching 会吞掉取消，「停止」后仍会写入「真机 · 完成」。
+                    val tail = runSuspendCatching { bridge.consoleTail(120) }.getOrDefault("")
                     val obj = runCatching { Json.parseToJsonElement(tail) as? kotlinx.serialization.json.JsonObject }.getOrNull()
                     val entries = (obj?.get("entries") ?: obj?.get("lines")) as? kotlinx.serialization.json.JsonArray
                     entries?.forEach { el ->
@@ -113,7 +119,7 @@ import kotlinx.serialization.json.contentOrNull
                     }
                 }
                 // 先记下运行前已有的日志，避免把上一次运行的尾巴当成本次输出
-                runCatching { pullTailBaseline(seen) }
+                runSuspendCatching { pullTailBaseline(seen) }
                 val poller = launch {
                     kotlinx.coroutines.delay(2_000)
                     while (true) { pullTail(); kotlinx.coroutines.delay(2_500) }
@@ -154,16 +160,20 @@ import kotlinx.serialization.json.contentOrNull
                 runStatus = "真机返回异常"
                 runStatusLevel = "err"
             } finally {
-                running = false
-                // 把本次真机日志喂给运行后诊断（Diagnose.fromRun）
-                val hadErr = deviceLog.any { it.level == "error" }
-                lastRun = RunResult(
-                    status = if (hadErr) "error" else "ok",
-                    error = deviceLog.lastOrNull { it.level == "error" }?.msg,
-                    logs = deviceLog.takeLast(120),
-                    code = script
-                )
-                recomputeDiag()
+                // 已被新一次运行顶替时，running/lastRun 都属于新运行，旧 finally 不能覆盖。
+                if (runToken == token) {
+                    running = false
+                    // 把本次真机日志喂给运行后诊断（Diagnose.fromRun）
+                    val runLogs = deviceLog.after(logMark)
+                    val hadErr = runLogs.any { it.level == "error" }
+                    lastRun = RunResult(
+                        status = if (hadErr) "error" else "finished",
+                        error = runLogs.lastOrNull { it.level == "error" }?.msg,
+                        logs = runLogs.takeLast(120),
+                        code = script
+                    )
+                    recomputeDiag()
+                }
             }
         }
     }

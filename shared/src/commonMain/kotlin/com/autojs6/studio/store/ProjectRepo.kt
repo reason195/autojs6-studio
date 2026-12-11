@@ -2,6 +2,7 @@ package com.autojs6.studio.store
 
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Ids
+import com.autojs6.studio.model.LenientProject
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.ProjectStorage
 import com.autojs6.studio.model.Samples
@@ -12,7 +13,8 @@ import com.autojs6.studio.model.newBlock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 
 /**
  * Single source of truth for the editor: project model, selection, scope and undo stack.
@@ -21,13 +23,6 @@ import kotlinx.serialization.json.Json
 class ProjectRepo(private val storage: ProjectStorage) {
     /** C5：项目库复用同一存储。 */
     internal val storageForLibrary: ProjectStorage get() = storage
-
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        prettyPrint = false
-    }
 
     // Compose `mutableStateOf`: the UI reads these directly, so a write recomposes immediately.
     //
@@ -57,9 +52,17 @@ class ProjectRepo(private val storage: ProjectStorage) {
     private val redoStack = ArrayDeque<Pair<String, Project>>()
     private val maxUndo = 60
 
+    /**
+     * 历史栈不是 Compose state，撤销 / 重做按钮的禁用态却必须跟着栈变。
+     * 每次压栈、撤销、重做、清空时 +1；[canUndo] / [canRedo] 读取它建立快照依赖。
+     */
+    var historyVersion by mutableStateOf(0)
+        private set
+
     val current: Project get() = _projectState
 
     /** Last write failure, surfaced by the UI instead of being swallowed. */
+    @kotlin.concurrent.Volatile
     var lastSaveError: String? = null
         private set
 
@@ -67,6 +70,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
      * Set when the stored project exists but could not be read. Saving is then refused, so the
      * sample project shown in its place can never overwrite the user's file.
      */
+    @kotlin.concurrent.Volatile
     var saveBlockedReason: String? = null
         private set
 
@@ -83,7 +87,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
     fun load(): String? {
         val raw = try {
             storage.loadRaw()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             // The file is there but unreadable (locked, permission, I/O error). Treating that as
             // "no project" used to load the sample and overwrite the user's work on the next edit.
             _projectState = Samples.emptyProject()
@@ -108,9 +112,16 @@ class ProjectRepo(private val storage: ProjectStorage) {
                 "$saveBlockedReason 请先导出当前项目或修复原文件。"
             }
         }
-        val parsed = try {
-            json.decodeFromString(Project.serializer(), raw)
-        } catch (e: Exception) {
+        // 结构不符（积木缺 id、params 是 null、参数值是数组……）时按宽松规则再读一次，
+        // 这样手改过的文件还能打开并继续编辑，而不是整份落进只读保护。
+        // 深层嵌套的 JSON 会抛 StackOverflowError（Error 不是 Exception）：逃出去就是启动即崩，
+        // 而且不会进入下面的「备份原文件 + 暂停自动保存」保护，所以这里必须 catch Throwable。
+        val read = try {
+            LenientProject.read(raw)
+        } catch (e: Throwable) {
+            null
+        }
+        if (read == null) {
             _projectState = Samples.emptyProject()
             val backup = runCatching { storage.backupBroken(raw) }.getOrNull()
             saveBlockedReason = "项目文件 JSON 无法解析，已载入空白项目；为防止覆盖原文件，自动保存已暂停。"
@@ -119,6 +130,11 @@ class ProjectRepo(private val storage: ProjectStorage) {
             } else {
                 "$saveBlockedReason 原内容无法备份。请先导出当前项目或修复原文件。"
             }
+        }
+        val (parsed, repaired) = read
+        if (repaired) {
+            // 宽松读取补过东西（新 id 等），下一次保存必须落盘：不能把 raw 记成「已保存」（见本函数末尾）。
+            onToast?.invoke("项目文件有少量字段不规范，已自动修正后载入")
         }
         if (parsed.root.type.isEmpty()) {
             // 结构不完整（例如被截断/旧版本写坏）与"解析失败"同样危险：静默回退到空白项目后，
@@ -139,7 +155,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         // 记成归一化后的字符串，save() 的 `encoded != lastSavedJson` 就永远相等，迁移在用户
         // 不动手编辑时**永不落盘**——下次启动又随机修一批新 id，选择器/锚点记忆跟着错位。
         // 记 raw 后，第一次保存必然写盘，把归一化结果固化下来。
-        lastSavedJson = raw
+        lastSavedJson = if (repaired) null else raw
         return null
     }
 
@@ -148,7 +164,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
 
     private fun parseBackupOrNull(): Project? {
         val raw = runCatching { storage.loadBackupRaw() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
-        val p = runCatching { json.decodeFromString(Project.serializer(), raw) }.getOrNull() ?: return null
+        val p = LenientProject.read(raw)?.first ?: return null
         return p.takeIf { it.root.type.isNotEmpty() }
     }
 
@@ -203,13 +219,33 @@ class ProjectRepo(private val storage: ProjectStorage) {
      * Silently swallowing this meant "已保存" was shown while the file on disk was stale (full
      * disk, revoked SAF permission, locked file) — the user's work was gone on next launch.
      */
-    fun save(): Boolean {
+    fun save(): Boolean = write(++saveSeq, current)
+
+    /**
+     * 防抖保存：在调用线程（主线程）取快照与序号，编码与写盘挪到 [dispatcher]。
+     * [Project] 是不可变数据，跨线程编码安全；任务被取消时写入可能已开始，由锁与序号兜底。
+     */
+    suspend fun saveInBackground(dispatcher: CoroutineDispatcher = saveDispatcher): Boolean {
+        val seq = ++saveSeq
+        val snap = current
+        return withContext(dispatcher) { write(seq, snap) }
+    }
+
+    /** 主线程的同步 [save] 与后台写入共用；[saveSeq] 只在主线程递增，[writtenSeq] 只在锁内读写。 */
+    private val writeLock = Any()
+    private var saveSeq = 0L
+    private var writtenSeq = 0L
+
+    private fun write(seq: Long, snap: Project): Boolean = withSaveLock(writeLock) {
         saveBlockedReason?.let {
             lastSaveError = it
-            return false
+            return@withSaveLock false
         }
-        return try {
-            val encoded = json.encodeToString(Project.serializer(), current)
+        // 迟到的旧快照（例如切项目前排队的防抖写入）不得覆盖已落盘的更新内容。
+        if (seq <= writtenSeq) return@withSaveLock true
+        writtenSeq = seq
+        try {
+            val encoded = LenientProject.encode(snap)
             // Edits call save() and StudioState.commit() saves again: skip identical writes.
             if (encoded != lastSavedJson) {
                 storage.saveRaw(encoded)
@@ -254,12 +290,14 @@ class ProjectRepo(private val storage: ProjectStorage) {
         while (undoStack.size > maxUndo) undoStack.removeFirst()
         // 新编辑让重做历史失效。
         redoStack.clear()
+        historyVersion++
     }
 
     fun undo(): String? {
         val (label, prev) = undoStack.removeLastOrNull() ?: return null
         redoStack.addLast(label to current)
         _projectState = prev
+        historyVersion++
         afterHistoryJump()
         return label
     }
@@ -268,14 +306,15 @@ class ProjectRepo(private val storage: ProjectStorage) {
         val (label, next) = redoStack.removeLastOrNull() ?: return null
         undoStack.addLast(label to current)
         _projectState = next
+        historyVersion++
         afterHistoryJump()
         return label
     }
 
-    fun canRedo(): Boolean = redoStack.isNotEmpty()
+    fun canRedo(): Boolean { historyVersion; return redoStack.isNotEmpty() }
 
     /** C5：切换/新建项目后清空撤销与重做历史，避免撤销到别的项目。 */
-    fun clearHistory() { undoStack.clear(); redoStack.clear() }
+    fun clearHistory() { undoStack.clear(); redoStack.clear(); historyVersion++ }
 
     private fun afterHistoryJump() {
         _selectedState = null
@@ -287,7 +326,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         persist()
     }
 
-    fun canUndo(): Boolean = undoStack.isNotEmpty()
+    fun canUndo(): Boolean { historyVersion; return undoStack.isNotEmpty() }
 
     // ---- scope --------------------------------------------------------------
     fun setScope(scope: Scope) {

@@ -106,13 +106,13 @@ object Catalog {
             "toast(" + c.quote(c.str(b, "text")) + ");"
         }
         def("sleep", "flow", "等待 {ms} 毫秒", listOf(num("ms", "毫秒", 1000.0))) { b, c ->
-            "sleep(" + c.num(b, "ms").toLong() + ");"
+            "sleep(" + c.num(b, "ms").toLong().coerceAtLeast(0) + ");"
         }
         def(
             "varSet", "flow", "定义变量 {name} = {expr}",
             listOf(text("name", "变量名", "value"), expr("expr", "值", "''"))
         ) { b, c ->
-            val name = c.str(b, "name").ifEmpty { "v" }
+            val name = c.ident(b, "name", "v")
             val e = c.str(b, "expr").ifEmpty { "null" }
             "let $name = $e;"
         }
@@ -120,7 +120,7 @@ object Catalog {
             "varAssign", "flow", "赋值 {name} = {expr}",
             listOf(text("name", "变量名", "value"), expr("expr", "值", "0"))
         ) { b, c ->
-            val name = c.str(b, "name").ifEmpty { "v" }
+            val name = c.ident(b, "name", "v")
             val e = c.str(b, "expr").ifEmpty { "null" }
             "$name = $e;"
         }
@@ -137,7 +137,7 @@ object Catalog {
             listOf(text("i", "循环变量", "i"), num("n", "次数", 3.0)),
             listOf(SlotDef("body", "循环体"))
         ) { b, c ->
-            val i = c.str(b, "i").ifEmpty { "i" }
+            val i = c.ident(b, "i", "i")
             "for (let $i = 0; $i < ${c.num(b, "n").toLong()}; $i++) {\n" + c.body(b, "body", 1) + "\n}"
         }
         def(
@@ -145,7 +145,7 @@ object Catalog {
             listOf(text("item", "元素变量", "item"), expr("list", "列表", "[]")),
             listOf(SlotDef("body", "循环体"))
         ) { b, c ->
-            val item = c.str(b, "item").ifEmpty { "item" }
+            val item = c.ident(b, "item", "item")
             val list = c.str(b, "list").ifEmpty { "[]" }
             // `const` in a for-of head is not parseable by every Rhino build AutoJs6 ships
             // (1.9.x rejects it), while `let` works everywhere — so emit `let`.
@@ -160,7 +160,7 @@ object Catalog {
             val cond = c.str(b, "cond").ifEmpty { "false" }
             "let $g = 0;\nwhile ($cond) {\n  if (++$g > ${c.num(b, "max").toLong().coerceAtLeast(1)}) " +
                 // 条件写成多行表达式时，插进字符串字面量会变成未闭合的字符串；Js.quote 负责转义。
-                "{ log(${c.quote("循环保护触发: " + cond)}); break; }\n" +
+                "{ log(${c.quote(com.autojs6.studio.runtime.RunLogMarkers.LOOP_GUARD + cond)}); break; }\n" +
                 c.body(b, "body", 1) + "\n}"
         }
         def(
@@ -168,7 +168,7 @@ object Catalog {
             listOf(text("err", "异常变量", "e"), chk("rethrow", "捕获后重新抛出", false)),
             listOf(SlotDef("body", "尝试"), SlotDef("catch", "捕获"))
         ) { b, c ->
-            val err = c.str(b, "err").ifEmpty { "e" }
+            val err = c.ident(b, "err", "e")
             var s = "try {\n" + c.body(b, "body", 1) + "\n} catch ($err) {\n" + c.body(b, "catch", 1)
             if (b.params["rethrow"]?.asBool() == true) s += "\n  throw $err;"
             s += "\n}"
@@ -185,14 +185,14 @@ object Catalog {
             ),
             listOf(SlotDef("body", "函数体"))
         ) { b, c ->
-            val name = c.str(b, "name").ifEmpty { "fn" }
+            val name = c.ident(b, "name", "fn")
             "function $name(${Js.paramList(c.str(b, "args"))}) {\n" + c.body(b, "body", 1) + "\n}"
         }
         def(
             "funcCall", "flow", "调用函数 {name}({args})",
             listOf(text("name", "函数名", "doTask"), expr("args", "实参", "'a'"))
         ) { b, c ->
-            val name = c.str(b, "name").ifEmpty { "fn" }
+            val name = c.ident(b, "name", "fn")
             "$name(${c.str(b, "args")});"
         }
         def("exitScript", "flow", "结束脚本") { _, _ -> "exit();" }
@@ -202,7 +202,7 @@ object Catalog {
             listOf(SlotDef("body", "尝试"), SlotDef("catch", "失败处理"))
         ) { b, c ->
             val n = c.num(b, "times").toLong().coerceAtLeast(1)
-            val d = c.num(b, "delay").toLong()
+            val d = c.num(b, "delay").toLong().coerceAtLeast(0)
             "for (let attempt = 1; attempt <= $n; attempt++) {\n  try {\n" + c.body(b, "body", 2) +
                 "\n    break;\n  } catch (e) {\n    log(\"第 \" + attempt + \" 次尝试失败: \" + e);\n" +
                 c.body(b, "catch", 2) + "\n    if (attempt === $n) throw e;\n    sleep($d);\n  }\n}"
@@ -252,26 +252,26 @@ object Catalog {
             "app.kill(${c.quote(c.str(b, "pkg"))});\nsleep(800);"
         }
         def("currentPkgVar", "app", "记录当前包名到 {name}", listOf(text("name", "变量名", "pkg"))) { b, c ->
-            val name = c.str(b, "name").ifEmpty { "pkg" }
+            val name = c.ident(b, "name", "pkg")
             "let $name = currentPackage();\nlog(\"当前包名: \" + $name);"
         }
         def(
             "waitForPackage", "app", "等待包名 {pkg}（{timeout}ms）",
             listOf(text("pkg", "包名", "com.jingdong.app.mall"), num("timeout", "超时", 8000.0))
         ) { b, c ->
-            "waitForPackage(${c.quote(c.str(b, "pkg"))}, ${c.num(b, "timeout").toLong()});"
+            "waitForPackage(${c.quote(c.str(b, "pkg"))}, ${c.num(b, "timeout").toLong().coerceAtLeast(0)});"
         }
         def("keepScreenOn", "app", "保持屏幕常亮 {ms} 毫秒", listOf(num("ms", "毫秒", 1_800_000.0))) { b, c ->
-            "device.keepScreenOn(${c.num(b, "ms").toLong()});"
+            "device.keepScreenOn(${c.num(b, "ms").toLong().coerceAtLeast(0)});"
         }
         def("vibrate", "app", "震动 {ms} 毫秒", listOf(num("ms", "毫秒", 300.0))) { b, c ->
-            "device.vibrate(${c.num(b, "ms").toLong()});"
+            "device.vibrate(${c.num(b, "ms").toLong().coerceAtLeast(0)});"
         }
         def("clipSet", "app", "写入剪贴板", listOf(text("text", "文本", ""))) { b, c ->
             "setClip(${c.quote(c.str(b, "text"))});"
         }
         def("clipGet", "app", "读取剪贴板到 {name}", listOf(text("name", "变量名", "clip"))) { b, c ->
-            "let ${c.str(b, "name").ifEmpty { "clip" }} = getClip();"
+            "let ${c.ident(b, "name", "clip")} = getClip();"
         }
         def(
             "shellCmd", "app", "执行 Shell：{var} = {cmd}",
@@ -281,7 +281,7 @@ object Catalog {
                 chk("root", "Root 权限", false)
             )
         ) { b, c ->
-            val v = c.str(b, "var").ifEmpty { "r" }
+            val v = c.ident(b, "var", "r")
             val root = c.value(b, "root").asBool()
             "let $v = shell(${c.quote(c.str(b, "cmd"))}, $root);\nlog(String($v));"
         }
@@ -305,7 +305,7 @@ object Catalog {
             val t = c.num(b, "timeout").toLong().let { if (it <= 0) 3000 else it }
             val v = c.str(b, "value")
             "let $n = ${c.selector(b)}.findOne($t);\n" +
-                "if ($n) { log(\"控件已出现: \" + ${c.quote(v)}); } else { log(\"等待控件超时: \" + ${c.quote(v)}); }"
+                "if ($n) { log(\"控件已出现: \" + ${c.quote(v)}); } else { log(\"${com.autojs6.studio.runtime.RunLogMarkers.WAIT_TIMEOUT}\" + ${c.quote(v)}); }"
         }
         def(
             "clickNode", "ui", "点击控件 {value}",
@@ -318,7 +318,8 @@ object Catalog {
             )
         ) { b, c ->
             val n = c.newVar("node")
-            val t = c.num(b, "timeout").toLong()
+            // 与 waitText 一致：findOne(0) / findOne(-1) 在 AutoJs6 里语义不是「立即返回」，按默认 3000ms 处理
+            val t = c.num(b, "timeout").toLong().let { if (it <= 0) 3000 else it }
             val v = c.str(b, "value")
             val compass = c.str(b, "compass").trim()
             if (compass.isEmpty()) {
@@ -338,7 +339,8 @@ object Catalog {
         ) { b, c ->
             val n = c.newVar("node")
             val v = c.str(b, "value")
-            "let $n = ${c.selector(b)}.findOne(${c.num(b, "timeout").toLong()});\n" +
+            val t = c.num(b, "timeout").toLong().let { if (it <= 0) 3000 else it }
+            "let $n = ${c.selector(b)}.findOne($t);\n" +
                 "if ($n) { $n.longClick(); } else { log(\"未找到控件: \" + ${c.quote(v)}); }"
         }
         def(
@@ -354,7 +356,7 @@ object Catalog {
             "nodeTextVar", "ui", "读取控件文本到 {var}",
             listOf(text("var", "变量名", "t"), byParam(), text("value", "值", "更多任务"), code("expr", "或表达式", ""))
         ) { b, c ->
-            val v = c.str(b, "var").ifEmpty { "t" }
+            val v = c.ident(b, "var", "t")
             val n = c.newVar("node")
             // L11: the variable name also appears inside a log string; quote it so a name with
             // a quote or backslash cannot break out of the literal.
@@ -364,7 +366,7 @@ object Catalog {
             "existsVar", "ui", "{var} = 控件是否存在",
             listOf(text("var", "变量名", "ok"), byParam(), text("value", "值", "已完成"), code("expr", "或表达式", ""))
         ) { b, c ->
-            val v = c.str(b, "var").ifEmpty { "ok" }
+            val v = c.ident(b, "var", "ok")
             "let $v = ${c.selector(b)}.exists();\nlog(\"存在性: \" + $v);"
         }
         def(
@@ -446,13 +448,13 @@ object Catalog {
             "findImage", "vision", "找图 {path} → {var}（阈值 {th}）",
             listOf(text("var", "结果变量", "pt"), text("path", "模板路径", "/sdcard/模板.png"), num("th", "阈值", 0.85))
         ) { b, c ->
-            val v = c.str(b, "var").ifEmpty { "pt" }
-            val th = c.num(b, "th").let { if (it <= 0) 0.8 else it }
-            "let $v = images.findImage(images.captureScreen(), images.read(${c.quote(c.str(b, "path"))}), " +
-                "{ threshold: $th });\nif ($v) { log(\"找到图片: \" + $v.x + \",\" + $v.y); } else { log(\"未找到图片\"); }"
+            val (v, tpl) = c.ident(b, "var", "pt") to c.newVar("tpl")
+            val th = c.num(b, "th").let { if (!it.isFinite() || it <= 0) 0.8 else it }.coerceIn(0.0, 1.0)
+            "let $tpl = images.read(${c.quote(c.str(b, "path"))});\nlet $v = $tpl ? images.findImage(images.captureScreen(), $tpl, { threshold: $th }) : null;\n" +
+                "if ($tpl) { $tpl.recycle(); } else { log(\"模板图读取失败\"); }\nif ($v) { log(\"找到图片: \" + $v.x + \",\" + $v.y); } else { log(\"未找到图片\"); }"
         }
         def("ocrText", "vision", "OCR 识别屏幕 → {var}", listOf(text("var", "结果变量", "txt"))) { b, c ->
-            val v = c.str(b, "var").ifEmpty { "txt" }
+            val v = c.ident(b, "var", "txt")
             "let $v = ocr.recognizeText(images.captureScreen());\nlog(\"OCR: \" + $v);"
         }
         def(
@@ -568,7 +570,7 @@ object Catalog {
             "filesRead", "data", "读文件 {path} → {var}",
             listOf(text("var", "变量名", "txt"), text("path", "路径", "/sdcard/autojs6/log.txt"))
         ) { b, c ->
-            val v = c.str(b, "var").ifEmpty { "txt" }
+            val v = c.ident(b, "var", "txt")
             val p = c.quote(c.str(b, "path"))
             "let $v = files.exists($p) ? files.read($p) : null;"
         }
@@ -576,7 +578,7 @@ object Catalog {
             "filesExistsVar", "data", "{var} = 文件是否存在",
             listOf(text("var", "变量名", "has"), text("path", "路径", "/sdcard/autojs6/log.txt"))
         ) { b, c ->
-            "let ${c.str(b, "var").ifEmpty { "has" }} = files.exists(${c.quote(c.str(b, "path"))});"
+            "let ${c.ident(b, "var", "has")} = files.exists(${c.quote(c.str(b, "path"))});"
         }
         def(
             "storagePut", "data", "本地存储写入 {key}",
@@ -588,20 +590,20 @@ object Catalog {
             "storageGet", "data", "本地存储读取 {key} → {var}",
             listOf(text("key", "键", "count"), text("var", "变量名", "count"))
         ) { b, c ->
-            "let ${c.str(b, "var").ifEmpty { "v" }} = storages.create(\"autojs6-studio\").get(${c.quote(c.str(b, "key"))}, null);"
+            "let ${c.ident(b, "var", "v")} = storages.create(\"autojs6-studio\").get(${c.quote(c.str(b, "key"))}, null);"
         }
         def(
             "httpGet", "data", "GET {url} → {var}",
             listOf(text("var", "结果变量", "res"), text("url", "URL", "https://httpbin.org/get"))
         ) { b, c ->
-            val v = c.str(b, "var").ifEmpty { "res" }
-            "let $v = http.get(${c.quote(c.str(b, "url"))});\nlog(\"HTTP \" + $v.statusCode + \" \" + $v.body.string());"
+            val v = c.ident(b, "var", "res")
+            "let $v = http.get(${c.quote(c.str(b, "url"))});\nlog(\"HTTP \" + $v.statusCode);\n// 响应体只能读取一次：$v.body.string()"
         }
         def(
             "httpPostJson", "data", "POST JSON {url} → {var}",
             listOf(text("var", "结果变量", "res"), text("url", "URL", "https://httpbin.org/post"), expr("payload", "请求体", "{}"))
         ) { b, c ->
-            val v = c.str(b, "var").ifEmpty { "res" }
+            val v = c.ident(b, "var", "res")
             "let $v = http.postJson(${c.quote(c.str(b, "url"))}, ${c.str(b, "payload").ifEmpty { "{}" }});\nlog(\"HTTP \" + $v.statusCode);"
         }
         def("threadStart", "data", "子线程执行", slots = listOf(SlotDef("body", "线程体"))) { b, c ->
@@ -618,13 +620,13 @@ object Catalog {
             "if (!(${c.str(b, "cond").ifEmpty { "true" }})) {\n  throw new Error(${c.quote("断言失败: " + c.str(b, "msg"))});\n}"
         }
         def("timerStart", "debug", "开始计时 → {var}", listOf(text("var", "变量名", "t0"))) { b, c ->
-            "let ${c.str(b, "var").ifEmpty { "t0" }} = Date.now();"
+            "let ${c.ident(b, "var", "t0")} = Date.now();"
         }
         def(
             "timerLap", "debug", "输出耗时（{label}）",
             listOf(text("label", "标签", "步骤"), text("var", "计时变量", "t0"))
         ) { b, c ->
-            "log(${c.quote(c.str(b, "label") + " 耗时 ")} + (Date.now() - ${c.str(b, "var").ifEmpty { "t0" }}) + \"ms\");"
+            "log(${c.quote(c.str(b, "label") + " 耗时 ")} + (Date.now() - ${c.ident(b, "var", "t0")}) + \"ms\");"
         }
         def("dumpUi", "debug", "输出当前界面控件摘要") { _, _ ->
             "let _nodes = descMatches(\".*\").find();\nlog(\"控件数: \" + _nodes.length);\n" +
@@ -663,9 +665,8 @@ object Catalog {
             val pkg = c.quote(c.str(b, "pkg").ifEmpty { "com.jingdong.app.mall" })
             val rawName = c.str(b, "name").ifEmpty { "京东任务" }
             val name = c.quote(rawName)
-            // N-L6：id 用于日志文件名（'jdstudio_'+id+'.log'），必须过滤掉路径穿越字符和控制字符。
-            // 只保留 [A-Za-z0-9_-]；全部过滤完为空时用 "kit" 兜底。
-            val safeId = rawName.replace(Regex("[^A-Za-z0-9_-]"), "").ifEmpty { "kit" }
+            // N-L6：id 用于日志文件名（'jdstudio_'+id+'.log'）：只留 [A-Za-z0-9_-] 防路径穿越 / 控制字符，滤空时用 "kit" 兜底。
+            val safeId = rawName.replace(KIT_ID_UNSAFE_RE, "").ifEmpty { "kit" }
             val idLit = c.quote(safeId)
             val maxMs = c.num(b, "maxRuntimeMs").toLong().let { if (it <= 0) 900000L else it }
             (
@@ -966,3 +967,4 @@ object Catalog {
 private val PLACEHOLDER_RE = Regex("\\{[^}]*\\}")
 private val PLACEHOLDER_KEY_RE = Regex("\\{([^}]*)\\}")
 private val SPACES_RE = Regex("\\s+")
+private val KIT_ID_UNSAFE_RE = Regex("[^A-Za-z0-9_-]")

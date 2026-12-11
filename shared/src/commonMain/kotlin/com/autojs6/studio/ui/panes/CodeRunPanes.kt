@@ -476,7 +476,8 @@ fun LogList(
     onLocate: (String) -> Unit = {}
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(logs.size) {
+    // 日志到上限后条数不再变，必须同时看最后一条的序号，否则跟随底部会失效。
+    LaunchedEffect(logs.size, logs.lastOrNull()?.seq) {
         if (logs.isEmpty()) return@LaunchedEffect
         // 只在用户本来就在底部附近时跟随新日志。向上翻看旧日志/报错时，
         // 新日志到达不应把人拽回底部（布局信息还是上一帧的，正好代表“追加前”的位置）。
@@ -494,7 +495,7 @@ fun LogList(
         if (logs.isEmpty()) {
             item { EmptyHint(emptyHintText) }
         }
-        items(count = logs.size) { i ->
+        items(count = logs.size, key = { i -> logs[i].seq.takeIf { it > 0 } ?: "i$i" }) { i ->
             val l = logs[i]
             val color = when (l.level) {
                 "error" -> P.err

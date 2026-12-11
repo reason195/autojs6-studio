@@ -8,6 +8,23 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+// 版本号与 versionCode 的唯一口径。gradle.properties 的版本号同时供桌面 packageVersion 与
+// Android versionName 使用；versionCode 由它推导（major * 10000 + minor * 100 + patch），不再手改。
+// shared 的 config/VersionCode.kt 是同一口径的可单测实现，tools/audit.py 会核对两处公式与版本号格式。
+val appVersion = providers.gradleProperty("a6studio.version").get()
+
+fun versionCodeOf(version: String): Int {
+    val parts = version.trim().split(".")
+    require(parts.size == 3) {
+        "版本号必须形如 x.y.z（gradle.properties 的 a6studio.version）：\"$version\""
+    }
+    val major = parts[0].toIntOrNull()
+    val minor = parts[1].toIntOrNull()
+    val patch = parts[2].toIntOrNull()
+    require(major != null && minor != null && patch != null) { "版本号各段必须是数字：\"$version\"" }
+    require(major in 0..99 && minor in 0..99 && patch in 0..99) { "版本号每段必须在 0..99：\"$version\"" }
+    return major * 10000 + minor * 100 + patch
+}
 
 // ---- 正式版(release)签名 ----
 // 从仓库根目录的 keystore.properties 读取（已被 .gitignore 忽略，绝不入库）。
@@ -26,9 +43,9 @@ android {
         applicationId = "com.autojs6.studio"
         minSdk = 26
         targetSdk = 35
-        // versionCode 必须随 versionName 一起涨，否则覆盖安装会被系统当成同一版。
-        versionCode = 8
-        versionName = providers.gradleProperty("a6studio.version").get()
+        // versionCode 由 versionName 推导（口径固定），两者不会再对不上。
+        versionCode = versionCodeOf(appVersion)
+        versionName = appVersion
         // 悬浮条服务生命周期用 instrumentation 测试锁住（权限授予/撤销、addView 失败）。
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -59,6 +76,9 @@ android {
 
     buildTypes {
         debug {
+            // 与正式版数据隔离：debug 包的私有目录、通知渠道、令牌各存各的，避免调试版读到正式版凭据。
+            // 运行时判断 Studio 自身包名请走 config/StudioAppIds.kt，不要再写死 "com.autojs6.studio"。
+            applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debug")
         }
         release {

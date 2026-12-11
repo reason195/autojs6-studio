@@ -37,18 +37,17 @@ object CodeGen {
             if (modules.isNotEmpty()) parts += modules
             parts += mainPart
         }
-        return parts.joinToString("\n\n") + "\n"
+        return parts.joinToString("\n\n").replace(Js.VERBATIM.toString(), "") + "\n"
     }
 
     /** 预览用：只返回本项目实际会内嵌的运行时库源码；不用 kit 时为空串。 */
     fun runtimeSource(project: Project): String = if (usesKit(project)) Aj6KitRuntime.SOURCE else ""
 
-    fun blockCode(block: Block, project: Project): String = generateBlock(block, project, GenContext(project))
+    fun blockCode(block: Block, project: Project): String =
+        generateBlock(block, project, GenContext(project)).replace(Js.VERBATIM.toString(), "")
 
     fun moduleName(name: String): String = Js.moduleName(name)
 
-    /** kitBoot 序言创建的运行时名字，用户不能拿来定义变量/函数（与 Diagnose 的 N-L9 规则同一份名单）。 */
-    private val reservedKitNames = setOf("Kit", "\$kit")
 
     /**
      * 顶层语句级 `let <name>`（列 0，无前置空格）；子积木经 c.body() 缩进，
@@ -65,9 +64,19 @@ object CodeGen {
             }
             var text = generateBlock(b, project, ctx)
             if (text.isEmpty()) return@mapNotNull null
-            text = degradeDuplicateLets(text, seenVars)
+            text = if (b.type == "rawJs") verbatim(text, seenVars) else degradeDuplicateLets(text, seenVars)
             if (ctx.markers) "//@${Js.idSafe(b.id)}\n$text" else text
         }.joinToString("\n")
+    }
+
+    /**
+     * rawJs 是用户 / 导入脚本的原文，一个字都不改：不降级其中的 `let`（可能在模板字面量里，
+     * 也可能是用户自己的错，应由 Rhino 原样报出），只把它的顶层声明登记进 seen，后续积木的同名
+     * `let` 照常降级成赋值。含反引号时逐行打 [Js.VERBATIM]，外层缩进不会往多行模板字面量里塞空格。
+     */
+    private fun verbatim(text: String, seen: MutableSet<String>): String {
+        TOP_LEVEL_LET.findAll(text).forEach { seen += it.groupValues[1] }
+        return if ('`' !in text) text else text.split('\n').joinToString("\n") { Js.VERBATIM + it }
     }
 
     /**
@@ -97,12 +106,15 @@ object CodeGen {
         val identKeys = Diagnose.identifierParams[block.type].orEmpty()
         for (key in identKeys) {
             val raw = ctx.str(block, key).trim()
-            // 护栏运行时自己的顶层名字：`let $kit` 与序言里的 `var $kit` 同作用域是编译期
-            // 重复声明（整段脚本不执行）；`let Kit` 的 TDZ 会让序言第一行 `Kit.boot()` 直接
-            // ReferenceError。Diagnose 已经报了 ERROR，这里必须同样拒绝生成，否则"报了错还
-            // 照旧产出坏脚本"——体检通过与否都不影响用户点运行。
-            if (raw.isNotEmpty() && (!Diagnose.isJsIdentifier(raw) || raw in reservedKitNames)) {
-                return "// 非法标识符已跳过: ${Js.commentSafe("${block.type}.$key = $raw")}"
+            // 与 AutoJs6 内置 API 同名的变量会遮蔽它（`let text = 1` 之后 `text("确定")` 调到数字）；
+            // 护栏名 `Kit` / `$kit` 更糟：重复声明或 TDZ 让整段脚本不执行。两者都拒绝生成并留下说明，
+            // 否则"报了问题还照旧产出坏脚本"——体检通过与否都不影响用户点运行。
+            if (raw.isNotEmpty() && (!Diagnose.isJsIdentifier(raw) ||
+                    com.autojs6.studio.diagnose.AutoJs6Globals.reservedKind(raw) != null)
+            ) {
+                val builtin = Diagnose.isJsIdentifier(raw) && raw !in setOf("Kit", "\$kit")
+                val why = if (builtin) "与内置 API 同名，已跳过" else "非法标识符已跳过"
+                return "// $why: ${Js.commentSafe("${block.type}.$key = $raw")}"
             }
         }
         return try {

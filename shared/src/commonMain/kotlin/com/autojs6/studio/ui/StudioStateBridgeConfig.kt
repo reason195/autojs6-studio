@@ -198,10 +198,12 @@ import kotlinx.serialization.json.put
         return total
     }
 
+    private val URL_PORT_RE = Regex("""(?:https?://[^/:]+):(\d{2,5})""")
+
     /** ProxyPin 特征判断：名字含 proxypin，或端口 9127/9000（区别于 AutoJs6 的 9637）。 */
     internal fun StudioState.isProxyPinEntry(c: com.autojs6.studio.bridge.McpServerConfig): Boolean {
         if (c.name.contains("proxypin", ignoreCase = true)) return true
-        val port = Regex("""(?:https?://[^/:]+):(\d{2,5})""").find(c.url)?.groupValues?.get(1)
+        val port = URL_PORT_RE.find(c.url)?.groupValues?.get(1)
         return port == "9127" || port == "9000"
     }
 

@@ -25,7 +25,7 @@ private class McpAgentDeviceDriver(
     override suspend fun observe(includeScreenshot: Boolean): AgentObservation {
         state.applyBridgeConfig()
         val win = withContext(Dispatchers.Default) {
-            runCatching { state.bridge.currentWindow(timeoutMs = 6_000) }.getOrNull()
+            runSuspendCatching { state.bridge.currentWindow(timeoutMs = 6_000) }.getOrNull()
         }
         val pkg = win?.packageName.orEmpty()
         val activity = win?.activityName.orEmpty()
@@ -42,7 +42,7 @@ private class McpAgentDeviceDriver(
         var shotB64: String? = null
         if (includeScreenshot) {
             val shot = withContext(Dispatchers.Default) {
-                runCatching { state.bridge.screenCapture(maxWidth = 540, quality = 45) }.getOrNull()
+                runSuspendCatching { state.bridge.screenCapture(maxWidth = 540, quality = 45) }.getOrNull()
             }
             if (shot != null && shot.base64.isNotBlank()) {
                 shotB64 = shot.base64
@@ -170,9 +170,9 @@ private class McpAgentDeviceDriver(
         }
         delay(observeAfterMs.coerceIn(1_500L, 15_000L))
         val tail = withContext(Dispatchers.Default) {
-            runCatching { state.bridge.consoleTail(40) }.getOrDefault("")
+            runSuspendCatching { state.bridge.consoleTail(40) }.getOrDefault("")
         }
-        val obs = runCatching { observe(includeScreenshot = false) }.getOrDefault(AgentObservation())
+        val obs = runSuspendCatching { observe(includeScreenshot = false) }.getOrDefault(AgentObservation())
         val combinedLog = buildString {
             if (runOut.isNotBlank()) appendLine(runOut.trim())
             if (tail.isNotBlank()) append(tail.trim())
@@ -187,7 +187,7 @@ private class McpAgentDeviceDriver(
     }
 
     override suspend fun stopAllScripts() {
-        runCatching {
+        runSuspendCatching {
             state.applyBridgeConfig()
             withContext(Dispatchers.Default) { state.bridge.stopAllScripts() }
         }
@@ -306,10 +306,12 @@ fun StudioState.stopAiDeviceAgent() {
     aiAgentPendingApproval = null
     aiAgentJob?.cancel()
     aiAgentJob = null
+    // 状态这里已经复位；递增代次，让被取消任务迟到的 catch/finally 不再改写它。
+    aiAgentToken++
     aiAgentRunning = false
     aiAgentStatus = "已紧急停止 AI 控机"
     scope.launch {
-        runCatching {
+        runSuspendCatching {
             applyBridgeConfig()
             withContext(Dispatchers.Default) { bridge.stopAllScripts() }
         }
@@ -338,8 +340,10 @@ fun StudioState.compileAiAgentTracesNow() {
 
 private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
     aiAgentJob?.cancel()
+    val token = ++aiAgentToken
+    // 同步置位：launch 体是异步派发的，在它真正开始前按钮不能再被点第二次。
+    aiAgentRunning = true
     aiAgentJob = scope.launch {
-        aiAgentRunning = true
         aiAgentTraces = emptyList()
         aiAgentRepairLogs = emptyList()
         aiAgentPendingApproval = null
@@ -378,30 +382,37 @@ private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
             }
             aiAgentStatus = if (outcome.completed) "✓ ${outcome.summary}" else outcome.summary
             toast(if (outcome.completed) "AI 控机完成并已生成离线脚本" else outcome.summary.take(36))
-        } catch (_: CancellationException) {
-            aiAgentStatus = "AI 控机已手动中止（已走通轨迹仍可一键固化）"
+        } catch (e: CancellationException) {
+            if (aiAgentToken == token) aiAgentStatus = "AI 控机已手动中止（已走通轨迹仍可一键固化）"
+            throw e
         } catch (e: Exception) {
             aiAgentStatus = "AI 控机中断：${safeErrorMessage(e)}"
             toast(aiAgentStatus)
         } finally {
-            aiAgentApprovalDeferred?.complete(false)
-            aiAgentApprovalDeferred = null
-            aiAgentPendingApproval = null
-            aiAgentRunning = false
+            // 被新任务顶替时，审批框和 running 已经属于新任务，旧 finally 不能去动。
+            if (aiAgentToken == token) {
+                aiAgentApprovalDeferred?.complete(false)
+                aiAgentApprovalDeferred = null
+                aiAgentPendingApproval = null
+                aiAgentRunning = false
+            }
         }
     }
 }
 
 private fun StudioState.startAiAutoVerifyRepairInternal() {
     aiAgentJob?.cancel()
+    val token = ++aiAgentToken
+    aiAgentRunning = true
+    // 记下试跑基于的工程：几分钟的闭环期间用户可能继续编辑，写回前必须确认工程没被动过。
+    val initialProject = repo.current
     aiAgentJob = scope.launch {
-        aiAgentRunning = true
         aiAgentRepairLogs = emptyList()
         aiAgentStatus = "正在启动真机自动试跑与自愈修复闭环…"
         try {
             val driver = McpAgentDeviceDriver(this@startAiAutoVerifyRepairInternal)
             val outcome = AiDeviceAgentEngine.runAutoVerifyAndRepairLoop(
-                initialProject = repo.current,
+                initialProject = initialProject,
                 goal = aiWorkflowPrompt.trim(),
                 driver = driver,
                 generateRepairPlan = { repairReq ->
@@ -417,20 +428,30 @@ private fun StudioState.startAiAutoVerifyRepairInternal() {
             if (outcome.lastPlan != null) {
                 aiWorkflowPlan = outcome.lastPlan
             }
-            if (outcome.finalProject != repo.current) {
+            val changed = outcome.finalProject != initialProject
+            val userEdited = repo.current != initialProject
+            if (changed && !userEdited) {
                 repo.snapshot("AI 真机自动试跑修复")
                 repo.setProjectDirect(outcome.finalProject)
                 refreshAll()
             }
-            aiAgentStatus = if (outcome.succeeded) "✓ ${outcome.summary}" else outcome.summary
-            toast(if (outcome.succeeded) "真机自动试跑验证通过" else outcome.summary.take(40))
-        } catch (_: CancellationException) {
-            aiAgentStatus = "自动试跑修复已手动停止"
+            if (changed && userEdited) {
+                // 不整体覆盖用户在试跑期间的编辑：修复方案（如有）保留为待审方案，由用户决定是否写入。
+                aiAgentStatus = if (outcome.lastPlan != null) "试跑期间工程已被修改，修复结果未自动写回；修复方案已保留在下方，确认后可手动写入画布"
+                else "试跑期间工程已被修改，修复结果未自动写回；本轮没有产出可保留的修复方案，可在确认工程后重新试跑"
+                toast("工程已变更，未自动覆盖")
+            } else {
+                aiAgentStatus = if (outcome.succeeded) "✓ ${outcome.summary}" else outcome.summary
+                toast(if (outcome.succeeded) "真机自动试跑验证通过" else outcome.summary.take(40))
+            }
+        } catch (e: CancellationException) {
+            if (aiAgentToken == token) aiAgentStatus = "自动试跑修复已手动停止"
+            throw e
         } catch (e: Exception) {
             aiAgentStatus = "自动试跑修复异常：${safeErrorMessage(e)}"
             toast(aiAgentStatus)
         } finally {
-            aiAgentRunning = false
+            if (aiAgentToken == token) aiAgentRunning = false
         }
     }
 }

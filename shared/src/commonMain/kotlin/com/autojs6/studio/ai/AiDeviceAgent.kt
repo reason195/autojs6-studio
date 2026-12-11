@@ -1,6 +1,7 @@
 package com.autojs6.studio.ai
 
 import com.autojs6.studio.catalog.CodeGen
+import com.autojs6.studio.config.StudioAppIds
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.picker.NodeSelectorEngine
 import com.autojs6.studio.security.Redaction
@@ -237,6 +238,7 @@ object HighRiskActionGuard {
  */
 object AiDeviceAgentEngine {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val returnBtnRe = Regex("立即返回|点击立即返回|已完成.*返回")
 
     /** 从整屏节点中挑出最多 40 个最适合大模型阅读和点选的关键控件（与下标一一对应）。 */
     fun selectIndexedNodes(allNodes: List<LayoutNode>, limit: Int = 40): List<LayoutNode> {
@@ -381,12 +383,11 @@ object AiDeviceAgentEngine {
                 }
                 AgentActionType.CLICK_NODE -> {
                     if (t.selectorBy.isNotBlank() && t.selectorValue.isNotBlank()) {
-                        val isReturnBtn = Regex("立即返回|点击立即返回|已完成.*返回").containsMatchIn(t.selectorValue)
                         val hasRecentDwell = steps.takeLast(3).any {
                             it.type == "kitWaitCountdown" ||
                                 (it.type == "sleep" && (it.params["ms"]?.let { p -> p.content.toLongOrNull() ?: 0L } ?: 0L) >= 5000L)
                         }
-                        if (isReturnBtn && !hasRecentDwell) {
+                        if (returnBtnRe.containsMatchIn(t.selectorValue) && !hasRecentDwell) {
                             steps += AiStepSpec(
                                 type = "kitWaitCountdown",
                                 title = "等待倒计时归零并自动点击「立即返回」",
@@ -549,7 +550,7 @@ object AiDeviceAgentEngine {
             onProgress("第 $step/$safeMax 步：正在观察真机画面与控件树…", traces.toList())
             val rawObs = driver.observe(includeScreenshot = visionActive)
             val obs = rawObs.copy(deepLinks = (rawObs.deepLinks + deepLinks).distinct().take(8))
-            if (obs.packageName.isNotBlank() && obs.packageName != "com.autojs6.studio") {
+            if (obs.packageName.isNotBlank() && !StudioAppIds.isStudio(obs.packageName)) {
                 lastPkg = obs.packageName
                 if (obs.appName.isNotBlank()) lastAppName = obs.appName
             }
@@ -735,7 +736,7 @@ object AiDeviceAgentEngine {
                     }
                     AgentActionType.DONE, AgentActionType.FAIL -> ""
                 }
-            }
+            }.onFailure { if (it is CancellationException) throw it }
 
             val ok = execResult.isSuccess
             val resultSummary = execResult.getOrElse { "执行失败：${it.message ?: it::class.simpleName}" }

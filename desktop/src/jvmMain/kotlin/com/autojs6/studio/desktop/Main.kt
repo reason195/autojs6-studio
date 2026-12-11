@@ -88,11 +88,13 @@ private class DesktopPlatform(
         val tmp = File(dir, f.name + ".tmp")
         val perms = java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")
         try {
+            // 权限属性只在**新建**时生效：上次崩溃残留的 tmp（可能是 644）若被 TRUNCATE 复用，
+            // rename 后令牌文件就带着宽权限。先删掉残留，再用 CREATE_NEW 保证文件是本次新建的。
+            java.nio.file.Files.deleteIfExists(tmp.toPath())
             java.nio.file.Files.newByteChannel(
                 tmp.toPath(),
                 setOf(
-                    java.nio.file.StandardOpenOption.CREATE,
-                    java.nio.file.StandardOpenOption.TRUNCATE_EXISTING,
+                    java.nio.file.StandardOpenOption.CREATE_NEW,
                     java.nio.file.StandardOpenOption.WRITE
                 ),
                 java.nio.file.attribute.PosixFilePermissions.asFileAttribute(perms)
@@ -296,18 +298,19 @@ fun main() {
 
     val screen = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
         .defaultScreenDevice.defaultConfiguration
-    // Compose Desktop uses the screen's device-pixel-ratio to convert dp→px internally.
-    // Reading the AWT screen size gives us physical pixels; dividing by the same ratio
-    // gives logical dp values that Compose will honour without any extra scaling.
-    val scale = screen.defaultTransform.scaleX.takeIf { it > 0 } ?: 1.0
-    val scaleY = screen.defaultTransform.scaleY.takeIf { it > 0 } ?: scale
-    val usable = java.awt.Toolkit.getDefaultToolkit().screenSize
-    val wPx = (usable.width * 0.80).toInt()
-    val hPx = (usable.height * 0.80).toInt()
-    val widthDp = (wPx / scale).toInt().dp
-    val heightDp = (hPx / scaleY).toInt().dp
-    val windowX = (((usable.width - wPx) / 2) / scale).toInt()
-    val windowY = (((usable.height - hPx) / 2) / scaleY).toInt()
+    // Java 9+ 的 AWT 坐标已经是逻辑像素（HiDPI 缩放由 JDK 处理），Compose 的窗口 dp 与之一一对应；
+    // 旧代码再除一次 defaultTransform.scale，在 150% 缩放的屏上窗口只剩约一半大小。
+    // 另外要扣掉任务栏/Dock（screen insets），否则窗口居中后底边会压在任务栏下面。
+    val bounds = screen.bounds
+    val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screen)
+    val usableW = (bounds.width - insets.left - insets.right).coerceAtLeast(1)
+    val usableH = (bounds.height - insets.top - insets.bottom).coerceAtLeast(1)
+    val wPx = (usableW * 0.80).toInt()
+    val hPx = (usableH * 0.80).toInt()
+    val widthDp = wPx.dp
+    val heightDp = hPx.dp
+    val windowX = bounds.x + insets.left + (usableW - wPx) / 2
+    val windowY = bounds.y + insets.top + (usableH - hPx) / 2
 
     val windowState = rememberWindowState(
         width = widthDp,

@@ -901,14 +901,16 @@ fun RecorderOverlay(state: StudioState) {
         subtitle = if (recording) "录制中 · ${s.usableCount} 段操作" else if (s.usableCount > 0) "${s.usableCount} 段操作" else "—",
         onClose = { state.closeOverlay() },
         headerActions = {
-            SmallButton(if (recording) "停止" else "开始录制", primary = !recording) {
+            val fetching = s.status == RecorderStatus.FETCHING
+            SmallButton(if (recording) "停止" else "开始录制", primary = !recording, enabled = !fetching) {
                 if (recording) state.recorderStop() else state.recorderStart()
             }
-            SmallButton("生成积木（新 ${s.freshCount}）") { state.generateFromRecording() }
-            SmallButton("读取并生成") { state.recorderFetchAndGenerate() }
+            SmallButton("生成积木（新 ${s.freshCount}）", enabled = !fetching) { state.generateFromRecording() }
+            // 读取中禁用：连点会并发 fetchEvents，事件列表被覆盖，freshCount 也随之错乱。
+            SmallButton(if (fetching) "读取中…" else "读取并生成", enabled = !fetching) { state.recorderFetchAndGenerate() }
             SmallButton("导出脚本") { state.recorderExportScript() }
-            SmallButton("导入文件") { state.recorderImport() }
-            SmallButton("清空") { state.recorderClear() }
+            SmallButton("导入文件", enabled = !fetching) { state.recorderImport() }
+            SmallButton("清空", enabled = !fetching && s.events.isNotEmpty()) { state.confirmClearRecording = true }
         }
     ) { bodyMod ->
         Column(bodyMod) {
@@ -962,4 +964,6 @@ fun RecorderOverlay(state: StudioState) {
             )
         }
     }
+
+    if (state.confirmClearRecording) RecorderClearConfirmDialog(state, s.events.size)
 }

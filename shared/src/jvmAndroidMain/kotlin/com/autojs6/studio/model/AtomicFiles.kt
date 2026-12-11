@@ -17,7 +17,11 @@ import java.nio.file.StandardCopyOption
  */
 object AtomicFiles {
 
-    fun write(target: File, text: String) {
+    /**
+     * @param keepBackup 为 false 时不生成 `<name>.bak`。凭据文件要用它：`.bak` 不在备份排除规则的
+     *   精确文件名里，而且「关闭记住令牌」写入 `{}` 时，旧令牌恰好会被备份进去。
+     */
+    fun write(target: File, text: String, keepBackup: Boolean = true) {
         val dir = target.absoluteFile.parentFile ?: throw IOException("没有父目录：$target")
         if (!dir.exists() && !dir.mkdirs() && !dir.exists()) throw IOException("无法创建目录：$dir")
         // 临时文件名必须唯一。固定成 `${target.name}.tmp` 时，两个写入者（防抖保存与手动
@@ -30,7 +34,7 @@ object AtomicFiles {
                 out.flush()
                 out.fd.sync()
             }
-            if (target.exists()) backupBestEffort(target, dir)
+            if (keepBackup && target.exists()) backupBestEffort(target, dir)
             try {
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (e: AtomicMoveNotSupportedException) {

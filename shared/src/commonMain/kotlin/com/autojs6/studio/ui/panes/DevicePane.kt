@@ -792,7 +792,7 @@ internal fun StepControlFloatingLayer(
         Modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .background(Color.Black.copy(alpha = 0.28f))
+            .background(P.scrim)
             .clickable(
                 interactionSource = dismissInteraction,
                 indication = null,
@@ -975,7 +975,7 @@ internal fun StepAddActionFloatingLayer(
         Modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .background(Color.Black.copy(alpha = 0.28f))
+            .background(P.scrim)
             .clickable(
                 interactionSource = dismissInteraction,
                 indication = null,

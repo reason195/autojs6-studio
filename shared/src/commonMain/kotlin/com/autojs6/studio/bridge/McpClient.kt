@@ -115,6 +115,7 @@ class McpClient(
         const val RECENT_TASK_TITLE_VIEW_ID = "com.android.launcher:id/oplus_task_header_title_view"
         private val PROTOCOL_VERSION_RE = Regex("""^\d{4}-\d{2}-\d{2}$""")
         private val CONTROL_CHAR_RE = Regex("[\\u0000-\\u001f\\u007f]")
+        private val URL_USERINFO_RE = Regex("""://([^/@\s]+)@""")
 
         /**
          * 将 MCP 鉴权令牌规范化为 `Bearer <token>`，并拦截 CR/LF 等控制字符防止 HTTP 头注入。
@@ -485,7 +486,7 @@ class McpClient(
      * （`http://user:口令@host` 这种 Ktor 会原样写进异常消息）。
      */
     private fun redactUrl(raw: String): String {
-        val noUserInfo = raw.replace(Regex("""://([^/@\s]+)@"""), "://***@")
+        val noUserInfo = raw.replace(URL_USERINFO_RE, "://***@")
         return redactErrorText(noUserInfo, 400)
     }
 
@@ -734,6 +735,7 @@ class McpClient(
             }
         }
 
+        val screen = screenSizeOf(root)
         return DeviceInfo(
             manufacturer = build?.text("manufacturer")?.ifEmpty { build.text("brand") }
                 ?: root.text("manufacturer"),
@@ -748,7 +750,9 @@ class McpClient(
             time = root.text("time"),
             accessibilityReady = (acc?.get("operational") as? JsonPrimitive)?.contentOrNullSafe() == "true",
             batteryPercent = (root["battery"] as? JsonObject)?.text("percent").orEmpty(),
-            plugins = parsedPlugins
+            plugins = parsedPlugins,
+            screenWidth = screen.first,
+            screenHeight = screen.second
         )
     }
     suspend fun runScript(source: String, name: String): String {
@@ -1329,7 +1333,7 @@ class McpClient(
  *  - `HOST_ERROR` — usually a missing AutoJs6 working directory (create 「脚本」 on the phone).
  */
 private fun classifyToolError(tool: String, text: String): BridgeException {
-    val retry = Regex("""retryAfterMs\s*[":=]+\s*(\d+)""").find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+    val retry = RETRY_AFTER_MS_RE.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
     return when {
         text.contains("PAIRING_REQUIRED") -> BridgeException(
             "手机等待配对确认：请在这台手机上点「允许」（约 59 秒内），然后重试。原始信息：${redactErrorText(text)}",
@@ -1441,10 +1445,13 @@ internal fun isBridgeSizeLimitError(e: BridgeException): Boolean {
         msg.contains("exceeds the negotiated", ignoreCase = true)
 }
 
+private val RETRY_AFTER_MS_RE = Regex("""retryAfterMs\s*[":=]+\s*(\d+)""")
+private val TEMP_SCRIPT_UNSAFE_RE = Regex("[^A-Za-z0-9_\\-\\u4E00-\\u9FFF]")
+
 internal fun sanitizeTempScriptName(name: String): String {
     val cleaned = name.trim()
         .removeSuffix(".js")
-        .replace(Regex("[^A-Za-z0-9_\\-\\u4E00-\\u9FFF]"), "_")
+        .replace(TEMP_SCRIPT_UNSAFE_RE, "_")
         .trim('_')
         .take(48)
     return cleaned.ifEmpty { "a6studio_run" }

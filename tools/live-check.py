@@ -32,7 +32,9 @@ TEST = "com.autojs6.studio.LiveMcpTest"
 
 def load_servers(path: pathlib.Path) -> list[tuple[str, dict]]:
     """读取一份或多份拼接的 MCP 配置（AutoJs6 导出的文件常是两段 JSON 摞在一起）。"""
-    text = path.read_text(encoding="utf-8")
+    # AutoJs6 在 Windows 上导出的配置常带 UTF-8 BOM；用 utf-8 读会把 BOM 当成第一个字符，
+    # 下面的 raw_decode 直接抛 JSONDecodeError。
+    text = path.read_text(encoding="utf-8-sig")
     dec = json.JSONDecoder()
     servers: list[tuple[str, dict]] = []
     i = 0
@@ -48,7 +50,8 @@ def load_servers(path: pathlib.Path) -> list[tuple[str, dict]]:
 
 
 def mask(token: str) -> str:
-    return f"{token[:4]}…{token[-2:]}" if len(token) > 8 else "…"
+    # 只露末 2 位：足以核对「是不是这台设备的令牌」，又不泄露前缀（前缀熵低时可能被猜出）。
+    return f"…{token[-2:]}" if len(token) > 2 else "…"
 
 
 def gradlew() -> str:

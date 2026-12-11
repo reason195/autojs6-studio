@@ -3,6 +3,7 @@ package com.autojs6.studio.model
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import com.autojs6.studio.platform.nowMillis
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.random.Random
 
@@ -38,8 +39,10 @@ sealed interface ParamValue {
     }
 
     fun asNumber(fallback: Double = 0.0): Double = when (this) {
-        is Num -> value
-        is Text -> value.trim().toDoubleOrNull() ?: fallback
+        // NaN / ±Infinity 不是可用的数值：toDoubleOrNull 接受 "NaN"/"Infinity"，序列化后的非有限 Num
+        // 也会读回成这类 Text。放行的话 sleep(Inf.toLong()) 就是永久挂起。fallback 传 NaN 的哨兵用法不受影响。
+        is Num -> if (value.isFinite()) value else fallback
+        is Text -> value.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: fallback
         is Bool -> if (value) 1.0 else 0.0
     }
 
@@ -60,6 +63,7 @@ sealed interface ParamValue {
 
 object ParamValueSerializer : kotlinx.serialization.KSerializer<ParamValue> {
     private val delegate = JsonPrimitive.serializer()
+    private val element = JsonElement.serializer()
 
     override val descriptor = delegate.descriptor
 
@@ -74,8 +78,14 @@ object ParamValueSerializer : kotlinx.serialization.KSerializer<ParamValue> {
         delegate.serialize(encoder, prim)
     }
 
+    /**
+     * 参数值只应是 primitive。手改文件或旧版本写出的 `{"ms": [500]}` / `{"name": {"a": 1}}`
+     * 以前会让**整个工程**解析失败并进入只读保护；现在降级成它的 JSON 文本，
+     * 其余积木照常读出来，这一项参数在编辑器里可见、可改。
+     */
     override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): ParamValue {
-        val prim = delegate.deserialize(decoder)
+        val el = decoder.decodeSerializableValue(element)
+        val prim = el as? JsonPrimitive ?: return ParamValue.Text(el.toString())
         if (!prim.isString) {
             val numeric = prim.content.toDoubleOrNull()
             if (numeric != null) return ParamValue.Num(numeric)

@@ -33,6 +33,9 @@ import kotlinx.serialization.json.contentOrNull
     internal fun StudioState.proxyPinTokenFor(url: String): String =
         bridge.authMap()[normUrl(url)]?.removePrefix("Bearer ").orEmpty()
 
+    // extractAutoCandidates 的打分：「去完成」这类动作开头 / 含任务关键词的控件优先
+    private val AUTO_ACTION_RE = Regex("^(去|立即|马上|点击|继续|领取|签到|逛|看|完成|打开|搜索|查|抢|报名|参与|做任务|浏览|查看|领|抽|兑|换|下载|安装|开启|授权|同意)")
+    private val AUTO_TASK_WORDS_RE = Regex("(签到|领取|去完成|做任务|浏览|逛|看视频|赚|开宝箱|抽奖|参与|报名|抢|领券|领豆|金币|奖励|打卡|任务|福利|红包|优惠|补贴)")
     private val URL_BASIC_AUTH_RE = Regex("""://([^/@\s]+)@""")
     private val URL_QUERY_SECRET_RE = Regex(
         """([?&])(token|key|api_key|apikey|access_token|secret|password|passwd|pwd|auth|session|sid|wskey)=([^&#\s]+)""",
@@ -123,8 +126,6 @@ import kotlinx.serialization.json.contentOrNull
         val parsed = parseLayoutNodes(dump)
         val out = LinkedHashMap<String, AutoCand>()
         val clickableFlags = HashMap<String, Boolean>()
-        val action = Regex("^(去|立即|马上|点击|继续|领取|签到|逛|看|完成|打开|搜索|查|抢|报名|参与|做任务|浏览|查看|领|抽|兑|换|下载|安装|开启|授权|同意)")
-        val taskWords = Regex("(签到|领取|去完成|做任务|浏览|逛|看视频|赚|开宝箱|抽奖|参与|报名|抢|领券|领豆|金币|奖励|打卡|任务|福利|红包|优惠|补贴)")
         // 只对纯底部固定导航词在「完全不可点（含父/子容器也不可点）」时降权；不再误杀「国家补贴」「秒杀」等活动入口
         val navOnlyWhenNotClickable = setOf("首页", "推荐", "关注", "我的", "购物车", "消息", "分类")
         val dismissWords = setOf("返回", "关闭", "取消", "暂不", "以后再说", "跳过")
@@ -137,8 +138,8 @@ import kotlinx.serialization.json.contentOrNull
                 effClickable -> 1
                 else -> 0
             }
-            if (taskWords.containsMatchIn(clean)) s += 3
-            if (action.containsMatchIn(clean)) s += 2
+            if (AUTO_TASK_WORDS_RE.containsMatchIn(clean)) s += 3
+            if (AUTO_ACTION_RE.containsMatchIn(clean)) s += 2
             return s
         }
 
@@ -151,7 +152,7 @@ import kotlinx.serialization.json.contentOrNull
             val clean = label.trim()
             if (!n.clickable && (clean in navOnlyWhenNotClickable || clean in dismissWords)) continue
             val effClick = n.effectiveClickable
-            val worth = effClick || taskWords.containsMatchIn(clean) || action.containsMatchIn(clean) || clean.length <= 24
+            val worth = effClick || AUTO_TASK_WORDS_RE.containsMatchIn(clean) || AUTO_ACTION_RE.containsMatchIn(clean) || clean.length <= 24
             if (worth && !out.containsKey(label)) {
                 out[label] = AutoCand(if (rawText.isNotEmpty()) "text" else "desc", label)
                 clickableFlags[label] = effClick
@@ -193,6 +194,9 @@ import kotlinx.serialization.json.contentOrNull
         return p.booleanOrNull == true || p.contentOrNull == "true"
     }
 
+    /** 文本形式的 bounds：`[l,t][r,b]`（uiautomator dump 的写法）。 */
+    private val BOUNDS_TEXT_RE = Regex("\\[\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\]\\s*\\[\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\]")
+
     private fun parseBounds(el: JsonObject): IntArray {
         val b = el["bounds"] ?: el["boundsInScreen"] ?: return intArrayOf(0, 0, 0, 0)
         when (b) {
@@ -207,8 +211,7 @@ import kotlinx.serialization.json.contentOrNull
                 if (r != 0 || bo != 0) return intArrayOf(l, t, r, bo)
             }
             is JsonPrimitive -> {
-                val m = Regex("\\[\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\]\\s*\\[\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*\\]")
-                    .find(b.contentOrNull.orEmpty())
+                val m = BOUNDS_TEXT_RE.find(b.contentOrNull.orEmpty())
                 if (m != null) {
                     return intArrayOf(
                         m.groupValues[1].toIntOrNull() ?: 0, m.groupValues[2].toIntOrNull() ?: 0,

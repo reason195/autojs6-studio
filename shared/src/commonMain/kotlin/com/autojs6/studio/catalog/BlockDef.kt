@@ -67,9 +67,36 @@ class GenContext(
      */
     val moduleNames: Map<String, String> by lazy { Js.uniqueModuleNames(project.modules) }
 
+    /**
+     * 用户在标识符参数里声明的名字。临时变量跳过它们：用户把变量取名为 `_r1` 时，
+     * 与 kitClick 生成的 `var _r1` 同作用域重复声明，Rhino 编译期报错，整段脚本不执行。
+     * 前缀本身不改：已有工程的条件表达式、导入脚本和文档都直接引用 `_r` / `_cd` 这类名字。
+     */
+    private val userNames: Set<String> by lazy {
+        val out = mutableSetOf<String>()
+        fun walk(list: List<Block>) {
+            for (b in list) {
+                Diagnose.identifierParams[b.type].orEmpty().forEach { k -> b.params[k]?.asText()?.trim()?.let(out::add) }
+                Diagnose.identifierListParams[b.type].orEmpty().forEach { k ->
+                    b.params[k]?.asText().orEmpty().split(',').forEach { out += it.trim() }
+                }
+                b.children.values.forEach { walk(it) }
+            }
+        }
+        walk(listOf(project.root))
+        project.modules.forEach { m ->
+            m.args.split(',').forEach { out += it.trim() }
+            m.children.values.forEach { walk(it) }
+        }
+        out
+    }
+
     fun newVar(prefix: String = "v"): String {
-        counter += 1
-        return "_" + prefix + counter
+        while (true) {
+            counter += 1
+            val name = "_" + prefix + counter
+            if (name !in userNames) return name
+        }
     }
 
     fun has(block: Block, slot: String): Boolean = !block.children[slot].isNullOrEmpty()
@@ -80,7 +107,8 @@ class GenContext(
 
     /** Selector expression for a UI block: an explicit `expr` wins, then by/value. */
     fun selector(block: Block): String {
-        val expr = block.params["expr"]?.asText()?.trim()
+        // 照着语句写的 `text("a");` 末尾带分号，原样包括号会生成 `(text("a");).findOne()` 语法错误。
+        val expr = block.params["expr"]?.asText()?.trim()?.trimEnd(';')?.trim()
         if (!expr.isNullOrEmpty()) return "($expr)"
         val by = block.params["by"]?.asText() ?: "text"
         val value = block.params["value"]?.asText() ?: ""
@@ -181,10 +209,13 @@ object Js {
             .filter { Diagnose.isJsIdentifier(it) }
             .joinToString(", ")
 
+    /** 行首标记：含模板字面量的 rawJs 逐行打上，[indentLines] 跳过这些行，CodeGen 出口统一去掉。 */
+    const val VERBATIM = '\u0001'
+
     fun indentLines(text: String, level: Int): String {
         if (text.isEmpty() || level <= 0) return text
         val pad = "  ".repeat(level)
-        return text.split('\n').joinToString("\n") { if (it.isEmpty()) it else pad + it }
+        return text.split('\n').joinToString("\n") { if (it.isEmpty() || it[0] == VERBATIM) it else pad + it }
     }
 
     /** `mod_<name>` with non-identifier characters replaced (keeps CJK, like the web regex). */

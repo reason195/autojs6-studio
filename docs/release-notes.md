@@ -3,6 +3,10 @@
 每个版本一节，标题固定为 `## v<版本号>`；`tools/release-notes.py` 靠它切分发布说明，
 CI 在打 tag 时把对应小节连同产物的 SHA-256 一起写进 GitHub Release。
 
+附件只发布**正式签名产物**（`*-release.apk` + Windows 的 msi / zip）。debug APK 用公开的
+`tools/debug.keystore` 签名，任何人都能伪造升级包，因此**此后新的发布小节不再列 debug APK**——
+它只作为 CI 构建的临时 artifact。v1.0.1–v1.0.7 的历史小节保留当时的附件说明，不再改动。
+
 ## v1.0.7 · 2026-12-06
 
 全端简洁易用性深度升级：交互式推荐锚点选择、大脚本真机分片下发、中文人话画布摘要、静态诊断一键全修、ProxyPin 同名去重筛选、手机脚本搜索与实用护栏模板库。
@@ -255,7 +259,7 @@ SHA-256 由 CI 在构建后追加在本文末尾。
 哈希对不上任何固定内容，而 1.0.1 是第一个从 tag 到产物都能复现的版本。
 
 - 版本号统一由 `gradle.properties` 的 `a6studio.version` 提供（桌面 `packageVersion`、Android `versionName`），
-  `versionCode` 同步 +1
+  当时 `versionCode` 还是手改 +1（自第八轮起改为由版本号自动推导：`major*10000+minor*100+patch`，不再手改）
 - 发布说明从 `build/`（本机、不入库）移到 `docs/release-notes.md`，按版本分节
 - CI 改成「推 tag → 构建 → 计算 SHA-256 → 自动创建/更新 GitHub Release 并上传三件产物」，
   不用再手工 `gh release upload --clobber`

@@ -21,9 +21,14 @@ interface Platform {
     fun readClipboard(): String? = null
     fun setWindowTitle(title: String)
 
-    /** 采集目标 App 期间保活（Android 用前台服务；其他平台默认无操作）。 */
-    fun startKeepAlive() {}
-    fun stopKeepAlive() {}
+    /**
+     * 采集目标 App 期间保活（Android 用前台服务）。
+     * 返回是否成功启动；没有前台服务的平台返回 true（不需要保活，不算失败）。
+     */
+    fun startKeepAlive(): Boolean = true
+
+    /** 结束保活；返回是否成功停止。 */
+    fun stopKeepAlive(): Boolean = true
 }
 
 /** Default used by previews and tests. */

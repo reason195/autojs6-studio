@@ -83,7 +83,10 @@ data class DeviceInfo(
     /** True when AutoJs6's accessibility service is running — selectors never work without it. */
     val accessibilityReady: Boolean = false,
     val batteryPercent: String = "",
-    val plugins: List<DevicePluginStatus> = emptyList()
+    val plugins: List<DevicePluginStatus> = emptyList(),
+    /** 屏幕分辨率（像素）；0 表示插件没报告。诊断用它判断坐标积木是否越界。 */
+    val screenWidth: Int = 0,
+    val screenHeight: Int = 0
 ) {
     val label: String
         get() = listOf(manufacturer, model).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "未知设备" }
@@ -95,4 +98,16 @@ data class WindowInfo(val packageName: String = "", val activityName: String = "
 /** 目标设备屏幕像素尺寸；坐标手势按它换算，避免写死分辨率。 */
 data class ScreenSize(val width: Int = 0, val height: Int = 0) {
     val usable: Boolean get() = width > 0 && height > 0
+}
+
+/**
+ * device_info 里的屏幕分辨率。新插件放在 `display.{width,height}` 或 `screen.{width,height}`，
+ * 旧版是平铺的 `screenWidth` / `screenHeight`；都没有（或不是数字）就返回 0，表示未知。
+ */
+fun screenSizeOf(root: kotlinx.serialization.json.JsonObject): Pair<Int, Int> {
+    val d = (root["display"] ?: root["screen"]) as? kotlinx.serialization.json.JsonObject
+    fun dim(key: String, flat: String) =
+        ((d?.get(key) ?: root[flat]) as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.toInt() ?: 0
+    return dim("width", "screenWidth") to dim("height", "screenHeight")
 }

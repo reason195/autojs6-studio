@@ -179,7 +179,15 @@ class MainActivity : ComponentActivity() {
             snapshotFlow { studioState.stepBusy || studioState.aiAgentRunning || studioState.running }
                 .distinctUntilChanged()
                 .collect { busy ->
-                    if (busy) KeepAliveService.start(this@MainActivity) else KeepAliveService.stop(this@MainActivity)
+                    if (busy) {
+                        // 启动失败（如后台启动前台服务受限）要明确告诉用户：否则界面看似在跑，
+                        // 采集到一半进程被系统回收，状态与结果全丢。
+                        if (!KeepAliveService.start(this@MainActivity)) {
+                            studioState.toast("采集保活启动失败：系统未允许前台服务，采集期间后台可能被回收")
+                        }
+                    } else {
+                        KeepAliveService.stop(this@MainActivity)
+                    }
                 }
         }
         // 只在首次创建时申请通知权限，避免转屏等重建时反复弹窗

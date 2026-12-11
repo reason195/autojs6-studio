@@ -62,8 +62,8 @@ import kotlinx.coroutines.withContext
     /** 实测当前选定通道的真实对话接口连通性与耗时，让用户提前确认配置可用。 */
     fun StudioState.testLlmConnection(pid: LlmProviderId = llmProvider) {
         if (llmTestBusy) return
+        llmTestBusy = true
         scope.launch {
-            llmTestBusy = true
             llmTestStatus = "正在测试 ${pid.label.substringBefore("（")} 对话接口连通性…"
             try {
                 val (model, elapsedMs) = withContext(Dispatchers.Default) {
@@ -131,9 +131,10 @@ import kotlinx.coroutines.withContext
             try {
                 val fallbackName = picked.first.substringBeforeLast('.')
                 val irImported = com.autojs6.studio.importer.FlowIrImporter.tryImport(picked.second, fallbackName)
-                val p = irImported?.project ?: lenientJson.decodeFromString(
-                    com.autojs6.studio.model.Project.serializer(), picked.second
-                )
+                // 结构不规范的工程文件按宽松规则修补后导入；两种读法都失败才提示。
+                val p = irImported?.project
+                    ?: com.autojs6.studio.model.LenientProject.strictOrLenientProject(picked.second)
+                    ?: throw IllegalStateException("不是可识别的工程文件")
                 // Every other destructive path snapshots first; without this, importing the wrong
                 // .a6proj.json overwrote the project with no way back (save() also persisted it).
                 repo.snapshot("导入项目")
@@ -164,6 +165,7 @@ import kotlinx.coroutines.withContext
             )
             return
         }
+        cancelProjectScopedWork()
         repo.snapshot("新建项目")
         repo.setProjectDirect(Samples.emptyProject())
         refreshAll()

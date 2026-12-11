@@ -168,7 +168,8 @@ private class JsAstImporter(
         if (rawTexts.isEmpty()) return emptySet()
         val combined = rawTexts.joinToString("\n")
         return candidates.filter { fnName ->
-            Regex("""(?<![A-Za-z0-9_$.])\b${Regex.escape(fnName)}\b""").containsMatchIn(combined)
+            // 不用 \b：`$` 不是单词字符，`$helper` 这类名字前后的 \b 永远不成立，函数会被误判为未使用
+            Regex("""(?<![\w$.])${Regex.escape(fnName)}(?![\w$])""").containsMatchIn(combined)
         }.toSet()
     }
 

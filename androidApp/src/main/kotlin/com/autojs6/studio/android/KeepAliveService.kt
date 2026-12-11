@@ -43,16 +43,20 @@ class KeepAliveService : Service() {
         const val CHANNEL = "a6studio_keepalive"
         const val NOTIFICATION_ID = 4101
 
-        fun start(ctx: Context) {
-            runCatching {
-                val i = Intent(ctx, KeepAliveService::class.java)
-                ctx.startForegroundService(i)
-            }.onFailure { Log.w("KeepAliveService", "前台保活启动失败", it) }
-        }
+        /** 启动前台保活；返回 false 表示系统拒绝了启动（例如后台启动前台服务受限）。 */
+        fun start(ctx: Context): Boolean = runCatching {
+            ctx.startForegroundService(Intent(ctx, KeepAliveService::class.java))
+            true
+        }.onFailure {
+            Log.w("KeepAliveService", "前台保活启动失败", it)
+        }.getOrDefault(false)
 
-        fun stop(ctx: Context) {
-            runCatching { ctx.stopService(Intent(ctx, KeepAliveService::class.java)) }
-                .onFailure { Log.w("KeepAliveService", "前台保活停止失败", it) }
-        }
+        /** 停止前台保活；返回 false 表示停止调用本身抛了异常。 */
+        fun stop(ctx: Context): Boolean = runCatching {
+            ctx.stopService(Intent(ctx, KeepAliveService::class.java))
+            true
+        }.onFailure {
+            Log.w("KeepAliveService", "前台保活停止失败", it)
+        }.getOrDefault(false)
     }
 }

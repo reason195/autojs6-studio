@@ -4,6 +4,7 @@ import com.autojs6.studio.ai.AiGenMode
 import com.autojs6.studio.ai.AiWorkflowBuilder
 import com.autojs6.studio.ai.AiWorkflowRequest
 import com.autojs6.studio.bridge.ProxyPinFlow
+import com.autojs6.studio.config.StudioAppIds
 import com.autojs6.studio.security.Redaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -37,9 +38,8 @@ fun StudioState.requestAiWorkflowGenerate(
     }
     aiWorkflowPrompt = prompt
     aiWorkflowMode = mode
-    scope.launch {
-        aiWorkflowBusy = true
-        aiWorkflowStatus = "正在汇总真机画面与抓包上下文…"
+    aiWorkflowStatus = "正在汇总真机画面与抓包上下文…"
+    launchAiWorkflow {
         try {
             var nodes = stepAllBoundsNodes.ifEmpty { stepLayoutNodes }
             var pkg = stepTargetPkg
@@ -50,7 +50,7 @@ fun StudioState.requestAiWorkflowGenerate(
                 runSuspendCatching {
                     applyBridgeConfig()
                     val win = withContext(Dispatchers.Default) { bridge.currentWindow(timeoutMs = 5_000) }
-                    if (win.packageName.isNotBlank() && win.packageName != "com.autojs6.studio") {
+                    if (win.packageName.isNotBlank() && !StudioAppIds.isStudio(win.packageName)) {
                         pkg = win.packageName
                         if (appName.isBlank()) appName = pkg
                     }
@@ -129,7 +129,7 @@ fun StudioState.requestAiWorkflowGenerate(
                     if (preview.length > 1200) append("\n…")
                 }
                 aiWorkflowStatus = "即将发送脱敏上下文至云端大模型，请核对下方预览并点「确认生成」"
-                return@launch
+                return@launchAiWorkflow
             }
 
             pendingAiWorkflowRequest = null
@@ -139,8 +139,6 @@ fun StudioState.requestAiWorkflowGenerate(
             throw e
         } catch (e: Exception) {
             aiWorkflowStatus = "准备上下文失败：${safeErrorMessage(e)}"
-        } finally {
-            aiWorkflowBusy = false
         }
     }
 }
@@ -150,18 +148,37 @@ fun StudioState.confirmAiWorkflowCloudSend() {
     if (aiWorkflowBusy) return
     pendingAiWorkflowRequest = null
     pendingAiWorkflowPreview = null
-    scope.launch {
-        aiWorkflowBusy = true
+    launchAiWorkflow {
         try {
             executeAiWorkflowGenerate(req)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             aiWorkflowStatus = "AI 生成失败：${safeErrorMessage(e)}"
-        } finally {
-            aiWorkflowBusy = false
         }
     }
+}
+
+/**
+ * AI 生成任务的唯一出入口。busy 在 launch **之前**同步置位：Main 调度是排队执行的，旧写法在协程体里
+ * 才置位，连点两下会并发两次生成。句柄存进 [StudioState.aiWorkflowJob]，切换项目时才能真正取消；
+ * LAZY 启动保证协程体运行前句柄已赋值。finally 只在句柄仍是自己时复位——已被取消、替换的旧任务
+ * 不得清掉新任务的 busy。
+ */
+private fun StudioState.launchAiWorkflow(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
+    aiWorkflowBusy = true
+    val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        try {
+            block()
+        } finally {
+            if (aiWorkflowJob === coroutineContext[kotlinx.coroutines.Job]) {
+                aiWorkflowJob = null
+                aiWorkflowBusy = false
+            }
+        }
+    }
+    aiWorkflowJob = job
+    job.start()
 }
 
 fun StudioState.cancelAiWorkflowCloudSend() {
@@ -271,8 +288,8 @@ private fun StudioState.ensureProxyPinConfigured() {
 /** 读取 ProxyPin 已保存的历史抓包会话列表（`list_histories`）。 */
 fun StudioState.loadProxyPinHistories() {
     if (proxyPinActionBusy) return
+    proxyPinActionBusy = true
     scope.launch {
-        proxyPinActionBusy = true
         trafficStatus = "正在读取 ProxyPin 历史抓包会话…"
         try {
             ensureProxyPinConfigured()
@@ -315,8 +332,8 @@ fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQ
     }
     if (proxyPinActionBusy || aiBusy) return
     proxyPinBodySearchQuery = kw
+    proxyPinActionBusy = true
     scope.launch {
-        proxyPinActionBusy = true
         trafficStatus = "正在 ProxyPin 请求/响应体全文搜索「$kw」…"
         try {
             ensureProxyPinConfigured()
@@ -354,8 +371,8 @@ fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQ
 fun StudioState.inspectTrafficFlow(flow: TrafficFlow) {
     if (proxyPinActionBusy) return
     selectedTrafficFlowId = flow.flowId
+    proxyPinActionBusy = true
     scope.launch {
-        proxyPinActionBusy = true
         selectedTrafficDetailText = "正在读取 ${flow.method} ${flow.path} 详情…"
         try {
             ensureProxyPinConfigured()
@@ -424,8 +441,8 @@ fun StudioState.replaySelectedTrafficFlow() {
         return
     }
     if (proxyPinActionBusy) return
+    proxyPinActionBusy = true
     scope.launch {
-        proxyPinActionBusy = true
         trafficStatus = "正在重放 ${flow.method} ${flow.path} …"
         try {
             ensureProxyPinConfigured()
@@ -463,8 +480,8 @@ fun StudioState.exportSelectedFlowCurl() {
         return
     }
     if (proxyPinActionBusy) return
+    proxyPinActionBusy = true
     scope.launch {
-        proxyPinActionBusy = true
         try {
             ensureProxyPinConfigured()
             val resp = withContext(Dispatchers.Default) {
@@ -493,8 +510,8 @@ fun StudioState.exportSelectedFlowCurl() {
 /** 诊断 ProxyPin HTTPS 解密开关与黑白名单配置（`get_ssl_proxying_list`）。 */
 fun StudioState.diagnoseProxyPinSsl() {
     if (proxyPinActionBusy) return
+    proxyPinActionBusy = true
     scope.launch {
-        proxyPinActionBusy = true
         proxyPinSslDiagnosis = "正在检查 ProxyPin HTTPS 解密与黑白名单配置…"
         try {
             ensureProxyPinConfigured()

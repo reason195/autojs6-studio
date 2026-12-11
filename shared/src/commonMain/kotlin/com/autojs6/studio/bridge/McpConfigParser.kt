@@ -126,6 +126,8 @@ object McpConfigParser {
     private val urlRe = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
     private val hostRe = Regex("""^((?:\d{1,3}\.){3}\d{1,3}|localhost)(?::(\d{2,5}))?(/\S*)?$""", RegexOption.IGNORE_CASE)
     private val kvRe = Regex("""(\w+)\s*[=:]\s*("[^"]*"|\S+)""")
+    private val kvWordRe = Regex("""^[A-Za-z_]\w*=[^=].*""")
+    private val wsRe = Regex("\\s+")
 
     private fun fromText(text: String, out: MutableList<McpServerConfig>, defaultPort: Int = DEFAULT_PORT) {
         var last: Int = -1 // index in out of the last device read from text, for a token on the next line
@@ -146,14 +148,13 @@ object McpConfigParser {
             val kv = kvRe.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim('"') }
             val url = urlRe.find(line)?.value
                 ?: kv["url"]
-                ?: line.split(Regex("\\s+")).firstOrNull()?.takeIf { hostRe.matches(it) }
+                ?: line.split(wsRe).firstOrNull()?.takeIf { hostRe.matches(it) }
                 ?: continue
             val tokenFromKv = kv["token"] ?: kv["authorization"] ?: kv["bearer"]
             // Otherwise the token is the first word after the URL that is not another key=value.
             // Base64 tokens often end with '=' or '==' padding, so only treat `word=<non-=>...` as key=value.
             val after = line.substringAfter(url, "").trim()
-            val kvWordRe = Regex("""^[A-Za-z_]\w*=[^=].*""")
-            val bare = after.split(Regex("\\s+")).firstOrNull {
+            val bare = after.split(wsRe).firstOrNull {
                 it.isNotEmpty() && !kvWordRe.matches(it) && !it.contains(':') && it.length >= 8
             }
             val token = stripBearer(tokenFromKv ?: bare.orEmpty())

@@ -1,9 +1,9 @@
 package com.autojs6.studio.store
 
+import com.autojs6.studio.model.LenientProject
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.ProjectStorage
 import com.autojs6.studio.platform.nowMillis
-import kotlinx.serialization.json.Json
 
 /** 项目库条目（列表展示用）。 */
 data class LibraryEntry(val slot: String, val name: String, val blockCount: Int, val deviceScriptPath: String)
@@ -13,8 +13,6 @@ data class LibraryEntry(val slot: String, val name: String, val blockCount: Int,
  * 其他项目存为 projects/<slot>.json。切换 = 把当前项目存回库里，再把目标载入当前。
  */
 class ProjectLibrary(private val storage: ProjectStorage, private val repo: ProjectRepo) {
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
-
     /** 当前项目在库里的槽位：用 createdAt 作稳定 id，没有就补一个。 */
     private fun slotOf(p: Project): String = "p_" + (if (p.createdAt > 0) p.createdAt else 0L).toString(36)
 
@@ -33,8 +31,7 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
     private fun slotFor(p: Project): String {
         val base = slotOf(p)
         val existing = storage.libraryRead(base) ?: return base
-        val same = runCatching { json.decodeFromString(Project.serializer(), existing) }
-            .getOrNull()?.createdAt == p.createdAt
+        val same = LenientProject.read(existing)?.first?.createdAt == p.createdAt
         return if (same) base else base + "_" + nowMillis().toString(36) + kotlin.random.Random.nextInt(1, 4096).toString(36)
     }
 
@@ -52,8 +49,7 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
         val currentSlot = slotOf(repo.current)
         return runCatching { storage.librarySlots() }.getOrDefault(emptyList())
             .filter { it != currentSlot }.mapNotNull { slot ->
-            val p = storage.libraryRead(slot)?.let { runCatching { json.decodeFromString(Project.serializer(), it) }.getOrNull() }
-                ?: return@mapNotNull null
+            val p = storage.libraryRead(slot)?.let { LenientProject.read(it)?.first } ?: return@mapNotNull null
             LibraryEntry(slot, p.name, countBlocks(p), p.deviceScriptPath)
         }.sortedBy { it.name }
     }
@@ -68,15 +64,15 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
         if (repo.saveBlockedReason != null) return false
         val p = ensureCreatedAt()
         return runCatching {
-            storage.libraryWrite(slotFor(p), json.encodeToString(Project.serializer(), p))
+            storage.libraryWrite(slotFor(p), LenientProject.encode(p))
         }.isSuccess
     }
 
     /** 切换到库里的项目；返回错误文案或 null。 */
     fun switchTo(slot: String): String? {
         val raw = storage.libraryRead(slot) ?: return "找不到该项目"
-        val target = runCatching { json.decodeFromString(Project.serializer(), raw) }.getOrNull()
-            ?.takeIf { it.root.type.isNotEmpty() } ?: return "项目文件损坏，无法切换"
+        val target = LenientProject.read(raw)?.first?.takeIf { it.root.type.isNotEmpty() }
+            ?: return "项目文件损坏，无法切换"
         val previous = repo.current
         if (!stashCurrent()) return "当前项目处于只读保护，请先恢复或导出"
         repo.setProject(target, "切换项目", snapshot = false)
@@ -105,7 +101,7 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
         if (repo.saveBlockedReason != null) return "当前项目处于只读保护，先恢复或导出再复制"
         val p = repo.current.copy(name = repo.current.name + " 副本", createdAt = nowMillis() + 2)
         return runCatching {
-            storage.libraryWrite(allocateNewSlot(p), json.encodeToString(Project.serializer(), p))
+            storage.libraryWrite(allocateNewSlot(p), LenientProject.encode(p))
         }.exceptionOrNull()?.let { it.message ?: "复制失败" }
     }
 
@@ -114,9 +110,9 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
 
     fun rename(slot: String, newName: String): Boolean {
         val raw = storage.libraryRead(slot) ?: return false
-        val p = runCatching { json.decodeFromString(Project.serializer(), raw) }.getOrNull() ?: return false
+        val p = LenientProject.read(raw)?.first ?: return false
         return runCatching {
-            storage.libraryWrite(slot, json.encodeToString(Project.serializer(), p.copy(name = newName.ifBlank { p.name })))
+            storage.libraryWrite(slot, LenientProject.encode(p.copy(name = newName.ifBlank { p.name })))
         }.isSuccess
     }
 }
