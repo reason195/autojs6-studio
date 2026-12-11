@@ -90,7 +90,13 @@ import kotlinx.serialization.json.contentOrNull
             } catch (e: Exception) {
                 if (connectSeq != mySeq || normUrl(bridgeUrl) != targetNorm) return@launch
                 appendDevice("error", describeBridgeFailure(e))
-                deviceStatusText = "真机：连接失败"
+                // 401 不是「连不上」：地址已经通了，只是令牌被服务端拒绝。状态行要能一眼区分，
+                // 否则用户只看到「连接失败」，会去查 Wi-Fi / IP / 端口——debug 版首次安装最常见的就是这种。
+                deviceStatusText = if ((e as? com.autojs6.studio.bridge.BridgeException)?.code == "UNAUTHORIZED") {
+                    "真机：令牌被拒（401）"
+                } else {
+                    "真机：连接失败"
+                }
                 deviceStatusLevel = "err"
                 autojs6Conn = "err"
             }

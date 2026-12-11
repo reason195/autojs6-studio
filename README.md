@@ -31,6 +31,10 @@ Windows / macOS / Linux 桌面端用 Compose Desktop，Android 用 Jetpack Compo
 # 产物：androidApp/build/outputs/apk/debug/androidApp-debug.apk
 # debug 包的 applicationId 带 .debug 后缀（com.autojs6.studio.debug），与正式版数据隔离：
 # 工程库、令牌各存各的——debug 版读不到正式版的私有数据，这是预期行为。
+# 因此 debug 版第一次连真机要重新导入一次地址+令牌（它的私有目录是空的）：
+#   正式版 → 真机 → 「地址、令牌与导入设置 → 复制全部配置」→ debug 版 → 「从剪贴板导入 MCP 配置」
+#   （也可用 AutoJs6 → 插件 → MCP Server → 设置 → 「复制客户端配置」，在同一台手机上直接导入）
+# 没导入时服务端返回 401，连接状态会显示「真机：令牌被拒（401）」，不是连不上。
 
 # 核心逻辑单测（约 460 项）
 ./gradlew :shared:jvmTest
