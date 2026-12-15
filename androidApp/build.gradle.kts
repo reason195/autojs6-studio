@@ -76,9 +76,7 @@ android {
 
     buildTypes {
         debug {
-            // 与正式版数据隔离：debug 包的私有目录、通知渠道、令牌各存各的，避免调试版读到正式版凭据。
-            // 运行时判断 Studio 自身包名请走 config/StudioAppIds.kt，不要再写死 "com.autojs6.studio"。
-            applicationIdSuffix = ".debug"
+            // 不区分 debug/release：两者共用 applicationId com.autojs6.studio，共享同一份私有数据。
             signingConfig = signingConfigs.getByName("debug")
         }
         release {

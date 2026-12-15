@@ -11,22 +11,21 @@ import kotlin.test.assertTrue
 /**
  * 第八轮审查（2026-12-10）：安全 / 构建。
  *
- * 一是 Studio 自身包名收敛到 [StudioAppIds]（debug 版带 `.debug` 后缀，历史 10 处字面量比较会漏判）；
+ * 一是 Studio 自身包名收敛到 [StudioAppIds]（2026-12-15 已取消 debug/release 区分，只有一个包名）；
  * 二是 versionCode 由版本号唯一推导，且非法版本号必须当场失败而不是悄悄回退。
  */
 class SecurityBuildHardeningTest {
 
     @Test
-    fun studioAppIdsCoverBothReleaseAndDebug() {
+    fun studioAppIdIsSingleSource() {
         assertEquals("com.autojs6.studio", StudioAppIds.RELEASE)
-        assertEquals("com.autojs6.studio.debug", StudioAppIds.DEBUG)
-        assertEquals(setOf(StudioAppIds.RELEASE, StudioAppIds.DEBUG), StudioAppIds.ALL)
+        assertEquals(setOf(StudioAppIds.RELEASE), StudioAppIds.ALL)
     }
 
     @Test
-    fun debugPackageIsRecognizedAsStudioItself() {
-        assertTrue(StudioAppIds.isStudio("com.autojs6.studio.debug"), "debug 版也是 Studio 自己")
+    fun studioAppIdIsStudioItselfAndHasNoDebugVariant() {
         assertTrue(StudioAppIds.isStudio("com.autojs6.studio"), "正式版是 Studio 自己")
+        assertFalse(StudioAppIds.isStudio("com.autojs6.studio.debug"), "已取消 debug 后缀包名")
     }
 
     @Test

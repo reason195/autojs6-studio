@@ -490,7 +490,7 @@ def check_studio_package_single_source(report: Report) -> None:
         for line in studio_package_literal_lines(read_text(path)):
             report.error(
                 "studio-package",
-                "Studio 自身包名写死；debug 版的 .debug 后缀会漏判，请用 StudioAppIds.isStudio(...)",
+                "Studio 自身包名写死；请用 StudioAppIds.isStudio(...)",
                 f"{r}:{line}",
             )
 
