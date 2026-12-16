@@ -8,14 +8,15 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 
-/** 语法高亮配色，浅/暗两套。 */
+/** 语法高亮配色，浅/暗两套（参考 AutoJs6 编辑器 light_plus / dark_plus 主题）。 */
 data class SyntaxColors(
     val keyword: Color, val string: Color, val comment: Color,
-    val number: Color, val api: Color, val plain: Color
+    val number: Color, val api: Color, val plain: Color,
+    val regexp: Color = Color(0xFF811F3F)
 ) {
     companion object {
-        val Light = SyntaxColors(Color(0xFF7C3AED), Color(0xFF15803D), Color(0xFF94A3B8), Color(0xFFC2410C), Color(0xFF2563EB), Color(0xFF0F172A))
-        val Dark = SyntaxColors(Color(0xFFC792EA), Color(0xFF7EE787), Color(0xFF6E7681), Color(0xFFFFA657), Color(0xFF79C0FF), Color(0xFFE6EDF3))
+        val Light = SyntaxColors(Color(0xFF7C3AED), Color(0xFF15803D), Color(0xFF64748B), Color(0xFFC2410C), Color(0xFF2563EB), Color(0xFF0F172A), Color(0xFF811F3F))
+        val Dark = SyntaxColors(Color(0xFFC792EA), Color(0xFF7EE787), Color(0xFF6A9955), Color(0xFFFFA657), Color(0xFF79C0FF), Color(0xFFE6EDF3), Color(0xFFD16969))
     }
 }
 
@@ -24,21 +25,32 @@ data class SyntaxColors(
  * 按行处理（CodePane 本身按行渲染），跨行块注释用 [inBlockComment] 状态衔接。
  */
 object JsSyntaxHighlighter {
+    private val REGEX_PRECEDING_KEYWORDS = setOf(
+        "return", "throw", "case", "in", "of", "typeof", "void", "delete", "new", "else", "do", "await", "yield"
+    )
     private val KEYWORDS = setOf(
         "var", "let", "const", "function", "return", "if", "else", "for", "while", "do", "break",
         "continue", "switch", "case", "default", "try", "catch", "finally", "throw", "new", "typeof",
         "instanceof", "in", "of", "this", "delete", "void", "null", "undefined", "true", "false"
     )
     private val API = setOf(
-        "auto", "text", "desc", "id", "className", "click", "longClick", "sleep", "toast", "log",
-        "console", "launch", "launchApp", "app", "swipe", "press", "back", "home", "images",
+        "auto", "autojs", "automator", "text", "desc", "id", "className", "packageName", "content",
+        "click", "longClick", "sleep", "toast", "toastLog", "log", "print", "console", "launch",
+        "launchApp", "launchPackage", "app", "swipe", "press", "back", "home", "recents", "images",
         "captureScreen", "requestScreenCapture", "device", "files", "threads", "events", "ui",
-        "selector", "textContains", "descContains", "idContains", "textMatch", "descMatch",
-        "idMatch", "classNameMatch", "waitFor", "exists", "findOne", "findOnce", "pickup", "detect",
-        "smartClick", "clickIfExists", "clickAny", "findAny", "scrollUntil", "typeInto",
-        "dismissPopups", "waitForStable", "waitForGone", "waitForVisible", "launchAndWait",
-        "backUntil", "backToApp", "toggle", "select", "flow", "ocr", "barcode", "pangu",
-        "opencc", "ai", "aj6_kit", "setClip", "getClip", "http", "shell", "exit"
+        "selector", "select", "textContains", "descContains", "idContains", "contentContains",
+        "classNameContains", "textMatch", "descMatch", "idMatch", "contentMatch", "classNameMatch",
+        "textMatches", "descMatches", "idMatches", "contentMatches", "waitFor", "exists", "findOne",
+        "findOnce", "untilFind", "pickup", "detect", "smartClick", "clickIfExists", "clickAny",
+        "findAny", "scrollUntil", "typeInto", "dismissPopups", "waitForStable", "waitForGone",
+        "waitForVisible", "launchAndWait", "backUntil", "backToApp", "toggle", "flow", "ocr",
+        "barcode", "qrcode", "yolo", "pangu", "opencc", "pinyin", "pinyin4j", "ai", "shizuku",
+        "notice", "alarms", "tts", "speech", "pdf", "xlsx", "epub", "mail", "sqlite", "crypto",
+        "mime", "nanoid", "jsox", "fmt", "compose", "imgui", "mediainfo", "dialogs", "floaty",
+        "sensors", "storages", "timers", "tasks", "colors", "base64", "zip", "web", "webview",
+        "util", "engines", "media", "setClip", "getClip", "http", "shell", "exit",
+        "currentPackage", "currentActivity", "waitForActivity", "waitForPackage",
+        "setScreenMetrics", "cX", "cY", "cYx", "cXy", "isNullish"
     )
 
     fun highlight(line: String, c: SyntaxColors, startInBlockComment: Boolean = false): Pair<AnnotatedString, Boolean> {
@@ -61,6 +73,40 @@ object JsSyntaxHighlighter {
                 when {
                     line.startsWith("//", i) -> { span(c.comment, line.substring(i), italic = true); i = n }
                     line.startsWith("/*", i) -> { inBlock = true }
+                    ch == '/' -> {
+                        var p = i - 1
+                        while (p >= 0 && line[p].isWhitespace()) p--
+                        val canStartRegex = when {
+                            p < 0 -> true
+                            line[p] == '+' || line[p] == '-' -> !(p > 0 && line[p - 1] == line[p])
+                            line[p] in "=([,;:!&|?*~^%{}" -> true
+                            line[p].isLetterOrDigit() || line[p] == '_' || line[p] == '$' -> {
+                                var ws = p
+                                while (ws > 0 && (line[ws - 1].isLetterOrDigit() || line[ws - 1] == '_' || line[ws - 1] == '$')) ws--
+                                val notMember = ws == 0 || line[ws - 1] != '.'
+                                notMember && line.substring(ws, p + 1) in REGEX_PRECEDING_KEYWORDS
+                            }
+                            else -> false
+                        }
+                        var j = if (canStartRegex) i + 1 else n
+                        var inClass = false
+                        while (j < n) {
+                            val cj = line[j]
+                            if (cj == '\\') { j += 2; continue }
+                            if (cj == '[') inClass = true
+                            else if (cj == ']' && inClass) inClass = false
+                            else if (cj == '/' && !inClass) break
+                            j++
+                        }
+                        if (canStartRegex && j < n && j > i + 1 && line[j] == '/') {
+                            var k = j + 1
+                            while (k < n && line[k] in "gimsuydv") k++
+                            span(c.regexp, line.substring(i, k))
+                            i = k
+                        } else {
+                            span(c.plain, "/"); i++
+                        }
+                    }
                     ch == '"' || ch == '\'' || ch == '`' -> {
                         var j = i + 1
                         while (j < n && line[j] != ch) { if (line[j] == '\\') j++; j++ }

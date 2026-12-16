@@ -129,7 +129,7 @@ fun HelpPane(
         ) {
             HelpItem("生成的是标准 AutoJs6（Rhino）脚本，可直接导出并导入 AutoJs6 运行。")
             HelpItem("真机录制期间脚本常驻触摸监听时 MCP 暂不应答：操作完请在手机停止脚本再点「读取并生成」。")
-            HelpItem("部分机型不向无障碍服务分发触摸事件，若录不到请改用「拾取」或「导入 JS 脚本」。")
+            HelpItem("部分机型不向无障碍服务分发触摸事件，若录不到请改用「拾取」或「导入 JS 脚本」；Android 13+ 若无法开启无障碍，请先在系统「应用信息 → 右上角更多 → 允许受限设置」。")
         }
 
         if (state != null) {
@@ -166,7 +166,7 @@ fun HelpPane(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    listOf("uiSelectorType", "image", "ocr", "flow", "pangu", "yolo", "barcode", "upgradeTo68").forEach { topic ->
+                    listOf("uiSelectorType", "image", "ocr", "flow", "pangu", "yolo", "barcode", "shizuku", "notice", "upgradeTo68").forEach { topic ->
                         SmallButton(topic, enabled = !state.deviceDocsLoading) {
                             state.deviceDocsQuery = topic
                             state.readDeviceDoc(topic)

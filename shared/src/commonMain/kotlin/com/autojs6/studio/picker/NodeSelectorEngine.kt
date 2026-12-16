@@ -116,7 +116,10 @@ object NodeSelectorEngine {
     /** 生成标准 AutoJs6 定位与点击代码（含 `compass` 路径）。 */
     fun buildLocateCode(by: String, value: String, compass: String = ""): String {
         val fn = when (by) {
-            "text", "desc", "id", "textContains", "descContains" -> by
+            "text", "desc", "content", "id", "className",
+            "textContains", "descContains", "contentContains", "idContains", "classNameContains",
+            "textMatch", "descMatch", "contentMatch", "idMatch", "classNameMatch",
+            "textMatches", "descMatches", "contentMatches", "idMatches", "classNameMatches" -> by
             else -> "text"
         }
         val q = Js.quote(value)

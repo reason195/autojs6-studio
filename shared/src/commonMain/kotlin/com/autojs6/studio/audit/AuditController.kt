@@ -44,6 +44,7 @@ class AuditController(
         "id", "idMatches", "idMatch", "idContains", "idStartsWith", "idEndsWith",
         "text", "textContains", "textMatches", "textMatch", "textStartsWith", "textEndsWith",
         "desc", "descContains", "descMatches", "descMatch", "descStartsWith", "descEndsWith",
+        "content", "contentContains", "contentMatches", "contentMatch",
         "className", "classNameContains", "classNameMatches", "classNameMatch"
     )
     private val fn = bySet.associateWith { it }
@@ -130,10 +131,25 @@ class AuditController(
 
     private suspend fun auditOne(row: AuditRow): AuditRow {
         if (row.expr.isNotEmpty()) return row.copy(status = AuditStatus.EXPR)
-        val selector = SelectorDialectTranslator.toBridgeSelector(row.by, row.value)
+        val selectors = SelectorDialectTranslator.toBridgeSelectors(row.by, row.value)
+        val selector = selectors.first()
         return try {
-            val f = bridge.uiFind(selector, 20)
-            when (f.count) {
+            val (hitCount, hitNodes) = if (selectors.size == 1) {
+                val f = bridge.uiFind(selector, 20)
+                f.count to parseNodes(f.nodesJson)
+            } else {
+                val merged = LinkedHashMap<String, JsonObject>()
+                var fallbackSum = 0
+                for (sel in selectors) {
+                    val f = bridge.uiFind(sel, 20)
+                    val parsed = parseNodes(f.nodesJson)
+                    if (parsed.isEmpty()) fallbackSum += f.count
+                    parsed.forEach { n -> merged.putIfAbsent(n.toString(), n) }
+                }
+                val count = if (merged.isNotEmpty()) merged.size else fallbackSum
+                count to merged.values.toList()
+            }
+            when (hitCount) {
                 0 -> {
                     var note = "这条选择器在当前页面找不到节点"
                     var nearFix: Pair<String, String>? = null
@@ -166,13 +182,13 @@ class AuditController(
                     row.copy(status = AuditStatus.MISSING, count = 0, note = note, fix = nearFix)
                 }
                 1 -> {
-                    val node = parseNodes(f.nodesJson).firstOrNull()?.let { PickerLogic.normalize(it) }
+                    val node = hitNodes.firstOrNull()?.let { PickerLogic.normalize(it) }
                     val score = node?.let { PickerLogic.scoreOf(Candidate(row.by, row.value, ""), it, 1) }
                     row.copy(status = AuditStatus.UNIQUE, count = 1, note = "", score = score)
                 }
                 else -> {
-                    var note = "命中 ${f.count} 个，点击会落到第一个"
-                    val first = parseNodes(f.nodesJson).firstOrNull()?.let { PickerLogic.normalize(it) }
+                    var note = "命中 $hitCount 个，点击会落到第一个"
+                    val first = hitNodes.firstOrNull()?.let { PickerLogic.normalize(it) }
                     var fix: Pair<String, String>? = null
                     if (first != null) {
                         val alternatives = PickerLogic.buildCandidates(first)
@@ -192,7 +208,7 @@ class AuditController(
                             }
                         }
                     }
-                    row.copy(status = AuditStatus.MULTIPLE, count = f.count, note = note, fix = fix)
+                    row.copy(status = AuditStatus.MULTIPLE, count = hitCount, note = note, fix = fix)
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {

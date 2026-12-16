@@ -485,8 +485,29 @@ object SelectorDialectTranslator {
             "descEndsWith" -> put("descMatches", ".*${escapeRegexLiteral(value)}$")
             "descMatch" -> put("descMatches", toWholeStringContainsRegex(value))
 
+            "content" -> put("text", value)
+            "contentContains" -> put("textContains", value)
+            "contentStartsWith" -> put("textMatches", "^${escapeRegexLiteral(value)}.*")
+            "contentEndsWith" -> put("textMatches", ".*${escapeRegexLiteral(value)}$")
+            "contentMatch" -> put("textMatches", toWholeStringContainsRegex(value))
+            "contentMatches" -> put("textMatches", value)
+
             else -> put("text", value)
         }
+    }
+
+    /**
+     * 将选择器展开为一组 `BridgeSelector`：对于 AutoJs6 6.8.1 的 `content*`（匹配 `text` 或 `desc`），
+     * 拆成 `text*` 与 `desc*` 两条查询，避免 `BridgeSelector` 拒绝未知键或退化成精确 `text`。
+     */
+    fun toBridgeSelectors(by: String, value: String): List<JsonObject> = when (by) {
+        "content" -> listOf(toBridgeSelector("text", value), toBridgeSelector("desc", value))
+        "contentContains" -> listOf(toBridgeSelector("textContains", value), toBridgeSelector("descContains", value))
+        "contentStartsWith" -> listOf(toBridgeSelector("textStartsWith", value), toBridgeSelector("descStartsWith", value))
+        "contentEndsWith" -> listOf(toBridgeSelector("textEndsWith", value), toBridgeSelector("descEndsWith", value))
+        "contentMatch" -> listOf(toBridgeSelector("textMatch", value), toBridgeSelector("descMatch", value))
+        "contentMatches" -> listOf(toBridgeSelector("textMatches", value), toBridgeSelector("descMatches", value))
+        else -> listOf(toBridgeSelector(by, value))
     }
 
     /**

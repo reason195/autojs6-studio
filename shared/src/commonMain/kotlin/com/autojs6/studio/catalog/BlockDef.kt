@@ -114,9 +114,11 @@ class GenContext(
         val value = block.params["value"]?.asText() ?: ""
         val fn = when (by) {
             "id" -> "id"
+            "idContains" -> "idContains"
             "idMatch" -> "idMatch"
             "idMatches" -> "idMatches"
             "className" -> "className"
+            "classNameContains" -> "classNameContains"
             "classNameMatch" -> "classNameMatch"
             "classNameMatches" -> "classNameMatches"
             "textContains" -> "textContains"
@@ -126,6 +128,10 @@ class GenContext(
             "descMatch" -> "descMatch"
             "descMatches" -> "descMatches"
             "desc" -> "desc"
+            "content" -> "content"
+            "contentContains" -> "contentContains"
+            "contentMatch" -> "contentMatch"
+            "contentMatches" -> "contentMatches"
             else -> "text"
         }
         return "$fn(${quote(value)})"

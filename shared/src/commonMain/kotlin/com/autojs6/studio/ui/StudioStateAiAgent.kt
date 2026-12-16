@@ -174,14 +174,16 @@ private class McpAgentDeviceDriver(
                 }
             }
         }
-        // 2. 指定了 by/value 时按方言翻译后的 selector 点击
+        // 2. 指定了 by/value 时按方言翻译后的 selector 点击（content* 会依次尝试 text* / desc*）
         if (value.isNotBlank()) {
-            val sel = SelectorDialectTranslator.toBridgeSelector(by.ifBlank { "text" }, value)
-            val tried = withContext(Dispatchers.Default) {
-                runSuspendCatching { state.bridge.uiClick(selector = sel) }
-            }
-            if (tried.isSuccess) {
-                return "已按 ${by.ifBlank { "text" }}(\"$value\") 点击：${tried.getOrNull()?.text.orEmpty().take(60)}"
+            val selectors = SelectorDialectTranslator.toBridgeSelectors(by.ifBlank { "text" }, value)
+            for (sel in selectors) {
+                val tried = withContext(Dispatchers.Default) {
+                    runSuspendCatching { state.bridge.uiClick(selector = sel) }
+                }
+                if (tried.isSuccess) {
+                    return "已按 ${by.ifBlank { "text" }}(\"$value\") 点击：${tried.getOrNull()?.text.orEmpty().take(60)}"
+                }
             }
         }
         // 3. 视觉节点或选择器失败时再退回坐标点击（需开启 ui_gesture）
@@ -192,9 +194,18 @@ private class McpAgentDeviceDriver(
             }
             return "已点击节点坐标「${node.label.ifBlank { value }}」(${target.first},${target.second}) ${res.text.take(60)}"
         }
-        val fallbackSel = SelectorDialectTranslator.toBridgeSelector(by.ifBlank { "text" }, value)
-        val res = withContext(Dispatchers.Default) { state.bridge.uiClick(selector = fallbackSel) }
-        return "已按 $by(\"$value\") 点击：${res.text.take(60)}"
+        val fallbackSelectors = SelectorDialectTranslator.toBridgeSelectors(by.ifBlank { "text" }, value)
+        var lastError: Throwable? = null
+        for (sel in fallbackSelectors) {
+            val res = withContext(Dispatchers.Default) {
+                runSuspendCatching { state.bridge.uiClick(selector = sel) }
+            }
+            if (res.isSuccess) {
+                return "已按 $by(\"$value\") 点击：${res.getOrThrow().text.take(60)}"
+            }
+            lastError = res.exceptionOrNull()
+        }
+        throw lastError ?: IllegalStateException("点击失败：$by(\"$value\")")
     }
 
     override suspend fun clickXy(x: Int, y: Int): String {

@@ -281,7 +281,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        "无障碍未开启，控件选择器将不可用",
+                                        "无障碍未开启，控件选择器将不可用（Android 13+ 请先在系统应用信息右上角「⋮」→「允许受限设置」）",
                                         fontSize = 10.5.sp,
                                         color = P.warn,
                                         modifier = Modifier.weight(1f)

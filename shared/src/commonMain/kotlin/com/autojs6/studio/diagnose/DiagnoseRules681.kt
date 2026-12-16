@@ -5,7 +5,7 @@ import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Project
 
 private val REGEX_META_DIAG_RE = Regex("""[\^$.*+?\[\](){}|\\]""")
-private val MATCHES_BY_SET = setOf("textMatches", "descMatches", "idMatches", "classNameMatches")
+private val MATCHES_BY_SET = setOf("textMatches", "descMatches", "contentMatches", "idMatches", "classNameMatches")
 private val V681_NATIVE_BLOCK_TYPES = setOf(
     "smartClick", "clickIfExists", "clickAny", "scrollUntil",
     "typeInto", "dismissPopups", "waitForStable", "waitForGone",

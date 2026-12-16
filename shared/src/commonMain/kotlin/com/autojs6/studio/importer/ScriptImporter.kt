@@ -32,7 +32,7 @@ object ScriptImporter {
 
     private const val BS = "\\"
     private const val SEL_FN =
-        "(text|desc|id|textContains|textMatches|descContains|descMatches|idMatches|className|classNameMatches)"
+        "(text|desc|content|id|textContains|textMatch|textMatches|descContains|descMatch|descMatches|contentContains|contentMatch|contentMatches|idContains|idMatch|idMatches|className|classNameContains|classNameMatch|classNameMatches)"
 
     private data class Rule(val regex: Regex, val build: (MatchResult) -> List<Block>?)
 

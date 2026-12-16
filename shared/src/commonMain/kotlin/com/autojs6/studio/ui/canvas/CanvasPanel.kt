@@ -897,13 +897,23 @@ private fun shortSummaryText(s: String, max: Int = 18): String {
 private fun selectorByLabel(by: String): String = when (by) {
     "text" -> "按文字"
     "desc" -> "按描述"
+    "content" -> "按文本或描述"
     "id" -> "按ID"
     "textContains" -> "文字包含"
+    "textMatch" -> "文字正则"
     "textMatches" -> "文字匹配"
     "descContains" -> "描述包含"
+    "descMatch" -> "描述正则"
     "descMatches" -> "描述匹配"
+    "contentContains" -> "文本或描述包含"
+    "contentMatch" -> "文本或描述正则"
+    "contentMatches" -> "文本或描述匹配"
+    "idContains" -> "ID包含"
+    "idMatch" -> "ID正则"
     "idMatches" -> "ID匹配"
     "className" -> "按类名"
+    "classNameContains" -> "类名包含"
+    "classNameMatch" -> "类名正则"
     "classNameMatches" -> "类名匹配"
     else -> by
 }

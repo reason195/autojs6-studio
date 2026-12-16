@@ -307,7 +307,7 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
         Column(modifier.padding(12.dp)) {
             Text("连接真机失败：${s.error}", fontSize = 11.sp, color = Palette.err)
             Spacer(Modifier.height(6.dp))
-            Text("检查「真机」页的 MCP 地址；跨域被拦时先启动 bridge 代理。", fontSize = 10.5.sp, color = Palette.textDim)
+            Text("检查「真机」页的 MCP 地址与配对令牌，确认手机端已开启 AutoJs6「抽屉 / 插件中心 → MCP 服务器 → 允许局域网连接」。", fontSize = 10.5.sp, color = Palette.textDim)
             Spacer(Modifier.height(8.dp))
             SmallButton("去真机页") {
                 state.closeOverlay()

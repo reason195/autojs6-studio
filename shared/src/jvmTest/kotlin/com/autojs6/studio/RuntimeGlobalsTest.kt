@@ -1,5 +1,7 @@
 package com.autojs6.studio
 
+import com.autojs6.studio.bridge.SelectorDialectTranslator
+import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.diagnose.AutoJs6Globals
 import com.autojs6.studio.diagnose.Diagnose
@@ -9,6 +11,8 @@ import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.StudioModule
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.store.ProjectRepo
+import com.autojs6.studio.ui.code.JsSyntaxHighlighter
+import com.autojs6.studio.ui.code.SyntaxColors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -65,5 +69,48 @@ class RuntimeGlobalsTest {
         // 名单里混进非法标识符（含空格、关键字）会让这条规则永远命中不到。
         assertTrue(AutoJs6Globals.dangerousShadows.all { Diagnose.isJsIdentifier(it) })
         assertTrue(AutoJs6Globals.dangerousShadows.contains("text"))
+    }
+
+    @Test
+    fun selector681ByOptionsAndCodeGenAlignWithAutoJs6() {
+        val keys = Catalog.BY.map { it.value }.toSet()
+        listOf("content", "contentContains", "contentMatch", "idContains", "classNameContains").forEach {
+            assertTrue(it in keys, "Catalog.BY 应包含 $it")
+        }
+        val p = projectWith(
+            newBlock("clickNode", mapOf("by" to ParamValue.Text("contentContains"), "value" to ParamValue.Text("确定"))),
+            newBlock("clickNode", mapOf("by" to ParamValue.Text("idContains"), "value" to ParamValue.Text("submit_btn")))
+        )
+        val js = CodeGen.code(p)
+        assertTrue(js.contains("""contentContains("确定")"""), js)
+        assertTrue(js.contains("""idContains("submit_btn")"""), js)
+    }
+
+    @Test
+    fun syntaxHighlighterCoversRegexLiteralsAndAutoJs681Apis() {
+        val (annotated, inBlock) = JsSyntaxHighlighter.highlight(
+            """const hit = contentContains(/确定|确认/gi) && shizuku("id");""",
+            SyntaxColors.Dark
+        )
+        assertTrue(!inBlock)
+        val spans = annotated.spanStyles
+        assertTrue(spans.any { it.item.color == SyntaxColors.Dark.regexp }, "应高亮正则字面量")
+        assertTrue(spans.any { it.item.color == SyntaxColors.Dark.api }, "应高亮 AutoJs6 6.8.1 API")
+
+        val (retRegex, _) = JsSyntaxHighlighter.highlight("""return /abc/v;""", SyntaxColors.Dark)
+        assertTrue(retRegex.spanStyles.any { it.item.color == SyntaxColors.Dark.regexp }, "return 后应识别正则及 v 标志")
+
+        val (divExpr, _) = JsSyntaxHighlighter.highlight("""let x = a++ / b / c;""", SyntaxColors.Dark)
+        assertTrue(divExpr.spanStyles.none { it.item.color == SyntaxColors.Dark.regexp }, "a++ / b / c 不应误判为正则")
+    }
+
+    @Test
+    fun contentSelectorsTranslateToTextAndDescQueries() {
+        val expanded = SelectorDialectTranslator.toBridgeSelectors("contentContains", "确定")
+        assertEquals(2, expanded.size)
+        assertEquals("确定", expanded[0]["textContains"]?.toString()?.trim('"'))
+        assertEquals("确定", expanded[1]["descContains"]?.toString()?.trim('"'))
+        val single = SelectorDialectTranslator.toBridgeSelector("contentContains", "确定")
+        assertEquals("确定", single["textContains"]?.toString()?.trim('"'))
     }
 }

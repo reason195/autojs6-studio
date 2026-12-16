@@ -14,6 +14,7 @@ internal object CatalogNative681 {
     val BY: List<SelectOption> = listOf(
         SelectOption("text", "文本"),
         SelectOption("desc", "描述"),
+        SelectOption("content", "文本或描述"),
         SelectOption("id", "id"),
         SelectOption("textContains", "文本包含"),
         SelectOption("textMatch", "文本正则(部分)"),
@@ -21,9 +22,14 @@ internal object CatalogNative681 {
         SelectOption("descContains", "描述包含"),
         SelectOption("descMatch", "描述正则(部分)"),
         SelectOption("descMatches", "描述正则(整串)"),
+        SelectOption("contentContains", "文本或描述包含"),
+        SelectOption("contentMatch", "文本或描述正则(部分)"),
+        SelectOption("contentMatches", "文本或描述正则(整串)"),
+        SelectOption("idContains", "id 包含"),
         SelectOption("idMatch", "id 正则(部分)"),
         SelectOption("idMatches", "id 正则(整串)"),
         SelectOption("className", "类名"),
+        SelectOption("classNameContains", "类名包含"),
         SelectOption("classNameMatch", "类名正则(部分)"),
         SelectOption("classNameMatches", "类名正则(整串)")
     )

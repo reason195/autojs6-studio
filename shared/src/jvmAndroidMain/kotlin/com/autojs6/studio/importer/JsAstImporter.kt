@@ -806,9 +806,10 @@ private class JsAstImporter(
 
     companion object {
         private val SUPPORTED_SELECTOR_FNS = setOf(
-            "text", "desc", "id", "textContains", "textMatch", "textMatches",
-            "descContains", "descMatch", "descMatches", "idMatch", "idMatches",
-            "className", "classNameMatch", "classNameMatches"
+            "text", "desc", "content", "id", "textContains", "textMatch", "textMatches",
+            "descContains", "descMatch", "descMatches", "contentContains", "contentMatch", "contentMatches",
+            "idContains", "idMatch", "idMatches",
+            "className", "classNameContains", "classNameMatch", "classNameMatches"
         )
         private val RESERVED_RUNTIME_NAMES = setOf("Kit", "\$kit")
     }

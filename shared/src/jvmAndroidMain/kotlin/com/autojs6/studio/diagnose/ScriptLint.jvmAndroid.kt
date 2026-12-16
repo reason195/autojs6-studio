@@ -36,7 +36,7 @@ private val imageAllocRe = Regex(
 )
 private val REGEX_META_RE = Regex("""[\^$.*+?\[\](){}|\\]""")
 private val UI_MODE_DIRECTIVE_RE = Regex("""^\s*["']ui["']\s*;?""", RegexOption.MULTILINE)
-private val MATCHES_SELECTOR_FNS = setOf("textMatches", "descMatches", "idMatches", "classNameMatches", "packageNameMatches")
+private val MATCHES_SELECTOR_FNS = setOf("textMatches", "descMatches", "contentMatches", "idMatches", "classNameMatches", "packageNameMatches")
 private val UI_THREAD_BLOCKING_FNS = setOf(
     "sleep", "waitForPackage", "waitForActivity",
     "smartClick", "smartClickBounds", "clickIfExists", "clickAny", "findAny",
