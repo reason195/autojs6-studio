@@ -60,18 +60,38 @@ class Aj6KitIntegrationTest {
 
     @Test
     fun kitTemplatesInjectRuntimeAndParseCleanly() {
-        val kitIds = listOf("jdServiceKit", "jdJoyKit", "jdChannelKit")
-        for (id in kitIds) {
+        // AutoJs6 6.8.1 升级：所有内置模板全面采用原生积木（不再内嵌 aj6_kit 运行时）
+        val tplIds = listOf("jdServiceKit", "jdJoyKit", "jdChannelKit")
+        for (id in tplIds) {
             val tpl = Templates.byId(id)!!
             val proj = tpl.build()
             val code = CodeGen.code(proj)
-            assertTrue(code.contains("var Kit = (function ()"), "$id 应注入 aj6_kit 运行时")
-            assertTrue(code.contains("Kit.boot("), "$id 应包含 Kit.boot 护栏初始化")
-            assertTrue(code.contains("policy: {"), "$id 应将护栏配置写入 policy 对象")
-            assertTrue(code.contains("Settlement|Checkout|ConfirmOrder"), "$id 应包含危险页拦截正则")
-
+            assertFalse(code.contains("var Kit = (function ()"), "$id 应采用原生 6.8.1 积木，不注入 aj6_kit")
+            assertTrue(code.contains("launchAndWait(") && code.contains("smartClick("), "$id 应生成原生 launchAndWait 与 smartClick：$code")
             JsSyntaxTestHelper.assertParses(code, "$id.js")
         }
+
+        // 旧版兼容：显式包含 kitBoot / kitGuard / kitFinish 的遗留工程仍能正常注入 aj6_kit 并解析
+        val legacyProj = Samples.emptyProject("旧版护栏").let {
+            it.copy(
+                root = it.root.copy(
+                    children = mapOf(
+                        "body" to listOf(
+                            newBlock("kitBoot", mapOf("pkg" to com.autojs6.studio.model.ParamValue.Text("com.jingdong.app.mall"))),
+                            newBlock("kitLaunch"),
+                            newBlock("kitGuard"),
+                            newBlock("kitFinish")
+                        )
+                    )
+                )
+            )
+        }
+        val legacyCode = CodeGen.code(legacyProj)
+        assertTrue(legacyCode.contains("var Kit = (function ()"), "遗留 kit 工程仍应注入 aj6_kit 运行时")
+        assertTrue(legacyCode.contains("Kit.boot("), "遗留 kit 工程应包含 Kit.boot")
+        assertTrue(legacyCode.contains("policy: {"), "遗留 kit 工程应写入 policy")
+        assertTrue(legacyCode.contains("Settlement|Checkout|ConfirmOrder"), "遗留 kit 工程应保留危险页拦截正则")
+        JsSyntaxTestHelper.assertParses(legacyCode, "legacy_kit.js")
     }
 
     @Test

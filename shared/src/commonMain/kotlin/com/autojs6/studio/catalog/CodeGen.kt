@@ -142,16 +142,26 @@ object CodeGen {
     private fun moduleArgs(raw: String): String = Js.paramList(raw)
 
     private fun header(project: Project): String {
+        val agentHeader = AgentManifestEmitter.emitHeaderOrNull(project)
         val now = nowLocal()
         val stamp = "${now.year}-${pad(now.month)}-${pad(now.day)} ${pad(now.hour)}:${pad(now.minute)}"
-        return listOf(
-            "/**",
-            " * ${Js.commentSafe(project.name.ifBlank { "AutoJs6 脚本" }, block = true)}",
-            " * 由 AutoJs6 Studio 可视化积木生成 · $stamp",
-            " * 目标运行时：AutoJs6 6.x（Rhino）· 语法遵循 AutoJs6 全局 API",
-            " */",
-            "\"auto\";"
-        ).joinToString("\n")
+        val metaLines = if (agentHeader != null) {
+            listOf(
+                agentHeader,
+                "// 由 AutoJs6 Studio 可视化积木生成 · $stamp · 目标运行时：AutoJs6 6.8.1（Rhino）",
+                "\"auto\";"
+            )
+        } else {
+            listOf(
+                "/**",
+                " * ${Js.commentSafe(project.name.ifBlank { "AutoJs6 脚本" }, block = true)}",
+                " * 由 AutoJs6 Studio 可视化积木生成 · $stamp",
+                " * 目标运行时：AutoJs6 6.8.1（Rhino）· 语法遵循 AutoJs6 全局 API",
+                " */",
+                "\"auto\";"
+            )
+        }
+        return metaLines.joinToString("\n")
     }
 
     private fun pad(n: Int) = n.toString().padStart(2, '0')

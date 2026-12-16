@@ -431,6 +431,8 @@ private class JsAstImporter(
             }
             // <selector>.exists() -> existsVar
             parseSelectorExists(call, name)?.let { return it }
+            // AutoJs6 6.8.1 原生赋值语句（如 let _found = scrollUntil(...)）
+            JsAstNative681.tryConvertVarInit(name, call, nativeHelpers)?.let { return it }
         }
         // 顶层裸 `let a = 1` 与反引号模板字符串保留为原样 rawJs，保持源码等价（如 `;` 拼接、多行模板串）
         if (!inNestedScope || rawSlice(decl).contains('`')) return null
@@ -635,8 +637,20 @@ private class JsAstImporter(
             }
         }
 
+        // 优先匹配 AutoJs6 6.8.1 原生 Toolkit / Flow / Selector / Agent 调用
+        JsAstNative681.tryConvertCall(chain, call, nativeHelpers)?.let { return it }
+
         // 链式控件调用：`text("x").findOne(3000).click()` / `.compass("p2").click()` / `.longClick()` / `.setText("y")`
         return parseUiActionCall(call)
+    }
+
+    private val nativeHelpers by lazy {
+        JsAstNative681.Helpers(
+            parseSelector = ::parseSelectorCall,
+            strLiteral = ::strLiteral,
+            numValue = ::numExprValue,
+            rawExpr = ::rawExpr
+        )
     }
 
     private fun parseUiActionCall(call: FunctionCall): Block? {
@@ -792,8 +806,9 @@ private class JsAstImporter(
 
     companion object {
         private val SUPPORTED_SELECTOR_FNS = setOf(
-            "text", "desc", "id", "textContains", "textMatches",
-            "descContains", "descMatches", "idMatches", "className", "classNameMatches"
+            "text", "desc", "id", "textContains", "textMatch", "textMatches",
+            "descContains", "descMatch", "descMatches", "idMatch", "idMatches",
+            "className", "classNameMatch", "classNameMatches"
         )
         private val RESERVED_RUNTIME_NAMES = setOf("Kit", "\$kit")
     }

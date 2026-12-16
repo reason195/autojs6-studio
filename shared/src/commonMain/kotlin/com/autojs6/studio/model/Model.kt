@@ -119,6 +119,26 @@ data class BridgeSettings(
 )
 
 @Serializable
+data class AgentParamSpec(
+    val name: String,
+    val type: String = "string",
+    val required: Boolean = true,
+    val defaultValue: String = "",
+    val description: String = ""
+)
+
+@Serializable
+data class AgentExportMeta(
+    val enabled: Boolean = false,
+    val description: String = "",
+    val risk: String = "normal",
+    val confirm: String = "never",
+    val timeoutMs: Long = 60_000L,
+    val params: List<AgentParamSpec> = emptyList(),
+    val tags: List<String> = emptyList()
+)
+
+@Serializable
 data class Project(
     val name: String = "未命名项目",
     val root: Block = rootBlock(),
@@ -132,7 +152,9 @@ data class Project(
      */
     @SerialName("externalPatchPending") val externalPatchPending: Boolean = false,
     /** C4：关联的手机工作区脚本路径（拉取/推送成功后记住，用于一键同步）。旧文件无此字段按空串读取。 */
-    @SerialName("deviceScriptPath") val deviceScriptPath: String = ""
+    @SerialName("deviceScriptPath") val deviceScriptPath: String = "",
+    /** AutoJs6 6.8.1 `@agent` 已登记脚本元数据；未启用或旧工程为 null。 */
+    @SerialName("agentMeta") val agentMeta: AgentExportMeta? = null
 ) {
     companion object {
         fun rootBlock() = Block(

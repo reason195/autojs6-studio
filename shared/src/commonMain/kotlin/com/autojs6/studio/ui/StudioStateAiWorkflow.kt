@@ -66,10 +66,12 @@ fun StudioState.requestAiWorkflowGenerate(
                 }
             }
 
-            // 若未连真机，尝试从工程已有 kitBoot 读取包名
+            // 若未连真机，尝试从工程已有启动积木（launchAndWait / launchPackage / kitBoot）读取包名
             if (pkg.isBlank()) {
-                val boot = repo.current.root.children["body"].orEmpty().firstOrNull { it.type == "kitBoot" }
-                pkg = boot?.params?.get("pkg")?.asText().orEmpty()
+                val launcher = repo.current.root.children["body"].orEmpty().firstOrNull {
+                    it.type == "launchAndWait" || it.type == "launchPackage" || it.type == "kitBoot"
+                }
+                pkg = launcher?.params?.get("pkg")?.asText().orEmpty()
             }
 
             // 汇总最近真机日志中的完整上下文与报错（修错模式额外补拉一次真机控制台尾行）

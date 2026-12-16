@@ -159,9 +159,9 @@ const REC = { shown: 0, startedAt: 0, events: [
 function callTool(name, args) {
   switch (name) {
     case 'device_ping':
-      return { plugin: 'Mock MCP', pluginId: 'mock', versionName: '0.0.1', versionCode: 1, manufacturer: 'Mock', model: 'MockPhone', androidApi: 36, androidRelease: '16', time: new Date().toISOString() };
+      return { plugin: 'Mock MCP', pluginId: 'mock', versionName: '1.4.0', versionCode: 10400, manufacturer: 'Mock', model: 'MockPhone', androidApi: 36, androidRelease: '16', time: new Date().toISOString() };
     case 'device_info':
-      return { manufacturer: 'Mock', model: 'MockPhone', androidApi: 36, androidRelease: '16', versionName: '6.8.0', screen: { width: 1080, height: 2376 } };
+      return { manufacturer: 'Mock', model: 'MockPhone', androidApi: 36, androidRelease: '16', versionName: '6.8.1', versionCode: 7732, screen: { width: 1080, height: 2376 } };
     case 'ui_dump':
       return uiDump(args || {});
     case 'ui_find':
@@ -177,9 +177,15 @@ function callTool(name, args) {
         __raw: true,
         content: [
           { type: 'image', data: TINY_PNG, mimeType: 'image/png' },
-          { type: 'text', text: JSON.stringify({ format: 'png', width: 1080, height: 2376, annotated: false, source: 'mock' }) }
+          { type: 'text', text: JSON.stringify({ format: 'png', width: 1080, height: 2376, annotated: !!(args && args.annotate), source: 'mock' }) }
         ]
       };
+    case 'script_catalog':
+      return { scripts: [{ id: 'mock-sign', description: 'Mock @agent 签到脚本', risk: 'normal', confirm: 'never', timeoutMs: 60000 }] };
+    case 'script_registered_run':
+      return { executionId: 99, status: 'finished', durationMs: 15, result: { ok: true }, output: 'mock registered run' };
+    case 'editor_open':
+      return { ok: true, path: (args || {}).path || '', line: Number((args || {}).line || 1) };
     case 'script_run':
       if ((args || {}).name === 'a6studio-record') {
         REC.shown = 0;
@@ -204,8 +210,12 @@ function callTool(name, args) {
     }
     case 'files_stat':
       return { exists: true, type: 'file', size: 4096, modified: new Date().toISOString() };
-    case 'console_tail':
-      return { entries: [{ level: 'info', message: 'mock console' }] };
+    case 'console_tail': {
+      const sinceId = Number((args || {}).sinceId || 0);
+      return sinceId >= 1
+        ? { entries: [], nextSinceId: sinceId }
+        : { entries: [{ id: 1, level: 'info', message: 'mock console' }], nextSinceId: 1 };
+    }
     default:
       throw new Error('unknown tool: ' + name);
   }
@@ -240,14 +250,26 @@ const server = http.createServer(async (req, res) => {
   try {
     let result;
     if (msg.method === 'initialize') {
-      result = { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'mock-mcp', version: '0.0.1' } };
+      result = { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {}, prompts: {} }, serverInfo: { name: 'mock-mcp', version: '1.4.0' } };
     } else if (msg.method === 'tools/call') {
       const data = callTool(msg.params.name, msg.params.arguments || {});
       result = (data && data.__raw)
         ? { content: data.content, isError: false }
-        : { content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }], isError: false };
+        : {
+            content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data) }],
+            ...(data && typeof data === 'object' ? { structuredContent: data } : {}),
+            isError: false
+          };
     } else if (msg.method === 'tools/list') {
       result = { tools: [] };
+    } else if (msg.method === 'resources/list') {
+      result = { resources: [{ uri: 'autojs6://samples/hello.js', name: 'hello.js', description: 'Mock 6.8.1 sample' }] };
+    } else if (msg.method === 'resources/read') {
+      result = { contents: [{ uri: (msg.params || {}).uri || '', mimeType: 'text/javascript', text: '"auto";\nsmartClick(text("天天领豆"), { timeout: 5000 });\n' }] };
+    } else if (msg.method === 'prompts/list') {
+      result = { prompts: [{ name: 'debug_selector', description: 'Mock selector debug prompt' }] };
+    } else if (msg.method === 'prompts/get') {
+      result = { messages: [{ role: 'user', content: { type: 'text', text: 'Use smartClick and select() on AutoJs6 6.8.1.' } }] };
     } else {
       throw new Error('unknown method: ' + msg.method);
     }

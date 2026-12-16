@@ -110,7 +110,7 @@ class McpClient(
     }
 
     companion object {
-        const val DEFAULT_PROTOCOL_VERSION = "2024-11-05"
+        const val DEFAULT_PROTOCOL_VERSION = "2025-11-25"
         /** OPLUS/ColorOS 启动器最近任务卡片标题的 resource id。 */
         const val RECENT_TASK_TITLE_VIEW_ID = "com.android.launcher:id/oplus_task_header_title_view"
         private val PROTOCOL_VERSION_RE = Regex("""^\d{4}-\d{2}-\d{2}$""")
@@ -508,7 +508,7 @@ class McpClient(
         "连不上 ${redactUrl(target)}：${redactErrorText(detail, 300)}。检查：①$label 的 MCP Server 是否在运行（屏幕别锁、加到后台白名单）；" +
             "②IP 是否变了；③网络是否可达（同一 Wi-Fi / 桥接代理）。"
 
-    private suspend fun rpc(method: String, params: JsonObject?, timeoutMs: Long = 15_000): JsonElement {
+    internal suspend fun rpc(method: String, params: JsonObject?, timeoutMs: Long = 15_000): JsonElement {
         // 在发送前记录会话代数：若请求拿到 404 时另一个并发请求已完成重握手，epoch 会前移，
         // 此时不要再握手一次（第二次 initialize 会使第一次的 session 失效）。
         val sentEpoch = epoch
@@ -553,8 +553,7 @@ class McpClient(
             throw BridgeException("收到的是服务端通知而不是结果：${redactErrorText((obj["method"] ?: obj.toString()).toString(), 80)}", "BAD_RESPONSE")
         }
         (obj["error"] as? JsonObject)?.let { err ->
-            val msg = (err["message"] as? JsonPrimitive)?.contentOrNullSafe() ?: err.toString()
-            throw BridgeException(redactErrorText(msg), "RPC_ERROR")
+            throw classifyRpcError(err, label)
         }
         return obj["result"] ?: JsonPrimitive("")
     }
@@ -583,8 +582,8 @@ class McpClient(
             "EMPTY_RESPONSE"
         )
         val obj = res.requireObject("initialize")
-        (obj["error"] as? JsonObject)?.let {
-            throw BridgeException((it["message"] as? JsonPrimitive)?.contentOrNullSafe() ?: "initialize 失败", "RPC_ERROR")
+        (obj["error"] as? JsonObject)?.let { err ->
+            throw classifyRpcError(err, label)
         }
         val result = obj["result"]
         // 服务端可能降级/升级到它支持的版本；只有形如 YYYY-MM-DD 的值才可信
@@ -608,7 +607,7 @@ class McpClient(
      * `initialize`; the second reply overwrote `sessionId` and the first session's next request
      * was rejected by the device. Re-check inside the lock so the handshake happens once.
      */
-    private suspend fun ensureReady() {
+    internal suspend fun ensureReady() {
         if (ready) return
         mutex.withLock { if (!ready) initializeLocked() }
     }
@@ -634,8 +633,8 @@ class McpClient(
         val text = contents.mapNotNull { it.text }.joinToString("\n")
         val isError = (result["isError"] as? JsonPrimitive)?.contentOrNullSafe()?.toBoolean() ?: false
         // Protocol-level failures arrive as tool errors (pairing window, rate limit,
-        // bad argument). Turning them into BridgeException gives the UI an actionable code.
-        if (isError) throw classifyToolError(name, text)
+        // disabled group, missing accessibility, bad argument). Prefer structuredContent.
+        if (isError) throw classifyStructuredToolError(name, text, structured)
         return McpToolResult(text = text, content = contents, isError = false, structuredContent = structured)
     }
 
@@ -863,29 +862,21 @@ class McpClient(
         maxNodes: Int = 400,
         maxDepth: Int = 32,
         timeoutMs: Long = 15_000,
-        visibleOnly: Boolean = true
+        visibleOnly: Boolean = true,
+        window: String = "active"
     ): JsonObject {
-        // 设备端硬上限（实测 AutoJs6 MCP 1.3.1 / Android 16）：
-        //   maxNodes > 400 → INVALID_ARGUMENTS "ui_dump: maxNodes must be at most 400"
-        //   maxDepth > 32  → 同上
-        // 传超立即报错，所以统一夹住，调用方多传也不会踩坑。
-        //
-        // visibleOnly 参数对截断行为影响显著：
-        //   visibleOnly=true  → 只返回用户可见节点，复杂页面约 200~300 个（节点树 500+ 时仍安全），
-        //                        弹层/PopupWindow 节点通常位于 DFS 第 40~60 位，不会被截断。
-        //   visibleOnly=false → 返回全量节点，复杂页面可达 522+，超出 400 后 DFS 末尾节点丢失；
-        //                        返回的 JSON 中 truncated=true 时 extractAutoCandidates 会启动
-        //                        clickable 节点补偿扫描，但 parseLayoutNodes 不做此补偿。
-        // 推荐：识别候选（extractAutoCandidates）和 layouts 视图均用 visibleOnly=true。
         val safeNodes = maxNodes.coerceIn(1, 400)
         val safeDepth = maxDepth.coerceIn(1, 32)
+        val safeWindow = if (window == "all") "all" else "active"
         val r = callTool("ui_dump", buildJsonObject {
             put("format", "json")
             put("maxNodes", safeNodes)
             put("maxDepth", safeDepth)
             put("visibleOnly", visibleOnly)
+            if (safeWindow != "active") put("window", safeWindow)
         }, timeoutMs = timeoutMs)
-        return runCatching { json.parseToJsonElement(r.text) }.getOrNull()?.requireObject("ui_dump")
+        return r.structuredContent
+            ?: runCatching { json.parseToJsonElement(r.text) }.getOrNull()?.requireObject("ui_dump")
             ?: throw BridgeException("ui_dump 返回内容不是合法 JSON", "BAD_RESPONSE")
     }
 
@@ -899,9 +890,10 @@ class McpClient(
         maxNodes: Int = 400,
         maxDepth: Int = 32,
         timeoutMs: Long = 15_000,
-        visibleOnly: Boolean = true
+        visibleOnly: Boolean = true,
+        window: String = "active"
     ): JsonObject {
-        val base = uiDumpJson(maxNodes = maxNodes, maxDepth = maxDepth, timeoutMs = timeoutMs, visibleOnly = visibleOnly)
+        val base = uiDumpJson(maxNodes = maxNodes, maxDepth = maxDepth, timeoutMs = timeoutMs, visibleOnly = visibleOnly, window = window)
         val extra = mutableListOf<JsonElement>()
         val findTimeout = minOf(timeoutMs, 8_000L)
         // 容错补充：即使旧版 MCP 插件或临时超时也不影响主 dump 结果（透传 CancellationException）
@@ -956,7 +948,7 @@ class McpClient(
         )
     }
 
-    suspend fun screenCapture(maxWidth: Int = 1080, quality: Int = 70): ScreenCapture {
+    suspend fun screenCapture(maxWidth: Int = 1080, quality: Int = 70, annotate: Boolean = false): ScreenCapture {
         ensureReady()
         val result = rpc("tools/call", buildJsonObject {
             put("name", "screen_capture")
@@ -964,16 +956,16 @@ class McpClient(
                 put("format", "jpeg")
                 put("quality", quality)
                 put("maxWidth", maxWidth)
+                if (annotate) put("annotate", true)
             })
         }, timeoutMs = 20_000).requireObject("screen_capture")
 
         val contents = result["content"] as? JsonArray ?: JsonArray(emptyList())
+        val structured = result["structuredContent"] as? JsonObject
         val textPart = contents.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNullSafe() }.joinToString("\n")
-        // screen_capture can fail without an empty image: rate limiting (30/min on device) and a
-        // pending pair request both arrive as a text part, so classify them here.
         val shotIsError = (result["isError"] as? JsonPrimitive)?.content?.toBoolean() ?: false
         if (shotIsError || textPart.contains("RATE_LIMITED") || textPart.contains("PAIRING_REQUIRED")) {
-            throw classifyToolError("screen_capture", textPart)
+            throw classifyStructuredToolError("screen_capture", textPart, structured)
         }
         val image = contents.firstOrNull { (it as? JsonObject)?.get("type")?.jsonPrimitive?.content == "image" } as? JsonObject
         val data = image?.get("data")?.jsonPrimitive?.contentOrNullSafe()
@@ -988,12 +980,23 @@ class McpClient(
      *  `AutoCand.by` ∈ {"text","desc"} 对应 selector 中的 text/desc 字段（不能把 "by" 当键发出去）。
      *  x/y 坐标点击需要手机上开启 ui_gesture 组；候选按钮点击走 selector 优先。
      */
-    suspend fun uiClick(selector: JsonObject? = null, x: Int? = null, y: Int? = null, timeoutMs: Long = 15_000): McpToolResult =
+    suspend fun uiClick(
+        selector: JsonObject? = null,
+        x: Int? = null,
+        y: Int? = null,
+        timeoutMs: Long = 15_000,
+        nodeRef: String? = null,
+        snapshotId: String? = null
+    ): McpToolResult =
         callTool(
             "ui_click",
             buildJsonObject {
-                if (selector != null) put("selector", selector)
-                if (x != null && y != null) {
+                if (!nodeRef.isNullOrBlank()) {
+                    put("nodeRef", nodeRef)
+                    if (!snapshotId.isNullOrBlank()) put("snapshotId", snapshotId)
+                } else if (selector != null) {
+                    put("selector", selector)
+                } else if (x != null && y != null) {
                     put("x", x)
                     put("y", y)
                 }
@@ -1323,42 +1326,7 @@ class McpClient(
     }
 }
 
-/**
- * Maps device-side tool errors to actionable failures. Measured on AutoJs6 6.8.0:
- *  - `PAIRING_REQUIRED: confirm ... within 59 s` — the first tool call after connecting asks the
- *    user to accept a prompt on the phone; retrying after acceptance just works.
- *  - `RATE_LIMITED` — `screen_capture` is limited to 30 calls/minute.
- *  - `INVALID_ARGUMENTS` — e.g. `files_read` only accepts `encoding: "utf-8"` (not `utf8`).
- *  - `NODE_REF_STALE` — the UI changed since the dump; re-read the tree instead of replaying.
- *  - `HOST_ERROR` — usually a missing AutoJs6 working directory (create 「脚本」 on the phone).
- */
-private fun classifyToolError(tool: String, text: String): BridgeException {
-    val retry = RETRY_AFTER_MS_RE.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-    return when {
-        text.contains("PAIRING_REQUIRED") -> BridgeException(
-            "手机等待配对确认：请在这台手机上点「允许」（约 59 秒内），然后重试。原始信息：${redactErrorText(text)}",
-            "PAIRING_REQUIRED"
-        )
-        text.contains("RATE_LIMITED") -> BridgeException(
-            "截屏被限流（设备侧 30 次/分钟）" + if (retry > 0) "，约 ${(retry + 999) / 1000} 秒后可重试" else "",
-            "RATE_LIMITED",
-            retry
-        )
-        text.contains("INVALID_ARGUMENTS") -> BridgeException(
-            "$tool 参数被拒：${redactErrorText(text)}（例如 files_read 的 encoding 只接受 utf-8 / base64，注意是 utf-8 不是 utf8）",
-            "INVALID_ARGUMENTS"
-        )
-        text.contains("NODE_REF_STALE") -> BridgeException(
-            "节点引用已失效，界面已刷新：重新读取界面树后再操作。",
-            "NODE_REF_STALE"
-        )
-        text.contains("HOST_ERROR") -> BridgeException(
-            "$tool 执行失败：${redactErrorText(text)}（常见于 AutoJs6 工作目录不存在，可在手机上新建「脚本」文件夹）",
-            "HOST_ERROR"
-        )
-        else -> BridgeException(redactErrorText(text).ifBlank { "$tool 返回错误" }, "TOOL_ERROR")
-    }
-}
+/** 错误分类见 [classifyStructuredToolError]（已迁入 McpProtocolSupport.kt）。 */
 
 private fun JsonPrimitive.contentOrNullSafe(): String? = contentOrNull
 
@@ -1445,7 +1413,6 @@ internal fun isBridgeSizeLimitError(e: BridgeException): Boolean {
         msg.contains("exceeds the negotiated", ignoreCase = true)
 }
 
-private val RETRY_AFTER_MS_RE = Regex("""retryAfterMs\s*[":=]+\s*(\d+)""")
 private val TEMP_SCRIPT_UNSAFE_RE = Regex("[^A-Za-z0-9_\\-\\u4E00-\\u9FFF]")
 
 internal fun sanitizeTempScriptName(name: String): String {

@@ -503,8 +503,8 @@ import kotlinx.serialization.json.put
             stepErrorDialog = msg
             return null
         }
-        val needsKitRuntime = stepEntries.any { entry ->
-            entry is NodeTapStep || entry.toBlocks().any { it.type.startsWith("kit") }
+        val needsAppTarget = stepEntries.any { entry ->
+            entry is NodeTapStep || entry.toBlocks().any { it.type == "backToApp" || it.type.startsWith("kit") }
         }
         val pkg = stepTargetPkg.ifBlank {
             stepEntries.filterIsInstance<NodeTapStep>()
@@ -512,7 +512,7 @@ import kotlinx.serialization.json.put
                 .orEmpty()
                 .also { inferred -> if (inferred.isNotBlank()) stepTargetPkg = inferred }
         }
-        if (pkg.isBlank() && needsKitRuntime) {
+        if (pkg.isBlank() && needsAppTarget) {
             val msg = "先识别一次目标 App，确定脚本要操作的应用。"
             stepStatus = msg
             stepErrorDialog = msg
@@ -522,18 +522,11 @@ import kotlinx.serialization.json.put
         val body = mutableListOf<Block>()
         body += newBlock("autoWait")
         if (pkg.isNotBlank()) {
-            body += newBlock(
-                "kitBoot",
-                mapOf(
-                    "pkg" to ParamValue.Text(pkg),
-                    "name" to ParamValue.Text("交互 · $label"),
-                    "maxRuntimeMs" to ParamValue.Num(600000.0)
-                )
-            )
-            body += newBlock("kitLaunch")
-            body += newBlock("kitGuard")
-            body += expandStepEntriesWithGuard(stepEntries)
-            body += newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
+            body += newBlock("launchAndWait", mapOf("pkg" to ParamValue.Text(pkg), "timeout" to ParamValue.Num(10000.0), "bringToFront" to ParamValue.Bool(true)))
+            body += newBlock("dismissPopups", mapOf("targets" to ParamValue.Text("跳过, 关闭, 暂不, 以后再说, 取消, 我知道了"), "once" to ParamValue.Bool(false), "maxRounds" to ParamValue.Num(3.0), "timeout" to ParamValue.Num(800.0)))
+            body += expandStepEntriesWithGuard(stepEntries, pkg)
+            body += newBlock("backToApp", mapOf("pkg" to ParamValue.Text(pkg), "maxTimes" to ParamValue.Num(3.0), "delay" to ParamValue.Num(500.0)))
+            body += newBlock("toast", mapOf("text" to ParamValue.Text("交互 · $label 执行完成")))
         } else {
             stepEntries.forEach { body += it.toBlocks() }
         }
@@ -1114,23 +1107,12 @@ internal fun ensureCurrentInAnchorOptions(
  *  - kitEnsureForeground -> 快捷「防跳出拉回 App」
  */
 internal val STEP_ACTION_DEDUP_BLOCK_TYPES = setOf(
-    "sleep",
-    "kitGuard",
-    "kitWaitCountdown",
-    "kitEnsureForeground"
+    "sleep", "dismissPopups", "backToApp", "kitGuard", "kitWaitCountdown", "kitEnsureForeground"
 )
 
-/**
- * 分步生成骨架已自动包在脚本首尾、或在单步列表里插入无意义的脚手架/空壳积木。
- */
+/** 分步生成骨架已自动包在脚本首尾、或在单步列表里插入无意义的脚手架/空壳积木。 */
 internal val STEP_ACTION_SCAFFOLD_BLOCK_TYPES = setOf(
-    "autoWait",
-    "kitBoot",
-    "kitLaunch",
-    "kitFinish",
-    "rawJs",
-    "moduleCall",
-    "funcDef"
+    "autoWait", "launchAndWait", "kitBoot", "kitLaunch", "kitFinish", "rawJs", "moduleCall", "funcDef"
 )
 
 /** 过滤重复与脚手架积木后的分步补充积木目录（按分类分组，支持中英文模糊搜索）。 */
@@ -1428,23 +1410,25 @@ private val DWELL_SEC_RE = Regex("(?:浏览|观看|停留|剩余)[^\\d]{0,6}(\\d
  * 自动改用 `kitWaitCountdown`（轮询倒计时归零 + 2s 余量并自动点击「立即返回」，失败自动 `backToBean`），
  * 避免真机刚进落地页就死等「立即返回」12s 超时或被判浏览时长不足。
  */
-internal fun expandStepEntriesWithGuard(entries: List<StepEntry>): List<Block> {
+internal fun expandStepEntriesWithGuard(entries: List<StepEntry>, targetPkg: String = ""): List<Block> {
     val out = mutableListOf<Block>()
     var hasDwellSinceLastTap = false
     var lastTapText = ""
     for (entry in entries) {
-        val blocks = entry.toBlocks()
+        val rawBlocks = entry.toBlocks()
+        val blocks = if (targetPkg.isNotBlank()) {
+            rawBlocks.map { b ->
+                if (b.type == "backToApp" && b.params["pkg"]?.asText().isNullOrBlank()) {
+                    b.copy(params = b.params + ("pkg" to ParamValue.Text(targetPkg)))
+                } else b
+            }
+        } else rawBlocks
         if (entry is NodeTapStep && RETURN_BUTTON_RE.containsMatchIn(entry.value) && !hasDwellSinceLastTap && lastTapText.isNotBlank()) {
             val dwell = DWELL_SEC_RE.find(lastTapText)?.let { m ->
                 (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
             }?.coerceIn(3, 60) ?: 12
-            out += newBlock(
-                "kitWaitCountdown",
-                mapOf(
-                    "minDwellSec" to ParamValue.Num(dwell.toDouble()),
-                    "graceSec" to ParamValue.Num(2.0)
-                )
-            )
+            out += newBlock("sleep", mapOf("ms" to ParamValue.Num(((dwell + 2) * 1000).toDouble())))
+            out += blocks
             hasDwellSinceLastTap = true
             lastTapText = ""
             continue

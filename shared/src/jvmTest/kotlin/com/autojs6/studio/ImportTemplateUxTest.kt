@@ -94,8 +94,9 @@ class ImportTemplateUxTest {
             val project = tpl.build()
             val code = CodeGen.code(project, markers = false)
             assertTrue(code.isNotBlank(), "$id 生成代码为空")
-            assertContains(code, "Kit.boot(", message = "$id 应包含护栏初始化")
-            assertContains(code, "\$kit.guard()", message = "$id 应包含风控检查")
+            assertContains(code, "launchAndWait(", message = "$id 应包含原生 launchAndWait 启动")
+            assertContains(code, "dismissPopups(", message = "$id 应包含原生 dismissPopups 防弹窗")
+            assertContains(code, "smartClick(", message = "$id 应包含原生 smartClick")
             JsSyntaxTestHelper.assertParses(code, "$id.js")
         }
     }

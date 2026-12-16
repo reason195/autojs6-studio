@@ -169,9 +169,9 @@ class StepAnchorMemoryAndImportTest {
 
         state.stepperGenerateAndClose()
         assertTrue(state.stepPreviewOpen)
-        assertTrue(state.stepPreviewFlowCode.contains("by: \"desc\""))
-        assertTrue(state.stepPreviewFlowCode.contains("match: \"eq\""))
-        assertTrue(state.stepPreviewFlowCode.contains("compass: \"k4\""))
+        assertTrue(state.stepPreviewFlowCode.contains("""desc("每日来京东特价")"""), state.stepPreviewFlowCode)
+        assertTrue(state.stepPreviewFlowCode.contains(""".compass("k4")"""), state.stepPreviewFlowCode)
+        assertTrue(state.stepPreviewFlowCode.contains("smartClick("), state.stepPreviewFlowCode)
         assertValidJsSyntax(state.stepPreviewCode)
     }
 
@@ -233,7 +233,7 @@ class StepAnchorMemoryAndImportTest {
         state.stepperSelectStepAnchor(0, kOpt)
         state.stepperGenerateAndClose()
         assertTrue(state.stepPreviewOpen)
-        assertTrue(state.stepPreviewFlowCode.contains("compass: \"${kOpt.compass}\""))
+        assertTrue(state.stepPreviewFlowCode.contains(""".compass("${kOpt.compass}")"""), state.stepPreviewFlowCode)
         assertValidJsSyntax(state.stepPreviewCode)
     }
 
@@ -292,7 +292,7 @@ class StepAnchorMemoryAndImportTest {
         state.stepperGenerateAndClose()
         assertTrue(state.stepPreviewOpen)
         assertTrue(state.stepPreviewFlowCode.contains("去完成"))
-        assertTrue(state.stepPreviewFlowCode.contains("compass: \"${kOpt.compass}\""))
+        assertTrue(state.stepPreviewFlowCode.contains(""".compass("${kOpt.compass}")"""), state.stepPreviewFlowCode)
         assertValidJsSyntax(state.stepPreviewCode)
     }
 

@@ -55,9 +55,9 @@ import com.autojs6.studio.ui.canvas.PaletteDragState
 import com.autojs6.studio.ui.components.EmptyHint
 import com.autojs6.studio.ui.fields.SearchField
 
-/** 高频入门积木：一键点击即可加到画布。 */
+/** 高频入门积木（AutoJs6 6.8.1 原生优先）：一键点击即可加到画布。 */
 private val POPULAR = listOf(
-    "clickNode", "waitText", "setTextNode", "sleep", "toast", "launchPackage", "pressBack", "swipe"
+    "smartClick", "clickIfExists", "dismissPopups", "typeInto", "launchAndWait", "scrollUntil", "waitForStable", "backToApp"
 )
 
 private fun Modifier.paletteDraggable(

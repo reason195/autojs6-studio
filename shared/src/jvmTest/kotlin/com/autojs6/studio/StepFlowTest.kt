@@ -63,11 +63,10 @@ class StepFlowTest {
     fun nodeTapStepExpandsToWaitPlusClick() {
         val step = NodeTapStep(id = "s1", by = "text", value = "立即领取")
         val blocks = step.toBlocks()
-        assertEquals(2, blocks.size)
-        assertEquals("kitWaitFor", blocks[0].type)
-        assertEquals(ParamValue.Text("立即领取"), blocks[0].params["value"], "等待必须按识别到的同一段文字匹配")
-        assertEquals("kitClick", blocks[1].type)
-        assertEquals(ParamValue.Text("立即领取"), blocks[1].params["value"])
+        assertEquals(1, blocks.size)
+        assertEquals("smartClick", blocks[0].type)
+        assertEquals(ParamValue.Text("textContains"), blocks[0].params["by"])
+        assertEquals(ParamValue.Text("立即领取"), blocks[0].params["value"], "必须按识别到的同一段文字匹配")
     }
 
     @Test
@@ -126,23 +125,19 @@ class StepFlowTest {
             val body = s.repo.current.root.children["body"].orEmpty()
             val types = body.map { it.type }
             assertEquals("autoWait", types[0])
-            assertEquals("kitBoot", types[1])
-            assertEquals("kitLaunch", types[2])
-            assertEquals("kitGuard", types[3])
-            // 步骤顺序：签到 → 关弹窗 → 等倒计时 → finish
-            assertEquals("kitWaitFor", types[4])
-            assertEquals("kitClick", types[5])
-            assertEquals("kitGuard", types[6])
-            assertEquals("kitWaitCountdown", types[7])
-            assertEquals("kitFinish", types.last())
+            assertEquals("launchAndWait", types[1])
+            assertEquals("dismissPopups", types[2])
+            // 步骤顺序：smartClick(签到) → dismissPopups → sleep + clickIfExists(等倒计时) → backToApp → toast
+            assertEquals("smartClick", types[3])
+            assertEquals("dismissPopups", types[4])
+            assertEquals("sleep", types[5])
+            assertEquals("clickIfExists", types[6])
+            assertEquals("backToApp", types[7])
+            assertEquals("toast", types.last())
 
-            val boot = body.first { it.type == "kitBoot" }
-            assertEquals(ParamValue.Text("com.jingdong.app.mall"), boot.params["pkg"])
-            assertEquals(
-                ParamValue.Text("交互 · com.jingdong.app.mall"),
-                boot.params["name"],
-                "kitBoot 名称应带交互前缀并落到识别到的 App"
-            )
+            val launch = body.first { it.type == "launchAndWait" }
+            assertEquals(ParamValue.Text("com.jingdong.app.mall"), launch.params["pkg"])
+            assertEquals("交互 · com.jingdong.app.mall", s.repo.current.name)
         } finally {
             s.dispose()
         }
@@ -152,14 +147,14 @@ class StepFlowTest {
     fun generateWithoutTargetAppIsBlocked() {
         val s = state()
         try {
-            // 只插模板，从不点「识别当前页」→ stepTargetPkg 为空
-            setEntries(s, listOf(StepTemplates.closeDialogs("t1")))
+            // 只插需要目标 App 的拉回步骤且从未识别目标 App → stepTargetPkg 为空被拦截
+            setEntries(s, listOf(StepTemplates.ensureForeground("t1")))
             s.stepperGenerateAndClose()
 
             assertTrue(s.stepEntries.size == 1, "应保留已录步骤")
             assertTrue("先识别一次目标 App" in s.stepStatus, "应引导先识别目标 App：${s.stepStatus}")
-            val hasKit = s.repo.current.root.children["body"].orEmpty().any { it.type == "kitBoot" }
-            assertTrue(!hasKit, "没识别目标 App 时不得写出 kitBoot")
+            val hasLaunch = s.repo.current.root.children["body"].orEmpty().any { it.type == "launchAndWait" }
+            assertTrue(!hasLaunch, "没识别目标 App 时不得写出 launchAndWait")
         } finally {
             s.dispose()
         }
@@ -355,7 +350,7 @@ class StepFlowTest {
     fun generateFailureSetsVisibleErrorDialog() {
         val s = state()
         try {
-            setEntries(s, listOf(StepTemplates.closeDialogs("t1")))
+            setEntries(s, listOf(StepTemplates.ensureForeground("t1")))
             s.stepperGenerateAndClose()
 
             assertTrue(s.stepErrorDialog.isNotBlank(), "生成失败必须给用户可见提示")
@@ -377,17 +372,10 @@ class StepFlowTest {
 
             assertTrue(s.stepPreviewOpen)
             assertTrue(s.stepPreviewFlowCode.contains("签到"), "流程代码应包含用户步骤")
-            assertTrue(s.stepPreviewRuntimeLines > 0, "使用 kit 的脚本应报告运行时库行数")
-            assertTrue(s.stepPreviewRuntimeCode.isNotBlank())
-            assertFalse(
-                s.stepPreviewFlowCode.contains(s.stepPreviewRuntimeCode.take(120)),
-                "流程代码里不应再内嵌运行时库"
-            )
-            assertTrue(
-                s.stepPreviewCode.length > s.stepPreviewFlowCode.length,
-                "完整脚本应比流程代码长（含运行时库）"
-            )
-            assertTrue(s.stepPreviewCode.contains(s.stepPreviewRuntimeCode))
+            assertTrue(s.stepPreviewFlowCode.contains("smartClick("), "原生 6.8.1 分步生成应输出 smartClick")
+            assertEquals(0, s.stepPreviewRuntimeLines, "全面采用原生 6.8.1 积木后不再内嵌旧版运行时库")
+            assertEquals("", s.stepPreviewRuntimeCode)
+            assertEquals(s.stepPreviewCode, s.stepPreviewFlowCode)
 
             s.stepperCopyPreviewCode()
             assertEquals(s.stepPreviewCode, platform.clipboard, "复制按钮应复制完整脚本")
@@ -488,7 +476,7 @@ class StepFlowTest {
             assertTrue(preview != null, "应根据节点包名自动补齐目标 App")
             assertEquals("com.example.shop", s.stepTargetPkg)
             val types = preview.root.children["body"].orEmpty().map { it.type }
-            assertTrue("kitBoot" in types && "kitLaunch" in types, "生成的脚本必须补齐打开目标 App 积木：$types")
+            assertTrue("launchAndWait" in types, "生成的脚本必须补齐原生 launchAndWait 积木：$types")
         } finally {
             s.dispose()
         }

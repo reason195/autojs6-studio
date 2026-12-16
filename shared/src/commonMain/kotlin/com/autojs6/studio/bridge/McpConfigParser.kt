@@ -78,7 +78,7 @@ object McpConfigParser {
         val headers = o["headers"] as? JsonObject
         val auth = headers?.let { h -> h.entries.firstOrNull { it.key.equals("Authorization", true) }?.value }
             ?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-        val token = stripBearer(auth.ifEmpty { str(o, "token", "apiKey", "bearer", "authorization") })
+        val token = sanitizeToken(stripBearer(auth.ifEmpty { str(o, "token", "apiKey", "bearer", "authorization") }))
         return McpServerConfig(name.ifEmpty { str(o, "name", "title") }, normalizeUrl(url, defaultPort), token)
     }
 
@@ -114,8 +114,14 @@ object McpConfigParser {
                 j++
             }
             if (closed < 0) { rest.append(text.substring(i)); break }
-            objects += text.substring(i, closed + 1)
-            rest.append('\n')
+            val chunk = text.substring(i, closed + 1)
+            if (runCatching { json.parseToJsonElement(chunk) }.isSuccess) {
+                objects += chunk
+                rest.append('\n')
+            } else {
+                // 非 JSON 片段（如 Codex TOML 的 `[mcp_servers.autojs6]` 或 `http_headers = { ... }`）保留给纯文本解析器
+                rest.append(chunk)
+            }
             i = closed + 1
         }
         return objects to rest.toString()
@@ -128,19 +134,36 @@ object McpConfigParser {
     private val kvRe = Regex("""(\w+)\s*[=:]\s*("[^"]*"|\S+)""")
     private val kvWordRe = Regex("""^[A-Za-z_]\w*=[^=].*""")
     private val wsRe = Regex("\\s+")
+    private val bearerInLineRe = Regex("""Bearer\s+([^\s"'`,;]+)""", RegexOption.IGNORE_CASE)
+    private val tomlSectionRe = Regex("""^\[(?:mcp_servers|servers)\.([^\]]+)\]$""")
+    private val claudeAddNameRe = Regex("""\bmcp\s+add\b(?:\s+--\S+(?:\s+\S+)?)*\s+([A-Za-z0-9_.-]+)\s+https?://""", RegexOption.IGNORE_CASE)
+    private val placeholderTokenRe = Regex("""^\$\{.*\}$|^<[^>]+>$""")
 
     private fun fromText(text: String, out: MutableList<McpServerConfig>, defaultPort: Int = DEFAULT_PORT) {
         var last: Int = -1 // index in out of the last device read from text, for a token on the next line
+        var pendingSectionName = ""
         for (rawLine in text.lines()) {
             val line = rawLine.trim().trim(',', ';')
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
 
-            // `Authorization: Bearer x` / `token: x` on its own line → belongs to the device above.
+            // Codex TOML: `[mcp_servers.autojs6]`
+            val sec = tomlSectionRe.matchEntire(line)
+            if (sec != null) {
+                pendingSectionName = sec.groupValues[1].trim().trim('"', '\'')
+                continue
+            }
+
+            // `Authorization: Bearer x` / `http_headers = { Authorization = "Bearer x" }` / `token: x` on its own line → belongs to the device above.
             val lower = line.lowercase()
-            if (last >= 0 && (lower.startsWith("authorization") || lower.startsWith("token") || lower.startsWith("bearer "))) {
-                val sepIdx = listOf(line.indexOf(':'), line.indexOf('=')).filter { it >= 0 }.minOrNull()
-                val rawVal = if (sepIdx != null && !lower.startsWith("bearer ")) line.substring(sepIdx + 1) else line
-                val tok = stripBearer(rawVal.trim())
+            if (last >= 0 && (lower.startsWith("authorization") || lower.startsWith("token") || lower.startsWith("bearer ") || lower.startsWith("http_headers"))) {
+                val bearerHit = bearerInLineRe.find(line)?.groupValues?.get(1)
+                val tok = if (bearerHit != null) {
+                    sanitizeToken(bearerHit)
+                } else {
+                    val sepIdx = listOf(line.indexOf(':'), line.indexOf('=')).filter { it >= 0 }.minOrNull()
+                    val rawVal = if (sepIdx != null && !lower.startsWith("bearer ")) line.substring(sepIdx + 1) else line
+                    sanitizeToken(stripBearer(rawVal.trim()))
+                }
                 if (tok.isNotEmpty() && out[last].token.isEmpty()) out[last] = out[last].copy(token = tok)
                 continue
             }
@@ -150,20 +173,31 @@ object McpConfigParser {
                 ?: kv["url"]
                 ?: line.split(wsRe).firstOrNull()?.takeIf { hostRe.matches(it) }
                 ?: continue
+            // Claude Code CLI: `claude mcp add --transport http autojs6 http://... --header "Authorization: Bearer <token>"`
+            val bearerMatch = bearerInLineRe.find(line)?.groupValues?.get(1)
             val tokenFromKv = kv["token"] ?: kv["authorization"] ?: kv["bearer"]
-            // Otherwise the token is the first word after the URL that is not another key=value.
-            // Base64 tokens often end with '=' or '==' padding, so only treat `word=<non-=>...` as key=value.
+            // Otherwise the token is the first word after the URL that is not a CLI flag or key=value.
             val after = line.substringAfter(url, "").trim()
             val bare = after.split(wsRe).firstOrNull {
-                it.isNotEmpty() && !kvWordRe.matches(it) && !it.contains(':') && it.length >= 8
+                it.isNotEmpty() && !it.startsWith("-") && !kvWordRe.matches(it) && !it.contains(':') && it.length >= 8
             }
-            val token = stripBearer(tokenFromKv ?: bare.orEmpty())
-            out += McpServerConfig(kv["name"].orEmpty(), normalizeUrl(url, defaultPort), token)
+            val token = sanitizeToken(stripBearer(bearerMatch ?: tokenFromKv ?: bare.orEmpty()))
+            val name = kv["name"]?.takeIf { it.isNotBlank() }
+                ?: claudeAddNameRe.find(line)?.groupValues?.get(1)?.takeIf { !it.startsWith("-") }
+                ?: pendingSectionName
+            pendingSectionName = ""
+            out += McpServerConfig(name, normalizeUrl(url, defaultPort), token)
             last = out.lastIndex
         }
     }
 
     // ---- helpers ----------------------------------------------------------------------------
+
+    /** 过滤 VS Code `${input:autojs6-token}` 或文档 `<token>` 占位符，避免把它当成真实令牌发送导致 401。 */
+    private fun sanitizeToken(raw: String): String {
+        val t = raw.trim().trim('"', '\'')
+        return if (t.isEmpty() || placeholderTokenRe.matches(t)) "" else t
+    }
 
     fun stripBearer(s: String): String {
         val t = s.trim()

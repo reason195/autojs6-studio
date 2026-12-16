@@ -14,7 +14,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-/** One recorded device event (tap / swipe / key / markers). */
+enum class RecorderMode(val label: String) {
+    ACCESSIBILITY("无障碍事件（推荐 · 6.8+ 不卡 MCP）"),
+    TOUCH("触摸坐标（手势/兼容模式）")
+}
+
+/** One recorded device event (tap / long_click / input / scroll / swipe / key / markers). */
 data class RecEvent(
     val type: String,
     val x: Int = 0,
@@ -25,13 +30,15 @@ data class RecEvent(
     val y2: Int = 0,
     val dur: Int = 0,
     val key: String = "",
+    val text: String = "",
+    val dir: String = "forward",
     val pkg: String = "",
     val message: String = "",
     val screenW: Int = 0,
     val screenH: Int = 0,
     val node: RecNode? = null
 ) {
-    val usable: Boolean get() = type == "tap" || type == "swipe" || type == "key"
+    val usable: Boolean get() = type in setOf("tap", "long_click", "input", "scroll", "swipe", "key")
 }
 
 /** A node captured device-side, with hit counts already computed for each candidate selector. */
@@ -49,6 +56,7 @@ enum class RecorderStatus { IDLE, RECORDING, FETCHING, DONE, ERROR }
 
 data class RecorderState(
     val status: RecorderStatus = RecorderStatus.IDLE,
+    val mode: RecorderMode = RecorderMode.ACCESSIBILITY,
     val events: List<RecEvent> = emptyList(),
     val inserted: Int = 0,
     val note: String = "",
@@ -201,18 +209,31 @@ setInterval(function () {}, 1000);
         onState(state)
     }
 
+    fun setMode(mode: RecorderMode) {
+        if (state.status == RecorderStatus.RECORDING || state.starting) return
+        update { it.copy(mode = mode) }
+    }
+
+    /** 当前录制模式对应的设备侧脚本源码（供真机下发与离线导出共用）。 */
+    fun activeDeviceScript(): String = when (state.mode) {
+        RecorderMode.ACCESSIBILITY -> RecorderAccessibilityScript.DEVICE_SCRIPT
+        RecorderMode.TOUCH -> DEVICE_SCRIPT
+    }
+
     suspend fun start() {
         // 连点「开始录制」会下发两个脚本；第二个开头的 files.write(OUT,"") 会清空第一个
         // 已写的事件，且 executionId 只记最后一个，先启动的脚本再也停不掉。启动中直接忽略。
         if (state.status == RecorderStatus.RECORDING || state.starting) return
-        update { it.copy(status = RecorderStatus.RECORDING, starting = true, pendingStop = false, note = "正在把监听脚本推到手机…") }
+        val mode = state.mode
+        update { it.copy(status = RecorderStatus.RECORDING, starting = true, pendingStop = false, note = "正在把${mode.label}脚本推到手机…") }
         var startedId: Long? = null
         try {
             val args = buildJsonObject {
                 put("out", OUT_PATH)
                 put("max", 300)
             }
-            val raw = bridge.scriptRun(DEVICE_SCRIPT, "a6studio-record", args, waitForCompletion = false)
+            val script = activeDeviceScript()
+            val raw = bridge.scriptRun(script, "a6studio-record", args, waitForCompletion = false)
             val id = parseExecutionId(raw)
             startedId = id
             if (id == null) {
@@ -367,6 +388,8 @@ setInterval(function () {}, 1000);
                 y2 = obj["y2"]?.int() ?: 0,
                 dur = obj["dur"]?.int() ?: 0,
                 key = obj["key"]?.jsonPrimitive?.contentOrNull ?: "",
+                text = obj["text"]?.jsonPrimitive?.contentOrNull ?: "",
+                dir = obj["dir"]?.jsonPrimitive?.contentOrNull ?: "forward",
                 pkg = obj["pkg"]?.jsonPrimitive?.contentOrNull ?: "",
                 message = obj["message"]?.jsonPrimitive?.contentOrNull ?: "",
                 screenW = screen?.get("w")?.int() ?: 0,
@@ -437,6 +460,14 @@ setInterval(function () {}, 1000);
                 (e.node?.label?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "") +
                 (sel?.let { " · ${it.first}(${com.autojs6.studio.picker.PickerLogic.quote(it.second)})" } ?: " · 无唯一选择器，写坐标")
         }
+        "long_click" -> {
+            val sel = pickSelector(e)
+            "长按 (${e.x},${e.y})" +
+                (e.node?.label?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "") +
+                (sel?.let { " · ${it.first}(${com.autojs6.studio.picker.PickerLogic.quote(it.second)})" } ?: "")
+        }
+        "input" -> "输入「${e.text.take(24)}」" + (e.node?.label?.takeIf { it.isNotEmpty() }?.let { " → $it" } ?: "")
+        "scroll" -> "滚动(${e.dir})" + (e.node?.label?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
         else -> e.type
     }
 
@@ -449,6 +480,28 @@ setInterval(function () {}, 1000);
                     val sel = pickSelector(e)
                     if (sel != null) newBlock("clickNode", mapOf("by" to ParamValue.Text(sel.first), "value" to ParamValue.Text(sel.second)))
                     else newBlock("coordClick", mapOf("x" to ParamValue.Num(e.x.toDouble()), "y" to ParamValue.Num(e.y.toDouble())))
+                }
+                "long_click" -> {
+                    val sel = pickSelector(e)
+                    if (sel != null) newBlock("longClickNode", mapOf("by" to ParamValue.Text(sel.first), "value" to ParamValue.Text(sel.second)))
+                    else newBlock("coordClick", mapOf("x" to ParamValue.Num(e.x.toDouble()), "y" to ParamValue.Num(e.y.toDouble())))
+                }
+                "input" -> {
+                    val sel = pickSelector(e)
+                    if (sel != null) newBlock(
+                        "setTextNode",
+                        mapOf("by" to ParamValue.Text(sel.first), "value" to ParamValue.Text(sel.second), "text" to ParamValue.Text(e.text))
+                    ) else newBlock(
+                        "setTextNode",
+                        mapOf("by" to ParamValue.Text("className"), "value" to ParamValue.Text("android.widget.EditText"), "text" to ParamValue.Text(e.text))
+                    )
+                }
+                "scroll" -> {
+                    val sel = pickSelector(e)
+                    if (sel != null) newBlock(
+                        "scrollNode",
+                        mapOf("dir" to ParamValue.Text(e.dir.ifBlank { "forward" }), "by" to ParamValue.Text(sel.first), "value" to ParamValue.Text(sel.second))
+                    ) else newBlock("swipeUpList")
                 }
                 "swipe" -> newBlock(
                     "swipe",

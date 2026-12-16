@@ -13,6 +13,7 @@ import org.mozilla.javascript.ast.ContinueStatement
 import org.mozilla.javascript.ast.DoLoop
 import org.mozilla.javascript.ast.EmptyExpression
 import org.mozilla.javascript.ast.EmptyStatement
+import org.mozilla.javascript.ast.ExpressionStatement
 import org.mozilla.javascript.ast.ForLoop
 import org.mozilla.javascript.ast.FunctionCall
 import org.mozilla.javascript.ast.FunctionNode
@@ -23,12 +24,26 @@ import org.mozilla.javascript.ast.ParenthesizedExpression
 import org.mozilla.javascript.ast.PropertyGet
 import org.mozilla.javascript.ast.ReturnStatement
 import org.mozilla.javascript.ast.Scope
+import org.mozilla.javascript.ast.StringLiteral
 import org.mozilla.javascript.ast.ThrowStatement
 import org.mozilla.javascript.ast.UpdateExpression
 import org.mozilla.javascript.ast.VariableDeclaration
 import org.mozilla.javascript.ast.WhileLoop
 
-private val imageAllocRe = Regex("""\bimages\.(?:read|load|clip|fromBase64)\s*\(""")
+// 覆盖 AutoJs6 6.8.1 ImagesModule 中会分配新 ImageWrapper 的调用（不含复用缓冲区的 captureScreen()）
+private val imageAllocRe = Regex(
+    """\bimages\.(?:read|imread|load|copy|clip|fromBase64|fromBytes|invert|grayscale|threshold|inRange|interval|blur|gaussianBlur|medianBlur|bilateralFilter|resize|scale|rotate|cvtColor|concat)\s*\("""
+)
+private val REGEX_META_RE = Regex("""[\^$.*+?\[\](){}|\\]""")
+private val UI_MODE_DIRECTIVE_RE = Regex("""^\s*["']ui["']\s*;?""", RegexOption.MULTILINE)
+private val MATCHES_SELECTOR_FNS = setOf("textMatches", "descMatches", "idMatches", "classNameMatches", "packageNameMatches")
+private val UI_THREAD_BLOCKING_FNS = setOf(
+    "sleep", "waitForPackage", "waitForActivity",
+    "smartClick", "smartClickBounds", "clickIfExists", "clickAny", "findAny",
+    "scrollUntil", "typeInto", "dismissPopups", "collectList",
+    "launchAndWait", "backUntil", "backToApp", "toggle"
+)
+private val UI_THREAD_BLOCKING_METHODS = setOf("findOne", "waitFor", "untilFind", "untilFindOne")
 
 internal actual fun lintScriptOrNull(source: String): List<LintFinding>? {
     val env = CompilerEnvirons().apply {
@@ -151,12 +166,73 @@ internal actual fun lintScriptOrNull(source: String): List<LintFinding>? {
         true
     }
 
-    // 4) 图像对象未回收（真机长时间运行易 OOM）
+    // 4) AutoJs6 6.8.1 运行时陷阱检测：
+    //    a) 无超时 findOne() / findOne(0) 会永久阻塞脚本线程（UiSelector.kt:241）
+    //    b) "ui"; 模式下顶层直接调阻塞 API 会直接抛 IllegalStateException（UiSelector.kt:247 / ToolkitApi.kt:121）
+    //    c) *Matches 传入不含正则元字符的普通词（AutoJs6 6.8.1 已弃用 *Matches 推荐 *Match）
+    val isUiMode = UI_MODE_DIRECTIVE_RE.containsMatchIn(source.take(400))
+    var reportedUiBlock = false
+    var reportedUnboundedFind = false
+    root.visit { n ->
+        if (n is FunctionCall) {
+            val target = n.target
+            val fnName = (target as? Name)?.identifier
+            val methodName = (target as? PropertyGet)?.property?.identifier
+
+            if (!reportedUnboundedFind && methodName == "findOne") {
+                val noTimeout = n.arguments.isEmpty() ||
+                    (n.arguments.size == 1 && (n.arguments[0] as? NumberLiteral)?.number?.let { it <= 0.0 } == true)
+                if (noTimeout) {
+                    reportedUnboundedFind = true
+                    out += LintFinding(
+                        lineOf(n), "lint_unbounded_find_one", Level.WARN,
+                        "findOne() 未设超时，找不到控件时会永久卡死",
+                        "改为 findOne(3000) 或改用 AutoJs6 6.8.1 的 smartClick / waitForVisible",
+                        "没设超时上限时，一旦页面变化就会一直干等不退出。"
+                    )
+                }
+            }
+
+            if (isUiMode && !reportedUiBlock && n.enclosingFunction == null) {
+                val blockedName = when {
+                    fnName != null && fnName in UI_THREAD_BLOCKING_FNS -> fnName
+                    methodName != null && methodName in UI_THREAD_BLOCKING_METHODS -> methodName
+                    else -> null
+                }
+                if (blockedName != null) {
+                    reportedUiBlock = true
+                    out += LintFinding(
+                        lineOf(n), "lint_ui_thread_blocking", Level.ERROR,
+                        "UI 模式主线程直接调用了阻塞接口 $blockedName()",
+                        "请把 $blockedName() 放进 threads.start(...) 子线程或改用异步 flow 链调用",
+                        "带 \"ui\"; 头的脚本运行在主线程，直接阻塞会被 AutoJs6 立即报错拦截。"
+                    )
+                }
+            }
+
+            val matchCallName = fnName ?: methodName
+            if (matchCallName != null && matchCallName in MATCHES_SELECTOR_FNS && n.arguments.size == 1) {
+                val lit = (n.arguments[0] as? StringLiteral)?.value
+                if (!lit.isNullOrBlank() && !REGEX_META_RE.containsMatchIn(lit)) {
+                    val suggested = matchCallName.removeSuffix("s")
+                    out += LintFinding(
+                        lineOf(n), "lint_matches_whole_string", Level.INFO,
+                        "$matchCallName(\"$lit\") 要求整串完全匹配",
+                        "AutoJs6 6.8.1 推荐改用 $suggested(\"$lit\")（支持子串正则）或 ${matchCallName.removeSuffix("Matches")}Contains(\"$lit\")",
+                        "带 s 的 Matches 必须从头到尾一字不差才会命中，多一个标点或空格就会落空。"
+                    )
+                }
+            }
+        }
+        true
+    }
+
+    // 5) 图像对象未回收（真机长时间运行易 OOM）
     imageAllocRe.find(source)?.let { m ->
         if (!source.contains(".recycle(")) {
             out += LintFinding(
                 source.substring(0, m.range.first).count { it == '\n' } + 1, "lint_image_recycle", Level.INFO,
-                "读取/裁剪的图片没有 recycle()",
+                "读取/裁剪/处理后的图片没有 recycle()",
                 "用完后调用 img.recycle()，循环里尤其重要",
                 "图片占内存，不回收在真机上跑久了可能内存不足闪退。"
             )

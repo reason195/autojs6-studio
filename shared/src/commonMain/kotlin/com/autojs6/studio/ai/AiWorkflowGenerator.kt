@@ -82,6 +82,21 @@ object AiWorkflowBuilder {
     /** AI 允许生成的安全积木白名单（严禁 rawJs、funcDef 等任意代码执行积木）。 */
     val ALLOWED_BLOCK_TYPES: Set<String> = setOf(
         "autoWait",
+        // AutoJs6 6.8.1 原生积木（默认首选）
+        "launchAndWait",
+        "backToApp",
+        "backUntil",
+        "smartClick",
+        "clickIfExists",
+        "clickAny",
+        "scrollUntil",
+        "typeInto",
+        "dismissPopups",
+        "waitForStable",
+        "waitForGone",
+        "toggleNode",
+        "selectClick",
+        // 旧版护栏积木（兼容修复已有旧工程）
         "kitBoot",
         "kitLaunch",
         "kitEnsureForeground",

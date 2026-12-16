@@ -56,7 +56,10 @@ data class AgentObservation(
     val nodes: List<LayoutNode> = emptyList(),
     val screenshotBase64: String? = null,
     val deepLinks: List<String> = emptyList(),
-    val note: String = ""
+    val note: String = "",
+    val snapshotId: String = "",
+    val compactTreeText: String = "",
+    val annotatedScreenshot: Boolean = false
 )
 
 /**
@@ -69,6 +72,7 @@ data class AgentDecision(
     val pkg: String = "",
     val url: String = "",
     val nodeIndex: Int? = null,
+    val nodeRef: String = "",
     val by: String = "",
     val value: String = "",
     val compass: String = "",
@@ -175,8 +179,12 @@ interface AgentDeviceDriver {
     suspend fun launchApp(pkg: String): String
     suspend fun openDeepLink(url: String): String
     suspend fun clickNode(node: LayoutNode?, by: String, value: String, compass: String): String
+    suspend fun clickNodeRef(nodeRef: String, snapshotId: String, fallbackNode: LayoutNode?, by: String, value: String, compass: String): String =
+        clickNode(fallbackNode, by, value, compass)
     suspend fun clickXy(x: Int, y: Int): String
     suspend fun inputText(node: LayoutNode?, text: String): String
+    suspend fun inputTextRef(nodeRef: String, snapshotId: String, fallbackNode: LayoutNode?, text: String): String =
+        inputText(fallbackNode, text)
     suspend fun swipe(direction: String, screenWidth: Int, screenHeight: Int): String
     suspend fun pressKey(key: String): String
     suspend fun waitMs(ms: Long)
@@ -293,6 +301,7 @@ object AiDeviceAgentEngine {
             pkg = obj["pkg"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
             url = obj["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
             nodeIndex = obj["nodeIndex"]?.jsonPrimitive?.intOrNull,
+            nodeRef = obj["nodeRef"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
             by = obj["by"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
             value = obj["value"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
             compass = obj["compass"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty(),
@@ -333,42 +342,31 @@ object AiDeviceAgentEngine {
         }
 
         steps += AiStepSpec(type = "autoWait", title = "等待无障碍服务就绪")
-        steps += AiStepSpec(
-            type = "kitBoot",
-            title = "开启安全护栏（防误付/防跳出）",
-            params = pMap(
-                "name" to "${appLabel}AI控机脚本",
-                "pkg" to resolvedPkg,
-                "maxRuntimeMs" to 600000
-            )
-        )
 
         val firstAction = okTraces.firstOrNull()?.action
         if (resolvedPkg.isNotBlank() && firstAction != AgentActionType.LAUNCH_APP && firstAction != AgentActionType.OPEN_URL) {
             steps += AiStepSpec(
-                type = "kitLaunch",
-                title = "启动并切回 $appLabel"
+                type = "launchAndWait",
+                title = "启动并等待 $appLabel 就绪",
+                params = pMap("pkg" to resolvedPkg, "timeout" to 10000, "bringToFront" to true)
             )
         }
-        steps += AiStepSpec(type = "kitGuard", title = "关闭开屏或干扰弹窗")
+        steps += AiStepSpec(
+            type = "dismissPopups",
+            title = "关闭开屏或干扰弹窗",
+            params = pMap("targets" to "跳过, 关闭, 暂不, 以后再说, 取消, 我知道了", "once" to false, "maxRounds" to 3, "timeout" to 800)
+        )
 
         for (t in okTraces) {
             when (t.action) {
                 AgentActionType.LAUNCH_APP -> {
                     val p = t.targetPkg.ifBlank { resolvedPkg }
                     if (p.isNotBlank()) {
-                        if (p == resolvedPkg) {
-                            steps += AiStepSpec(
-                                type = "kitLaunch",
-                                title = t.title.ifBlank { "启动应用" }
-                            )
-                        } else {
-                            steps += AiStepSpec(
-                                type = "launchPackage",
-                                title = t.title.ifBlank { "启动应用 $p" },
-                                params = pMap("pkg" to p, "wait" to 2500)
-                            )
-                        }
+                        steps += AiStepSpec(
+                            type = "launchAndWait",
+                            title = t.title.ifBlank { "启动并等待 $p 就绪" },
+                            params = pMap("pkg" to p, "timeout" to 10000, "bringToFront" to true)
+                        )
                     }
                 }
                 AgentActionType.OPEN_URL -> {
@@ -384,75 +382,41 @@ object AiDeviceAgentEngine {
                 AgentActionType.CLICK_NODE -> {
                     if (t.selectorBy.isNotBlank() && t.selectorValue.isNotBlank()) {
                         val hasRecentDwell = steps.takeLast(3).any {
-                            it.type == "kitWaitCountdown" ||
-                                (it.type == "sleep" && (it.params["ms"]?.let { p -> p.content.toLongOrNull() ?: 0L } ?: 0L) >= 5000L)
+                            it.type == "sleep" && (it.params["ms"]?.let { p -> p.content.toLongOrNull() ?: 0L } ?: 0L) >= 5000L
+                        }
+                        val effectiveBy = when (t.selectorBy) {
+                            "text" -> "textContains"
+                            "desc" -> "descContains"
+                            else -> t.selectorBy
                         }
                         if (returnBtnRe.containsMatchIn(t.selectorValue) && !hasRecentDwell) {
                             steps += AiStepSpec(
-                                type = "kitWaitCountdown",
-                                title = "等待倒计时归零并自动点击「立即返回」",
-                                params = pMap("minDwellSec" to 12, "graceSec" to 2)
+                                type = "sleep",
+                                title = "等待倒计时与浏览时长完成",
+                                params = pMap("ms" to 14000)
                             )
-                        } else {
-                            val kitBy = when (t.selectorBy) {
-                                "text", "textContains" -> "text"
-                                "desc", "descContains" -> "desc"
-                                else -> null
-                            }
-                            val compassTag = if (t.selectorCompass.isNotBlank()) " (${t.selectorCompass})" else ""
-                            if (kitBy != null) {
-                                // 点击前自动补等待，提升实机抗网络抖动稳定性
-                                steps += AiStepSpec(
-                                    type = "kitWaitFor",
-                                    title = "等待「${t.selectorValue.take(16)}」出现",
-                                    params = pMap(
-                                        "by" to kitBy,
-                                        "match" to "contains",
-                                        "value" to t.selectorValue,
-                                        "timeoutMs" to 8000
-                                    )
-                                )
-                                val clickParams = LinkedHashMap<String, JsonPrimitive>()
-                                clickParams["by"] = JsonPrimitive(kitBy)
-                                clickParams["match"] = JsonPrimitive("contains")
-                                clickParams["value"] = JsonPrimitive(t.selectorValue)
-                                if (t.selectorCompass.isNotBlank()) clickParams["compass"] = JsonPrimitive(t.selectorCompass)
-                                steps += AiStepSpec(
-                                    type = "kitClick",
-                                    title = t.title.ifBlank { "安全点击「${t.selectorValue.take(14)}」$compassTag" },
-                                    params = clickParams
-                                )
-                            } else {
-                                // id / idMatches / className 等非 text/desc 定位自动使用 waitText + clickNode
-                                steps += AiStepSpec(
-                                    type = "waitText",
-                                    title = "等待「${t.selectorValue.take(16)}」出现",
-                                    params = pMap(
-                                        "by" to t.selectorBy,
-                                        "value" to t.selectorValue,
-                                        "timeout" to 8000
-                                    )
-                                )
-                                val clickParams = LinkedHashMap<String, JsonPrimitive>()
-                                clickParams["by"] = JsonPrimitive(t.selectorBy)
-                                clickParams["value"] = JsonPrimitive(t.selectorValue)
-                                clickParams["timeout"] = JsonPrimitive(4000)
-                                if (t.selectorCompass.isNotBlank()) clickParams["compass"] = JsonPrimitive(t.selectorCompass)
-                                steps += AiStepSpec(
-                                    type = "clickNode",
-                                    title = t.title.ifBlank { "点击「${t.selectorValue.take(14)}」$compassTag" },
-                                    params = clickParams
-                                )
-                            }
-                            steps += AiStepSpec(type = "sleep", title = "等待界面响应", params = pMap("ms" to 1200))
                         }
+                        val compassTag = if (t.selectorCompass.isNotBlank()) " (${t.selectorCompass})" else ""
+                        val clickParams = LinkedHashMap<String, JsonPrimitive>()
+                        clickParams["by"] = JsonPrimitive(effectiveBy)
+                        clickParams["value"] = JsonPrimitive(t.selectorValue)
+                        clickParams["timeout"] = JsonPrimitive(8000)
+                        clickParams["climb"] = JsonPrimitive(true)
+                        clickParams["gestureFallback"] = JsonPrimitive(true)
+                        if (t.selectorCompass.isNotBlank()) clickParams["compass"] = JsonPrimitive(t.selectorCompass)
+                        steps += AiStepSpec(
+                            type = "smartClick",
+                            title = t.title.ifBlank { "智能点击「${t.selectorValue.take(14)}」$compassTag" },
+                            params = clickParams
+                        )
+                        steps += AiStepSpec(type = "sleep", title = "等待界面响应", params = pMap("ms" to 1000))
                     } else if (t.clickX != null && t.clickY != null) {
                         steps += AiStepSpec(
                             type = "coordClick",
                             title = t.title.ifBlank { "点击位置 (${t.clickX},${t.clickY})" },
                             params = pMap("x" to t.clickX, "y" to t.clickY)
                         )
-                        steps += AiStepSpec(type = "sleep", title = "等待界面响应", params = pMap("ms" to 1200))
+                        steps += AiStepSpec(type = "sleep", title = "等待界面响应", params = pMap("ms" to 1000))
                     }
                 }
                 AgentActionType.CLICK_XY -> {
@@ -467,20 +431,23 @@ object AiDeviceAgentEngine {
                 }
                 AgentActionType.INPUT_TEXT -> {
                     steps += AiStepSpec(
-                        type = "setTextNode",
-                        title = t.title.ifBlank { "输入文字" },
+                        type = "typeInto",
+                        title = t.title.ifBlank { "智能输入文字" },
                         params = pMap(
-                            "by" to t.selectorBy.ifBlank { "text" },
+                            "by" to t.selectorBy.ifBlank { "textContains" },
                             "value" to t.selectorValue,
-                            "text" to t.inputText
+                            "text" to t.inputText,
+                            "clear" to true,
+                            "verify" to true,
+                            "timeout" to 5000
                         )
                     )
                 }
                 AgentActionType.SWIPE -> {
                     val (x1, y1, x2, y2) = swipeCoords(t.swipeDirection)
                     steps += AiStepSpec(
-                        type = "kitSwipe",
-                        title = t.title.ifBlank { "护栏滑动屏幕(${t.swipeDirection})" },
+                        type = "swipe",
+                        title = t.title.ifBlank { "滑动屏幕(${t.swipeDirection})" },
                         params = pMap("x1" to x1, "y1" to y1, "x2" to x2, "y2" to y2, "dur" to 450)
                     )
                 }
@@ -488,13 +455,9 @@ object AiDeviceAgentEngine {
                     if (t.pressKey == "home") {
                         steps += AiStepSpec(type = "pressHome", title = "返回桌面")
                     } else {
-                        steps += AiStepSpec(
-                            type = "kitBack",
-                            title = "护栏返回上一页（自动关挽留弹窗）",
-                            params = pMap("dismissLeave" to true)
-                        )
+                        steps += AiStepSpec(type = "pressBack", title = "返回上一页")
                     }
-                    steps += AiStepSpec(type = "sleep", title = "等待返回稳定", params = pMap("ms" to 1000))
+                    steps += AiStepSpec(type = "sleep", title = "等待返回稳定", params = pMap("ms" to 800))
                 }
                 AgentActionType.SLEEP -> {
                     steps += AiStepSpec(
@@ -507,7 +470,14 @@ object AiDeviceAgentEngine {
             }
         }
 
-        steps += AiStepSpec(type = "kitFinish", title = "汇总执行结果并安全结束", params = pMap("result" to "auto"))
+        if (resolvedPkg.isNotBlank()) {
+            steps += AiStepSpec(
+                type = "backToApp",
+                title = "确保停留在 $appLabel",
+                params = pMap("pkg" to resolvedPkg, "maxTimes" to 3, "delay" to 500)
+            )
+        }
+        steps += AiStepSpec(type = "toast", title = "执行完成提示", params = pMap("text" to "${appLabel}自动化执行完成"))
 
         return AiWorkflowPlan(
             projectName = "${appLabel}AI控机脚本",
@@ -609,34 +579,21 @@ object AiDeviceAgentEngine {
                 val plan = compileTracesToPlan(goal, traces, lastPkg, lastAppName, lastProvider, lastModel)
                 onProgress("✓ AI 控机探索完成，已固化为 ${plan.steps.size} 步离线脚本", traces.toList())
                 return AgentRunOutcome(
-                    completed = true,
-                    summary = decision.thought.ifBlank { "AI 已完成控机探索并固化离线脚本" },
-                    traces = traces.toList(),
-                    compiledPlan = plan,
-                    targetPkg = lastPkg,
-                    targetAppName = lastAppName
+                    completed = true, summary = decision.thought.ifBlank { "AI 已完成控机探索并固化离线脚本" },
+                    traces = traces.toList(), compiledPlan = plan, targetPkg = lastPkg, targetAppName = lastAppName
                 )
             }
             if (decision.action == AgentActionType.FAIL) {
                 traces += AgentTraceEntry(
-                    stepIndex = step,
-                    action = AgentActionType.FAIL,
-                    title = decision.label.ifBlank { "停止探索" },
-                    thought = decision.thought,
-                    resultSummary = decision.thought.ifBlank { "遇到阻塞，停止控机" },
-                    ok = false
+                    stepIndex = step, action = AgentActionType.FAIL,
+                    title = decision.label.ifBlank { "停止探索" }, thought = decision.thought,
+                    resultSummary = decision.thought.ifBlank { "遇到阻塞，停止控机" }, ok = false
                 )
-                val partialPlan = if (traces.any { it.ok }) {
-                    compileTracesToPlan(goal, traces, lastPkg, lastAppName, lastProvider, lastModel)
-                } else null
+                val partialPlan = if (traces.any { it.ok }) compileTracesToPlan(goal, traces, lastPkg, lastAppName, lastProvider, lastModel) else null
                 onProgress("AI 停止探索：${decision.thought.ifBlank { "未找到可执行路径" }}", traces.toList())
                 return AgentRunOutcome(
-                    completed = false,
-                    summary = decision.thought.ifBlank { "未找到可执行路径" },
-                    traces = traces.toList(),
-                    compiledPlan = partialPlan,
-                    targetPkg = lastPkg,
-                    targetAppName = lastAppName
+                    completed = false, summary = decision.thought.ifBlank { "未找到可执行路径" },
+                    traces = traces.toList(), compiledPlan = partialPlan, targetPkg = lastPkg, targetAppName = lastAppName
                 )
             }
 
@@ -714,7 +671,11 @@ object AiDeviceAgentEngine {
                         driver.openDeepLink(decision.url)
                     }
                     AgentActionType.CLICK_NODE -> {
-                        driver.clickNode(pickedNode, resolvedBy, resolvedValue, resolvedCompass)
+                        if (decision.nodeRef.isNotBlank()) {
+                            driver.clickNodeRef(decision.nodeRef, obs.snapshotId, pickedNode, resolvedBy, resolvedValue, resolvedCompass)
+                        } else {
+                            driver.clickNode(pickedNode, resolvedBy, resolvedValue, resolvedCompass)
+                        }
                     }
                     AgentActionType.CLICK_XY -> {
                         val cx = decision.x ?: pickedNode?.centerX ?: (obs.screenWidth / 2)
@@ -722,7 +683,11 @@ object AiDeviceAgentEngine {
                         driver.clickXy(cx, cy)
                     }
                     AgentActionType.INPUT_TEXT -> {
-                        driver.inputText(pickedNode, decision.text)
+                        if (decision.nodeRef.isNotBlank()) {
+                            driver.inputTextRef(decision.nodeRef, obs.snapshotId, pickedNode, decision.text)
+                        } else {
+                            driver.inputText(pickedNode, decision.text)
+                        }
                     }
                     AgentActionType.SWIPE -> {
                         driver.swipe(decision.direction, obs.screenWidth, obs.screenHeight)
@@ -741,24 +706,14 @@ object AiDeviceAgentEngine {
             val ok = execResult.isSuccess
             val resultSummary = execResult.getOrElse { "执行失败：${it.message ?: it::class.simpleName}" }
             traces += AgentTraceEntry(
-                stepIndex = step,
-                action = decision.action,
-                title = stepTitle,
-                thought = decision.thought,
-                resultSummary = resultSummary.take(180),
-                ok = ok,
+                stepIndex = step, action = decision.action, title = stepTitle, thought = decision.thought,
+                resultSummary = resultSummary.take(180), ok = ok,
                 targetPkg = if (decision.action == AgentActionType.LAUNCH_APP) decision.pkg.ifBlank { lastPkg } else lastPkg,
-                targetUrl = decision.url,
-                selectorBy = resolvedBy,
-                selectorValue = resolvedValue,
-                selectorCompass = resolvedCompass,
-                clickX = decision.x ?: pickedNode?.centerX,
-                clickY = decision.y ?: pickedNode?.centerY,
-                inputText = decision.text,
-                swipeDirection = decision.direction,
-                pressKey = decision.key,
-                waitMs = decision.ms,
-                highRiskApproved = approved
+                targetUrl = decision.url, selectorBy = resolvedBy, selectorValue = resolvedValue,
+                selectorCompass = resolvedCompass, clickX = decision.x ?: pickedNode?.centerX,
+                clickY = decision.y ?: pickedNode?.centerY, inputText = decision.text,
+                swipeDirection = decision.direction, pressKey = decision.key,
+                waitMs = decision.ms, highRiskApproved = approved
             )
             onProgress("第 $step/$safeMax 步${if (ok) "已执行" else "失败"}：$stepTitle", traces.toList())
 

@@ -261,6 +261,10 @@ import kotlinx.coroutines.withContext
     fun StudioState.pickerSetView(v: com.autojs6.studio.picker.PickerView) { launchPicker { picker.setView(v) } }
     fun StudioState.pickerSetQuery(q: String) { picker.setQuery(q) }
     fun StudioState.pickerSetOnlyClickable(v: Boolean) { picker.setOnlyClickable(v) }
+    fun StudioState.pickerSetAllWindows(v: Boolean) {
+        picker.setAllWindows(v)
+        pickerRefresh()
+    }
     fun StudioState.pickerRefresh() {
         explainJob?.cancel()
         pickerExplainResult = ""
@@ -402,6 +406,10 @@ import kotlinx.coroutines.withContext
     // ---- recorder ------------------------------------------------------------
     fun StudioState.openRecorder() { overlay = Overlay.RECORDER }
 
+    fun StudioState.recorderSetMode(mode: com.autojs6.studio.recorder.RecorderMode) {
+        recorder.setMode(mode)
+    }
+
     fun StudioState.recorderStart() {
         applyBridgeConfig()
         scope.launch { recorder.start() }
@@ -429,7 +437,7 @@ import kotlinx.coroutines.withContext
 
     fun StudioState.recorderExportScript() {
         scope.launch {
-            val content = RecorderController.EXPORT_BANNER + RecorderController.DEVICE_SCRIPT
+            val content = RecorderController.EXPORT_BANNER + recorder.activeDeviceScript()
             val saved = platform.saveTextAs("a6studio-record.js", content, "text/javascript")
             toast(if (saved != null) "已导出 a6studio-record.js，放到手机上用 AutoJs6 运行" else "已取消导出")
         }

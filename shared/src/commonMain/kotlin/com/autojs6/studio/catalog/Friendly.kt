@@ -12,8 +12,8 @@ object Friendly {
 
     /** Blocks a beginner should see first, in the order they are usually useful. */
     val starterBlocks: List<String> = listOf(
-        "launchPackage", "openUrl", "waitText", "clickNode", "setTextNode",
-        "pressBack", "pressHome", "sleep", "toast", "comment"
+        "launchAndWait", "openUrl", "dismissPopups", "smartClick", "typeInto",
+        "scrollUntil", "waitForStable", "backToApp", "sleep", "toast"
     )
 
     /** Categories in beginner-friendly order with plain names. */
@@ -96,6 +96,22 @@ object Friendly {
         "kitBackToBean" to "自动从浏览/视频/商品落地页退回活动任务页，自动处理挽留弹窗和跨 App 切回",
         "kitTaskLoop" to "动态扫描当前屏幕的通用任务与领奖按钮，自动读浏览时长、等倒计时返回并滑屏续做",
         "kitFinish" to "汇总本次执行结果：只有标记为未完成的任务才会提示警告",
+
+        // AutoJs6 6.8.1 原生 Toolkit / Flow / Selector
+        "smartClick" to "自动等待控件、向上找可点击父级并智能点击，不可点时手势兜底（AutoJs6 6.8.1 原生）",
+        "clickIfExists" to "控件出现就点击，没出现也不报错，适合随手关弹窗（AutoJs6 6.8.1 原生）",
+        "clickAny" to "多个候选按钮谁先出现就点谁，适合不同版本文案的兼容（AutoJs6 6.8.1 原生）",
+        "scrollUntil" to "自动滚动列表直到找到指定控件，到底自动停下（AutoJs6 6.8.1 原生）",
+        "typeInto" to "清空输入框、填入内容并校验结果，可选自动提交（AutoJs6 6.8.1 原生）",
+        "dismissPopups" to "批量关闭开屏广告、升级提示等干扰弹窗（AutoJs6 6.8.1 原生）",
+        "waitForStable" to "等待控件位置和内容稳定后再继续，防止动画期间点偏（AutoJs6 6.8.1 原生）",
+        "waitForGone" to "等待加载转圈或遮罩层消失后再继续（AutoJs6 6.8.1 原生）",
+        "launchAndWait" to "启动应用并自动等到它真正进入前台就绪（AutoJs6 6.8.1 原生）",
+        "backUntil" to "反复按返回键直到屏幕上重新出现指定标志（AutoJs6 6.8.1 原生）",
+        "backToApp" to "跨 App 跳走后，自动连续返回直到回到目标应用（AutoJs6 6.8.1 原生）",
+        "toggleNode" to "把某个开关切换成指定状态（已处于目标状态则不重复点，AutoJs6 6.8.1 原生）",
+        "selectClick" to "用 AutoJs6 6.8.1 字符串选择器（select）一行组合条件并智能点击",
+        "agentResult" to "向 AutoJs6 6.8.1 MCP / Agent 上报结构化 JSON 执行结果",
 
         // 点击和输入
         "waitText" to "等屏幕上出现某段文字，出现了再继续",

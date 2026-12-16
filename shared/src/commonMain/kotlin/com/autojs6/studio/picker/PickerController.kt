@@ -22,6 +22,7 @@ data class PickerState(
     val nodes: List<UiNode> = emptyList(),
     val query: String = "",
     val onlyClickable: Boolean = false,
+    val allWindows: Boolean = false,
     val selected: UiNode? = null,
     val candidates: List<Candidate> = emptyList(),
     val chosen: Candidate? = null,
@@ -81,13 +82,16 @@ class PickerController(
 
     fun setOnlyClickable(v: Boolean) = update { it.copy(onlyClickable = v) }
 
+    fun setAllWindows(v: Boolean) = update { it.copy(allWindows = v) }
+
     suspend fun refresh() {
         if (state.target == null) return
         currentCoroutineContext().ensureActive()
         update { it.copy(busy = true, error = null, selected = null, candidates = emptyList(), chosen = null, coord = null) }
         try {
             if (!bridge.isReady) bridge.ping()
-            val data = bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32)
+            val windowMode = if (state.allWindows) "all" else "active"
+            val data = bridge.uiDumpSupplemented(maxNodes = 400, maxDepth = 32, window = windowMode)
             val rawNodes = parseNodes(data["nodes"]?.toString() ?: "[]")
             val primaryNodes = PickerLogic.linkParentsByDepth(rawNodes.map { PickerLogic.normalize(it) })
             val extraRaw = data["supplementNodes"]?.toString()

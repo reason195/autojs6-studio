@@ -81,7 +81,9 @@ object Diagnose {
     )
     private val uiTypes = setOf(
         "clickNode", "longClickNode", "setTextNode", "waitText", "scrollNode", "nodeTextVar", "existsVar",
-        "flowWhenPresent", "flowRepeatUntil"
+        "flowWhenPresent", "flowRepeatUntil",
+        "smartClick", "clickIfExists", "clickAny", "scrollUntil", "typeInto", "dismissPopups",
+        "waitForStable", "waitForGone", "backUntil", "toggleNode", "selectClick"
     )
 
     val identifierParams: Map<String, List<String>> = mapOf(
@@ -91,6 +93,7 @@ object Diagnose {
         "tryCatch" to listOf("err"),
         "currentPkgVar" to listOf("name"), "clipGet" to listOf("name"),
         "shellCmd" to listOf("var"), "nodeTextVar" to listOf("var"), "existsVar" to listOf("var"),
+        "scrollUntil" to listOf("var"),
         "findImage" to listOf("var"), "findColor" to listOf("var"), "findMultiColors" to listOf("var"),
         "ocrText" to listOf("var"), "ocrSelect" to listOf("var"), "barcodeDetect" to listOf("var"), "yoloDetect" to listOf("var"),
         "panguSpace" to listOf("var"),
@@ -587,6 +590,8 @@ object Diagnose {
             } else m.args.split(',').forEach { a -> warnShadow(a.trim(), "模块「$name」参数") }
             if (m.children["body"].isNullOrEmpty()) add(Level.INFO, "模块「$name」是空的", "空模块可以占位，但调用它什么也不做")
         }
+
+        DiagnoseRules681.scan(project, deviceInfo) { issues += it }
 
         // C2：脚本级 AST 静态线索（与积木级 rawjs_const_reassign 去重）
         issues += ScriptLint.scan(project).filterNot { l ->

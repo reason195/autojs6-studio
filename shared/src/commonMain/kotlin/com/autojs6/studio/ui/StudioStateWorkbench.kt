@@ -611,7 +611,7 @@ import kotlinx.serialization.json.put
         )
         // 插到「启动 App 之后」：若已录步骤开头有显式启动/打开步骤，就接在它们后面；否则放最前
         //（生成的脚本本身是 autoWait → kitBoot → kitLaunch → 步骤，所以「最前」= 紧跟 App 启动之后）。
-        val launchTypes = setOf("launchPackage", "openUrl", "kitLaunch", "kitBoot")
+        val launchTypes = setOf("launchAndWait", "launchPackage", "openUrl", "kitLaunch", "kitBoot")
         fun isLaunch(e: StepEntry): Boolean = e is TemplateStep && e.blocks.any { it.type in launchTypes }
         var idx = 0
         while (idx < stepEntries.size && isLaunch(stepEntries[idx])) idx++

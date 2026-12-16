@@ -222,9 +222,9 @@ class StudioState(
         internal set
     var running by mutableStateOf(false)
         internal set
+    internal var activeExecutionId: Long? = null
     var lastRun: RunResult? = null
         internal set
-
     var deviceLog by mutableStateOf<List<LogEntry>>(emptyList())
         internal set
     var deviceInfo by mutableStateOf<DeviceInfo?>(null)
@@ -457,7 +457,7 @@ class StudioState(
         internal set
     var deviceDocStatus by mutableStateOf("")
         internal set
-    /** 从 ProxyPin 抓包筛出的「当前页面深链」候选；点一个会作为「打开深链」积木插入脚本。 */
+    val agentTools = AgentToolsState()
     var stepDeepLinks by mutableStateOf<List<String>>(emptyList())
         internal set
     /** 深链抓取的状态提示（只在「① 目标 App」卡显示，不再混进「② 识别当前页节点」）。 */

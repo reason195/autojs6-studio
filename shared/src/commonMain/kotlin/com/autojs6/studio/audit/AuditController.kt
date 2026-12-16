@@ -1,6 +1,7 @@
 package com.autojs6.studio.audit
 
 import com.autojs6.studio.bridge.McpClient
+import com.autojs6.studio.bridge.SelectorDialectTranslator
 import com.autojs6.studio.bridge.parseNodes
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Block
@@ -9,10 +10,10 @@ import com.autojs6.studio.picker.Candidate
 import com.autojs6.studio.picker.PickerLogic
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.contentOrNull
 
 enum class AuditStatus { IDLE, UNIQUE, MULTIPLE, MISSING, ERROR, EXPR }
 
@@ -40,10 +41,10 @@ class AuditController(
     private val onRows: (List<AuditRow>, String) -> Unit
 ) {
     private val bySet = setOf(
-        "id", "idMatches", "idContains",
-        "text", "textContains", "textMatches",
-        "desc", "descContains", "descMatches",
-        "className", "classNameContains", "classNameMatches"
+        "id", "idMatches", "idMatch", "idContains", "idStartsWith", "idEndsWith",
+        "text", "textContains", "textMatches", "textMatch", "textStartsWith", "textEndsWith",
+        "desc", "descContains", "descMatches", "descMatch", "descStartsWith", "descEndsWith",
+        "className", "classNameContains", "classNameMatches", "classNameMatch"
     )
     private val fn = bySet.associateWith { it }
 
@@ -129,24 +130,40 @@ class AuditController(
 
     private suspend fun auditOne(row: AuditRow): AuditRow {
         if (row.expr.isNotEmpty()) return row.copy(status = AuditStatus.EXPR)
-        val selector = buildJsonObject { put(row.by, row.value) }
+        val selector = SelectorDialectTranslator.toBridgeSelector(row.by, row.value)
         return try {
             val f = bridge.uiFind(selector, 20)
             when (f.count) {
                 0 -> {
                     var note = "这条选择器在当前页面找不到节点"
+                    var nearFix: Pair<String, String>? = null
                     try {
                         val explain = bridge.explainSelector(selector)
                         val o = PickerLogic.json.parseToJsonElement(explain).let { it as? JsonObject }
-                        val fail = o?.get("firstFail")?.let { (it as? JsonPrimitive)?.content }
-                            ?: o?.get("firstFailingCondition")?.let { (it as? JsonPrimitive)?.content }
+                        val fail = (o?.get("firstFail") as? JsonPrimitive)?.contentOrNull
+                            ?: (o?.get("firstFailingCondition") as? JsonPrimitive)?.contentOrNull
                         if (!fail.isNullOrBlank()) note += "；卡在「$fail」"
+                        val near = (o?.get("nearMisses") as? JsonArray)
+                            ?.mapNotNull { it as? JsonObject }
+                            ?.firstOrNull()
+                        if (near != null) {
+                            val nNode = PickerLogic.normalize(near)
+                            val hintLabel = nNode.text.ifBlank { nNode.desc }.ifBlank { nNode.id }
+                            if (hintLabel.isNotBlank()) note += "；接近节点「${hintLabel.take(24)}」"
+                            val nearCand = PickerLogic.buildCandidates(nNode).firstOrNull()
+                            if (nearCand != null && (nearCand.by != row.by || nearCand.value != row.value)) {
+                                val check = runCatching {
+                                    bridge.uiFind(SelectorDialectTranslator.toBridgeSelector(nearCand.by, nearCand.value), 5)
+                                }.getOrNull()
+                                if (check?.count == 1) nearFix = nearCand.by to nearCand.value
+                            }
+                        }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (_: Exception) {
                         // explainSelector 仅补充排查信息，失败时保留基础提示
                     }
-                    row.copy(status = AuditStatus.MISSING, count = 0, note = note)
+                    row.copy(status = AuditStatus.MISSING, count = 0, note = note, fix = nearFix)
                 }
                 1 -> {
                     val node = parseNodes(f.nodesJson).firstOrNull()?.let { PickerLogic.normalize(it) }
@@ -162,7 +179,7 @@ class AuditController(
                             .filterNot { it.by == row.by && it.value == row.value }
                         for (c in alternatives) {
                             val cf = try {
-                                bridge.uiFind(PickerLogic.selectorJson(c), 20)
+                                bridge.uiFind(SelectorDialectTranslator.toBridgeSelector(c.by, c.value), 20)
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (_: Exception) {

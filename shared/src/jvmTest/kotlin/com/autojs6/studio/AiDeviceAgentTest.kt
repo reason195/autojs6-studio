@@ -164,7 +164,8 @@ class AiDeviceAgentTest {
             assertTrue(built.accepted, "轨迹固化的离线脚本必须通过护栏校验：${built.errors}")
             val js = CodeGen.code(built.project, markers = false)
             assertTrue(js.contains("com.jingdong.app.mall"), js)
-            assertTrue(js.contains("sign icon") && js.contains("""compass: "p3""""), "固化脚本必须带出 compass=p3：$js")
+            assertTrue(js.contains("sign icon") && js.contains(""".compass("p3")"""), "固化脚本必须带出 compass=p3：$js")
+            assertTrue(js.contains("smartClick(") && js.contains("launchAndWait("), "固化脚本应采用 AutoJs6 6.8.1 原生积木：$js")
             JsSyntaxTestHelper.assertParses(js, "agent_compiled.js")
         } finally {
             LlmClient.geminiBaseUrl = prevGeminiBase

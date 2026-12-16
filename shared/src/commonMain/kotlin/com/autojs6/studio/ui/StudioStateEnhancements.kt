@@ -1,5 +1,6 @@
 package com.autojs6.studio.ui
 
+import com.autojs6.studio.bridge.SelectorDialectTranslator
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.diagnose.Issue
@@ -80,7 +81,7 @@ fun StudioState.explainSelectorPair(by: String, value: String) {
         pickerExplainResult = "选择器缺少定位方式或定位值"
         return
     }
-    explainSelectorOnDevice(buildJsonObject { put(by, value) }, forPicker = true)
+    explainSelectorOnDevice(SelectorDialectTranslator.toBridgeSelector(by, value), forPicker = true)
 }
 
 internal fun StudioState.explainSelectorOnDevice(selector: JsonObject, forPicker: Boolean = false) {
@@ -124,7 +125,7 @@ internal fun formatExplainSelectorResult(raw: String): String {
     val count = (obj["matchCount"] ?: obj["count"])?.let { (it as? JsonPrimitive)?.intOrNull }
     val reason = (obj["summary"] ?: obj["explanation"] ?: obj["reason"] ?: obj["message"])
         ?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-    val candidates = (obj["nearMatches"] ?: obj["hints"] ?: obj["details"])?.toString().orEmpty()
+    val candidates = (obj["nearMisses"] ?: obj["nearMatches"] ?: obj["hints"] ?: obj["details"])?.toString().orEmpty()
     return buildString {
         if (count != null) append("真机当前命中 $count 个节点")
         if (reason.isNotBlank()) {

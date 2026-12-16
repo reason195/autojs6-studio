@@ -33,8 +33,12 @@ object JsSyntaxHighlighter {
         "auto", "text", "desc", "id", "className", "click", "longClick", "sleep", "toast", "log",
         "console", "launch", "launchApp", "app", "swipe", "press", "back", "home", "images",
         "captureScreen", "requestScreenCapture", "device", "files", "threads", "events", "ui",
-        "selector", "textContains", "descContains", "idContains", "waitFor", "exists", "findOne",
-        "findOnce", "aj6_kit", "setClip", "getClip", "http", "shell", "exit"
+        "selector", "textContains", "descContains", "idContains", "textMatch", "descMatch",
+        "idMatch", "classNameMatch", "waitFor", "exists", "findOne", "findOnce", "pickup", "detect",
+        "smartClick", "clickIfExists", "clickAny", "findAny", "scrollUntil", "typeInto",
+        "dismissPopups", "waitForStable", "waitForGone", "waitForVisible", "launchAndWait",
+        "backUntil", "backToApp", "toggle", "select", "flow", "ocr", "barcode", "pangu",
+        "opencc", "ai", "aj6_kit", "setClip", "getClip", "http", "shell", "exit"
     )
 
     fun highlight(line: String, c: SyntaxColors, startInBlockComment: Boolean = false): Pair<AnnotatedString, Boolean> {

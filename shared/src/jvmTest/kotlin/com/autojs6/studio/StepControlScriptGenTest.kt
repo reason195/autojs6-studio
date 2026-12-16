@@ -143,8 +143,8 @@ class StepControlScriptGenTest {
             )
             state.stepperGenerateAndClose()
             val flowCode = state.stepPreviewFlowCode
-            assertTrue(flowCode.contains("\$kit.waitCountdown({ fallbackDwellMs: 10000, graceMs: 2000 })"), "点击立即返回应自动升级为 10s 倒计时等待:\n$flowCode")
-            assertFalse(flowCode.contains("""value: "点击立即返回""""), "不应再生成无倒计时的死等点击立即返回:\n$flowCode")
+            assertTrue(flowCode.contains("sleep(12000);"), "点击立即返回前应自动补齐 10s + 2s 停留等待:\n$flowCode")
+            assertTrue(flowCode.contains("smartClick(") && flowCode.contains("点击立即返回"), "停留后应执行原生 smartClick 点击返回:\n$flowCode")
         } finally {
             state.dispose()
         }

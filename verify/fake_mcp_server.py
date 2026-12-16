@@ -26,8 +26,14 @@ TOOLS = [
          "required": ["executionId"]}},
     {"name": "script_stop_all", "description": "停止所有正在运行的脚本。",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "script_list_running", "description": "列出当前运行的脚本。",
+    {"name": "script_list", "description": "列出当前运行的脚本。",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "script_catalog", "description": "列出已注册可供模型运行的 @agent 脚本。",
+     "inputSchema": {"type": "object", "properties": {"tag": {"type": "string"}, "limit": {"type": "integer"}}}},
+    {"name": "script_registered_run", "description": "运行已注册 @agent 脚本并返回结果。",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "arguments": {"type": "object"}}, "required": ["id"]}},
+    {"name": "editor_open", "description": "在手机编辑器打开指定文件并定位到行。",
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "line": {"type": "integer"}, "column": {"type": "integer"}}, "required": ["path"]}},
     # ---- app 组（前缀 app_）----
     {"name": "app_launch", "description": "启动一个已安装的应用。",
      "inputSchema": {"type": "object", "properties": {
@@ -89,7 +95,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "format": {"type": "string", "description": "图片格式", "enum": ["jpeg", "png"], "default": "jpeg"},
          "quality": {"type": "integer", "description": "JPEG 质量 1-100", "default": 70},
-         "maxWidth": {"type": "integer", "description": "最大宽度", "default": 1080}},
+         "maxWidth": {"type": "integer", "description": "最大宽度", "default": 1080},
+         "annotate": {"type": "boolean", "description": "是否叠加 Set-of-Mark 编号框", "default": False}},
          "required": []}},
     # ---- shell 组（前缀 shell_）----
     {"name": "shell_exec", "description": "执行一条 shell 命令。",
@@ -100,7 +107,9 @@ TOOLS = [
     # ---- console / clipboard / http / image / ocr / media 组 ----
     {"name": "console_tail", "description": "读取 AutoJs6 控制台最近输出。",
      "inputSchema": {"type": "object", "properties": {
-         "lines": {"type": "integer", "description": "行数", "default": 100}},
+         "lines": {"type": "integer", "description": "行数", "default": 100},
+         "sinceId": {"type": "integer", "description": "增量游标 ID"},
+         "level": {"type": "string", "description": "日志级别过滤"}},
          "required": []}},
     {"name": "clipboard_get", "description": "读取剪贴板。",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -155,9 +164,9 @@ class Handler(BaseHTTPRequestHandler):
         rid = req.get("id")
         if method == "initialize":
             result = {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "serverInfo": {"name": "fake-autojs6-mcp", "version": "9.9.9"},
+                "protocolVersion": "2025-11-25",
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                "serverInfo": {"name": "fake-autojs6-mcp", "version": "1.4.0"},
             }
             self._send(200, {"jsonrpc": "2.0", "id": rid, "result": result})
         elif method == "notifications/initialized":
@@ -166,10 +175,34 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
         elif method == "tools/list":
             self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}})
+        elif method == "resources/list":
+            self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"resources": [
+                {"uri": "autojs6://samples/hello.js", "name": "hello.js", "description": "AutoJs6 6.8.1 示例"}
+            ]}})
+        elif method == "resources/read":
+            uri = (req.get("params") or {}).get("uri", "")
+            self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"contents": [
+                {"uri": uri, "mimeType": "text/javascript", "text": "\"auto\";\nsmartClick(text(\"确定\"), { timeout: 3000 });\n"}
+            ]}})
+        elif method == "prompts/list":
+            self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"prompts": [
+                {"name": "debug_selector", "description": "诊断 AutoJs6 选择器不匹配原因"}
+            ]}})
+        elif method == "prompts/get":
+            pname = (req.get("params") or {}).get("name", "")
+            self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {"messages": [
+                {"role": "user", "content": {"type": "text", "text": "Prompt(%s): 使用 smartClick 与 select() 定位控件。" % pname}}
+            ]}})
         elif method == "tools/call":
             name = (req.get("params") or {}).get("name", "")
+            payload = {"ok": True, "tool": name}
+            if name == "console_tail":
+                payload = {"entries": [], "nextSinceId": 0}
+            elif name == "script_catalog":
+                payload = {"scripts": [{"id": "demo-sign", "description": "示例签到脚本", "risk": "normal", "confirm": "never"}]}
             self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {
-                "content": [{"type": "text", "text": "FAKE_OK tool=%s" % name}],
+                "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                "structuredContent": payload,
                 "isError": False,
             }})
         else:

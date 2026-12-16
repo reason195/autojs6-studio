@@ -112,6 +112,8 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
             if (syncLabel.isNotEmpty()) {
                 SmallButton(syncLabel, primary = true) { state.syncToDevice() }
                 Spacer(Modifier.width(6.dp))
+                SmallButton("手机定位") { state.openSelectedBlockInDeviceEditor() }
+                Spacer(Modifier.width(6.dp))
             }
             SmallButton("复制代码") { state.copyCode() }
         }

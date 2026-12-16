@@ -1,23 +1,18 @@
 package com.autojs6.studio.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import com.autojs6.studio.bridge.BRIDGE_SAFE_CHUNK_BYTES
 import com.autojs6.studio.bridge.BridgeException
+import com.autojs6.studio.bridge.ConsoleTailEntry
+import com.autojs6.studio.bridge.consoleTailPage
 import com.autojs6.studio.bridge.estimateJsonStringBytes
+import com.autojs6.studio.bridge.runScriptStructured
+import com.autojs6.studio.bridge.scriptList
 import com.autojs6.studio.catalog.CodeGen
-import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.platform.nowMillis
 import com.autojs6.studio.runtime.RunResult
 import com.autojs6.studio.runtime.after
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 
     // ---- run (真机运行) ------------------------------------------------------
     fun StudioState.run() {
@@ -34,26 +29,33 @@ import kotlinx.serialization.json.contentOrNull
         runOnDevice()
     }
 
-    /** 停止真机上正在运行的脚本。 */
+    /** 停止真机上正在运行的脚本：优先按 executionId 精准停止，无 ID 时再回退停止全部脚本。 */
     fun StudioState.stopRun() {
         if (bridgeUrl.isBlank()) return
         val token = runToken
+        val execId = activeExecutionId
         scope.launch {
             try {
                 applyBridgeConfig()
-                // 先让真机全部脚本停下，再结束本地在途下发：否则本地 job 还在等桥接回复，
-                // 用户马上再点「运行」会与上一次任务并行，两次 finally 互相覆盖运行状态。
-                bridge.stopAllScripts()
+                if (execId != null) {
+                    runSuspendCatching { bridge.scriptStop(execId) }
+                        .onFailure { bridge.stopAllScripts() }
+                    appendDevice("sys", "已请求手机停止当前脚本（#$execId）")
+                } else {
+                    bridge.stopAllScripts()
+                    appendDevice("sys", "已请求手机停止所有脚本")
+                }
                 runJob?.cancel()
-                appendDevice("sys", "已请求手机停止所有脚本")
                 runStatus = "已停止"
                 runStatusLevel = "warn"
             } catch (e: BridgeException) {
                 appendDevice("error", "停止失败：${e.message}")
                 runJob?.cancel()
             } finally {
-                // 停止请求在等桥接回复期间，用户可能已经重新运行：那时 running 属于新运行。
-                if (runToken == token) running = false
+                if (runToken == token) {
+                    activeExecutionId = null
+                    running = false
+                }
             }
         }
     }
@@ -64,35 +66,72 @@ import kotlinx.serialization.json.contentOrNull
         DISCONNECTED
     }
 
+    private val BIZ_TOOL_ERROR_CODES = setOf(
+        "INVALID_ARGUMENTS",
+        "TOOL_ERROR",
+        "MCP_TOOL_ERROR",
+        "TOOL_DISABLED",
+        "A11Y_SERVICE_NOT_RUNNING",
+        "PLUGIN_UNAVAILABLE",
+        "NODE_NOT_FOUND",
+        "NODE_REF_STALE",
+        "ACTION_FAILED",
+        "CAPABILITY_DENIED",
+        "RATE_LIMITED",
+        "SCREEN_CONSENT_COOLDOWN",
+        "PAIRING_REQUIRED",
+        "PAIRING_DENIED",
+        "HOST_ERROR"
+    )
+
     internal fun classifyDeviceBridgeError(e: BridgeException): DeviceBridgeFailureKind {
         val msg = e.message.orEmpty()
-        val isPayloadLimit = msg.contains("LIMIT_EXCEEDED", ignoreCase = true) ||
+        val isPayloadLimit = e.code == "LIMIT_EXCEEDED" ||
+            msg.contains("LIMIT_EXCEEDED", ignoreCase = true) ||
             msg.contains("byte budget", ignoreCase = true)
         if (isPayloadLimit) return DeviceBridgeFailureKind.PAYLOAD_LIMIT
-        val isBizToolError = e.code == "INVALID_ARGUMENTS" ||
-            e.code == "TOOL_ERROR" ||
-            e.code == "MCP_TOOL_ERROR"
-        return if (isBizToolError) DeviceBridgeFailureKind.BIZ_TOOL_ERROR else DeviceBridgeFailureKind.DISCONNECTED
+        return if (e.code in BIZ_TOOL_ERROR_CODES) {
+            DeviceBridgeFailureKind.BIZ_TOOL_ERROR
+        } else {
+            DeviceBridgeFailureKind.DISCONNECTED
+        }
     }
 
-    private suspend fun StudioState.pullTailBaseline(seen: MutableSet<String>) {
-        val tail = bridge.consoleTail(120)
-        val obj = Json.parseToJsonElement(tail) as? kotlinx.serialization.json.JsonObject ?: return
-        val entries = (obj["entries"] ?: obj["lines"]) as? kotlinx.serialization.json.JsonArray ?: return
-        entries.forEach { seen.add(it.toString()) }
+    /**
+     * 通过 `CodeGen.code(project, markers = true)` 将真机 Rhino 报错的 1-based 行号精准映射回积木 ID。
+     * `markers = false` 与 `markers = true` 的差异仅为每块前多一行 `//@<blockId>`，剥离标记行后行号一一对应。
+     */
+    internal fun blockIdAtGeneratedLine(markedCode: String, targetLine: Int): String? {
+        if (targetLine <= 0) return null
+        var currentBlockId: String? = null
+        var cleanLine = 0
+        for (line in markedCode.lineSequence()) {
+            if (line.startsWith("//@")) {
+                currentBlockId = line.removePrefix("//@").trim().takeIf { it.isNotEmpty() }
+                continue
+            }
+            cleanLine++
+            if (cleanLine == targetLine) return currentBlockId
+        }
+        return null
     }
 
     internal fun StudioState.runOnDevice() {
         val token = ++runToken
         val logMark = deviceLog.lastOrNull() // 运行后诊断只看本次运行的日志
         running = true
-        val script = CodeGen.code(repo.current)
+        activeExecutionId = null
+        val projectSnapshot = repo.current
+        val script = CodeGen.code(projectSnapshot)
+        val markedScript = CodeGen.code(projectSnapshot, markers = true)
         val encodedBytes = estimateJsonStringBytes(script)
         val chunked = encodedBytes > BRIDGE_SAFE_CHUNK_BYTES
         runStatus = if (chunked) "分片下发中…" else "正在下发…"
         runStatusLevel = "run"
         applyBridgeConfig()
         runJob = scope.launch {
+            var finalStatus = "finished"
+            var finalError: String? = null
             try {
                 if (chunked) {
                     val approxKb = (encodedBytes / 1024).coerceAtLeast(1)
@@ -100,39 +139,91 @@ import kotlinx.serialization.json.contentOrNull
                 } else {
                     appendDevice("sys", "正在发送脚本到真机执行…")
                 }
-                val name = (repo.current.name.ifBlank { "a6studio" }) + "_" + nowMillis()
-                // C4：运行期间每 2.5 秒增量拉取真机日志（按原始条目去重），结束后再补一次。
-                val seen = LinkedHashSet<String>()
-                suspend fun pullTail() {
-                    // runSuspendCatching：裸 runCatching 会吞掉取消，「停止」后仍会写入「真机 · 完成」。
-                    val tail = runSuspendCatching { bridge.consoleTail(120) }.getOrDefault("")
-                    val obj = runCatching { Json.parseToJsonElement(tail) as? kotlinx.serialization.json.JsonObject }.getOrNull()
-                    val entries = (obj?.get("entries") ?: obj?.get("lines")) as? kotlinx.serialization.json.JsonArray
-                    entries?.forEach { el ->
-                        if (!seen.add(el.toString())) return@forEach
-                        val o = el as? kotlinx.serialization.json.JsonObject
-                        val level = (o?.get("level") as? JsonPrimitive)?.contentOrNull ?: "info"
-                        val msg = (o?.get("message") as? JsonPrimitive)?.contentOrNull
-                            ?: (o?.get("msg") as? JsonPrimitive)?.contentOrNull
-                            ?: el.toString()
-                        appendDevice(level, msg)
+                val name = (projectSnapshot.name.ifBlank { "a6studio" }) + "_" + nowMillis()
+
+                // 使用 MCP Server 官方 console_tail sinceId 游标做零重复增量拉取。
+                var sinceId: Long? = runSuspendCatching { bridge.consoleTailPage(lines = 1).latestId }.getOrNull()
+                val emittedIds = HashSet<Long>()
+                fun emitEntries(entries: List<ConsoleTailEntry>) {
+                    entries.forEach { entry ->
+                        if (entry.id != null && !emittedIds.add(entry.id)) return@forEach
+                        appendDevice(entry.level, entry.message)
                     }
                 }
-                // 先记下运行前已有的日志，避免把上一次运行的尾巴当成本次输出
-                runSuspendCatching { pullTailBaseline(seen) }
-                val poller = launch {
-                    kotlinx.coroutines.delay(2_000)
-                    while (true) { pullTail(); kotlinx.coroutines.delay(2_500) }
+                suspend fun pullTail() {
+                    val page = runSuspendCatching { bridge.consoleTailPage(lines = 120, sinceId = sinceId) }.getOrNull() ?: return
+                    if (page.entries.isNotEmpty()) emitEntries(page.entries)
+                    page.nextSinceId?.let { if (sinceId == null || it > sinceId!!) sinceId = it }
                 }
-                val r = try { bridge.runScript(script, name) } finally { poller.cancel() }
-                appendDevice("sys", "真机返回：${r.take(800)}")
+
+                val poller = launch {
+                    delay(1_500)
+                    while (true) {
+                        pullTail()
+                        delay(2_000)
+                    }
+                }
+                val outcome = try {
+                    bridge.runScriptStructured(script, name)
+                } finally {
+                    poller.cancel()
+                }
+                activeExecutionId = outcome.executionId
                 pullTail()
-                runStatus = "真机 · 完成"
-                runStatusLevel = "ok"
-                deviceStatusText = "真机：已连接"
-                deviceStatusLevel = "ok"
+                // script_run.console 条目可能不含 id；仅当游标轮询未收到日志时回放，避免同一行重复打印
+                if (emittedIds.isEmpty() && outcome.consoleEntries.isNotEmpty()) {
+                    emitEntries(outcome.consoleEntries)
+                }
+
+                when {
+                    outcome.isError -> {
+                        finalStatus = "error"
+                        val lineInfo = outcome.exceptionLine?.let { "（第 $it 行）" }.orEmpty()
+                        val errText = outcome.exceptionMessage?.ifBlank { "脚本执行异常" } ?: "脚本执行异常"
+                        finalError = "$errText$lineInfo"
+                        appendDevice("error", "真机脚本报错$lineInfo：$errText")
+                        outcome.exceptionLine?.let { lineNo ->
+                            blockIdAtGeneratedLine(markedScript, lineNo)?.let { bid ->
+                                repo.select(bid)
+                                appendDevice("info", "已定位到报错积木（生成代码第 $lineNo 行）")
+                            }
+                        }
+                        runStatus = "真机 · 报错$lineInfo"
+                        runStatusLevel = "err"
+                        deviceStatusText = "真机：已连接"
+                        deviceStatusLevel = "ok"
+                    }
+                    outcome.isRunning && outcome.executionId != null -> {
+                        val execId = outcome.executionId
+                        runStatus = "真机运行中（#$execId）"
+                        runStatusLevel = "run"
+                        appendDevice("info", "脚本仍在真机后台运行（executionId=$execId），持续跟踪日志，可随时点「停止」…")
+                        // 超过 60s 等待上限后，持续轮询 script_list 直到脚本真正结束
+                        while (true) {
+                            delay(2_000)
+                            pullTail()
+                            val active = runSuspendCatching { bridge.scriptList() }.getOrNull() ?: break
+                            if (active.none { it.executionId == execId }) break
+                        }
+                        pullTail()
+                        runStatus = "真机 · 完成"
+                        runStatusLevel = "ok"
+                        deviceStatusText = "真机：已连接"
+                        deviceStatusLevel = "ok"
+                    }
+                    else -> {
+                        val dur = if (outcome.durationMs > 0) "（${outcome.durationMs}ms）" else ""
+                        appendDevice("ok", "真机脚本执行完成$dur")
+                        runStatus = "真机 · 完成"
+                        runStatusLevel = "ok"
+                        deviceStatusText = "真机：已连接"
+                        deviceStatusLevel = "ok"
+                    }
+                }
             } catch (e: BridgeException) {
+                finalStatus = "error"
                 val msg = e.message.orEmpty()
+                finalError = msg
                 appendDevice("error", "真机调用失败：$msg")
                 when (classifyDeviceBridgeError(e)) {
                     DeviceBridgeFailureKind.PAYLOAD_LIMIT -> {
@@ -141,7 +232,12 @@ import kotlinx.serialization.json.contentOrNull
                         runStatusLevel = "err"
                     }
                     DeviceBridgeFailureKind.BIZ_TOOL_ERROR -> {
-                        runStatus = "真机执行失败"
+                        runStatus = when (e.code) {
+                            "A11Y_SERVICE_NOT_RUNNING" -> "无障碍未开启"
+                            "TOOL_DISABLED" -> "工具分组未开启"
+                            "PAIRING_REQUIRED" -> "等待手机配对"
+                            else -> "真机执行失败"
+                        }
                         runStatusLevel = "err"
                     }
                     DeviceBridgeFailureKind.DISCONNECTED -> {
@@ -155,20 +251,20 @@ import kotlinx.serialization.json.contentOrNull
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // M2: a malformed reply (e.g. .jsonObject on a JSON array) is not a BridgeException.
+                finalStatus = "error"
+                finalError = e.message ?: e.toString()
                 appendDevice("error", "真机返回无法解析：${e.message ?: e}")
                 runStatus = "真机返回异常"
                 runStatusLevel = "err"
             } finally {
-                // 已被新一次运行顶替时，running/lastRun 都属于新运行，旧 finally 不能覆盖。
                 if (runToken == token) {
+                    activeExecutionId = null
                     running = false
-                    // 把本次真机日志喂给运行后诊断（Diagnose.fromRun）
                     val runLogs = deviceLog.after(logMark)
-                    val hadErr = runLogs.any { it.level == "error" }
+                    val hadErr = finalStatus == "error" || runLogs.any { it.level == "error" }
                     lastRun = RunResult(
                         status = if (hadErr) "error" else "finished",
-                        error = runLogs.lastOrNull { it.level == "error" }?.msg,
+                        error = finalError ?: runLogs.lastOrNull { it.level == "error" }?.msg,
                         logs = runLogs.takeLast(120),
                         code = script
                     )

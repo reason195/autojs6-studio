@@ -5,6 +5,11 @@ import com.autojs6.studio.ai.AgentDeviceDriver
 import com.autojs6.studio.ai.AgentObservation
 import com.autojs6.studio.ai.AgentScriptRunResult
 import com.autojs6.studio.ai.AiDeviceAgentEngine
+import com.autojs6.studio.bridge.BridgeException
+import com.autojs6.studio.bridge.SelectorDialectTranslator
+import com.autojs6.studio.bridge.uiDumpCompact
+import com.autojs6.studio.bridge.uiSetText
+import com.autojs6.studio.catalog.Js
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -40,12 +45,26 @@ private class McpAgentDeviceDriver(
         val screenW = state.stepScreenWidth.coerceAtLeast(1080)
         val screenH = state.stepScreenHeight.coerceAtLeast(2400)
         var shotB64: String? = null
+        var snapshotId = ""
+        var compactText = ""
+        var annotated = false
         if (includeScreenshot) {
+            // Set-of-Mark：先拉紧凑文本界面树（在宿主侧建立 snapshotId + #n），再截带 #n 标注框的图
+            val compact = withContext(Dispatchers.Default) {
+                runSuspendCatching { state.bridge.uiDumpCompact(maxNodes = 250, maxDepth = 24, timeoutMs = 10_000) }.getOrNull()
+            }
+            if (compact != null && compact.snapshotId.isNotBlank()) {
+                snapshotId = compact.snapshotId
+                compactText = compact.text
+            }
             val shot = withContext(Dispatchers.Default) {
-                runSuspendCatching { state.bridge.screenCapture(maxWidth = 540, quality = 45) }.getOrNull()
+                runSuspendCatching {
+                    state.bridge.screenCapture(maxWidth = 640, quality = 50, annotate = snapshotId.isNotBlank())
+                }.getOrNull()
             }
             if (shot != null && shot.base64.isNotBlank()) {
                 shotB64 = shot.base64
+                annotated = snapshotId.isNotBlank()
             }
         }
         val appName = when {
@@ -64,7 +83,10 @@ private class McpAgentDeviceDriver(
             screenHeight = screenH,
             nodes = allBounds,
             screenshotBase64 = shotB64,
-            deepLinks = if (state.aiIncludeTrafficContext) state.stepDeepLinks else emptyList()
+            deepLinks = if (state.aiIncludeTrafficContext) state.stepDeepLinks else emptyList(),
+            snapshotId = snapshotId,
+            compactTreeText = compactText,
+            annotatedScreenshot = annotated
         )
     }
 
@@ -75,17 +97,62 @@ private class McpAgentDeviceDriver(
 
     override suspend fun openDeepLink(url: String): String {
         state.applyBridgeConfig()
-        // 严格过滤 shell 元字符，防止构造恶意命令注入
-        val safeUrl = url.trim().replace("\"", "").replace("'", "").replace(";", "").replace("`", "").replace("$", "")
+        val safeUrl = url.trim()
         require(safeUrl.contains("://")) { "非法深链/网址格式" }
         // 这些 scheme 可以读本地文件或直接拉起任意组件，AI 永远不应该自动调用。
         val scheme = safeUrl.substringBefore("://").lowercase()
         require(scheme !in setOf("intent", "file", "content", "javascript", "data", "android-app")) {
             "出于安全考虑，AI 不能打开 $scheme:// 链接"
         }
+        // 使用默认开启的 script_run 调用 app.openUrl，不再依赖默认关闭的 shell 分组，且无 shell 注入风险
+        val js = "app.openUrl(${Js.quote(safeUrl)});"
         return withContext(Dispatchers.Default) {
-            state.bridge.shellExec("am start -a android.intent.action.VIEW -d \"$safeUrl\"")
+            state.bridge.runScript(js, "a6studio_open_url")
         }
+    }
+
+    override suspend fun clickNodeRef(
+        nodeRef: String,
+        snapshotId: String,
+        fallbackNode: LayoutNode?,
+        by: String,
+        value: String,
+        compass: String
+    ): String {
+        state.applyBridgeConfig()
+        val tried = withContext(Dispatchers.Default) {
+            runSuspendCatching {
+                state.bridge.uiClick(nodeRef = nodeRef, snapshotId = snapshotId.takeIf { it.isNotBlank() })
+            }
+        }
+        if (tried.isSuccess) {
+            return "已通过快照引用 $nodeRef 点击：${tried.getOrNull()?.text.orEmpty().take(60)}"
+        }
+        if (fallbackNode == null && value.isBlank()) {
+            throw tried.exceptionOrNull() ?: IllegalStateException("快照引用 $nodeRef 点击失败")
+        }
+        return clickNode(fallbackNode, by, value, compass)
+    }
+
+    override suspend fun inputTextRef(
+        nodeRef: String,
+        snapshotId: String,
+        fallbackNode: LayoutNode?,
+        text: String
+    ): String {
+        state.applyBridgeConfig()
+        val tried = withContext(Dispatchers.Default) {
+            runSuspendCatching {
+                state.bridge.uiSetText(text = text, nodeRef = nodeRef, snapshotId = snapshotId.takeIf { it.isNotBlank() })
+            }
+        }
+        if (tried.isSuccess) {
+            return "已通过快照引用 $nodeRef 输入文字：${tried.getOrNull()?.text.orEmpty().take(60)}"
+        }
+        if (fallbackNode == null) {
+            throw tried.exceptionOrNull() ?: IllegalStateException("快照引用 $nodeRef 输入失败")
+        }
+        return inputText(fallbackNode, text)
     }
 
     override suspend fun clickNode(
@@ -95,21 +162,38 @@ private class McpAgentDeviceDriver(
         compass: String
     ): String {
         state.applyBridgeConfig()
-        // 1. 优先用真机当前实测节点坐标点击：兼容不可点击子图标 + compass(pN/k) 卡片，100% 精准不误点
+        // 1. 优先用默认开启的 ui_click(selector) 精确点击（宿主自动爬升可点祖先，不依赖默认关闭的 ui_gesture 分组）
+        if (node != null && !node.isVisualOnly) {
+            val exactSel = SelectorDialectTranslator.exactNodeSelector(node)
+            if (exactSel.isNotEmpty()) {
+                val tried = withContext(Dispatchers.Default) {
+                    runSuspendCatching { state.bridge.uiClick(selector = exactSel) }
+                }
+                if (tried.isSuccess) {
+                    return "已通过无障碍选择器点击「${node.label.ifBlank { value }}」 ${tried.getOrNull()?.text.orEmpty().take(60)}"
+                }
+            }
+        }
+        // 2. 指定了 by/value 时按方言翻译后的 selector 点击
+        if (value.isNotBlank()) {
+            val sel = SelectorDialectTranslator.toBridgeSelector(by.ifBlank { "text" }, value)
+            val tried = withContext(Dispatchers.Default) {
+                runSuspendCatching { state.bridge.uiClick(selector = sel) }
+            }
+            if (tried.isSuccess) {
+                return "已按 ${by.ifBlank { "text" }}(\"$value\") 点击：${tried.getOrNull()?.text.orEmpty().take(60)}"
+            }
+        }
+        // 3. 视觉节点或选择器失败时再退回坐标点击（需开启 ui_gesture）
         if (node != null && node.hasValidBounds) {
             val target = resolveClickableNodeCenter(node, state.stepAllBoundsNodes)
             val res = withContext(Dispatchers.Default) {
                 state.bridge.uiClick(x = target.first, y = target.second)
             }
-            return "已点击节点「${node.label.ifBlank { value }}」(${target.first},${target.second}) ${res.text.take(60)}"
+            return "已点击节点坐标「${node.label.ifBlank { value }}」(${target.first},${target.second}) ${res.text.take(60)}"
         }
-        // 2. 无节点对象时按选择器点击
-        val res = withContext(Dispatchers.Default) {
-            when (by) {
-                "desc" -> state.bridge.uiClickByDesc(value)
-                else -> state.bridge.uiClickByText(value)
-            }
-        }
+        val fallbackSel = SelectorDialectTranslator.toBridgeSelector(by.ifBlank { "text" }, value)
+        val res = withContext(Dispatchers.Default) { state.bridge.uiClick(selector = fallbackSel) }
         return "已按 $by(\"$value\") 点击：${res.text.take(60)}"
     }
 
@@ -121,17 +205,17 @@ private class McpAgentDeviceDriver(
 
     override suspend fun inputText(node: LayoutNode?, text: String): String {
         state.applyBridgeConfig()
-        if (node != null && node.hasValidBounds) {
-            withContext(Dispatchers.Default) { state.bridge.uiClick(x = node.centerX, y = node.centerY) }
-            delay(350)
-        }
-        val args = buildJsonObject {
-            put("text", text)
-            if (node != null && node.id.isNotBlank()) {
-                put("selector", buildJsonObject { put("id", node.id) })
+        // MCP ui_set_text 必须提供 selector 或 nodeRef，且无需焦点/键盘即可直接设文本
+        val selector = when {
+            node != null && !node.isVisualOnly -> {
+                val exact = SelectorDialectTranslator.exactNodeSelector(node)
+                if (exact.isNotEmpty()) exact else buildJsonObject { put("className", "EditText") }
             }
+            else -> buildJsonObject { put("className", "EditText") }
         }
-        val res = withContext(Dispatchers.Default) { state.bridge.callTool("ui_set_text", args, timeoutMs = 10_000) }
+        val res = withContext(Dispatchers.Default) {
+            state.bridge.uiSetText(text = text, selector = selector, timeoutMs = 10_000)
+        }
         return "已输入文字：${res.text.take(60)}"
     }
 
@@ -145,8 +229,21 @@ private class McpAgentDeviceDriver(
             "right" -> listOf((w * 0.18).toInt(), h / 2, (w * 0.82).toInt(), h / 2)
             else -> listOf(w / 2, (h * 0.64).toInt(), w / 2, (h * 0.42).toInt())
         }
-        val res = withContext(Dispatchers.Default) { state.bridge.uiSwipe(x1, y1, x2, y2, durationMs = 620) }
-        return "已滑动($direction)：${res.text.take(60)}"
+        return try {
+            val res = withContext(Dispatchers.Default) { state.bridge.uiSwipe(x1, y1, x2, y2, durationMs = 620) }
+            "已滑动($direction)：${res.text.take(60)}"
+        } catch (e: BridgeException) {
+            if (e.code != "TOOL_DISABLED") throw e
+            // ui_gesture 分组默认关闭时，自动降级到默认开启的 ui_scroll
+            val scrollDir = when (direction.lowercase()) {
+                "down" -> "backward"
+                "left" -> "right"
+                "right" -> "left"
+                else -> "forward"
+            }
+            val res = withContext(Dispatchers.Default) { state.bridge.uiScroll(scrollDir, times = 1) }
+            "手势分组未开启，已改用无障碍滚动($scrollDir)：${res.text.take(60)}"
+        }
     }
 
     override suspend fun pressKey(key: String): String {

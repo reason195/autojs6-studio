@@ -68,27 +68,21 @@ data class NodeTapStep(
     }
 
     override fun toBlocks(): List<Block> {
-        val normalizedBy = if (by == "desc") "desc" else "text"
-        val normalizedMatch = when (match) {
-            "eq", "regex", "contains" -> match
-            else -> "contains"
+        val isDesc = by == "desc"
+        val effectiveBy = when (match) {
+            "eq" -> if (isDesc) "desc" else "text"
+            "regex" -> if (isDesc) "descMatch" else "textMatch"
+            else -> if (isDesc) "descContains" else "textContains"
         }
         return listOf(
             newBlock(
-                "kitWaitFor",
-                mapOf(
-                    "by" to ParamValue.Text(normalizedBy),
-                    "match" to ParamValue.Text(normalizedMatch),
-                    "value" to ParamValue.Text(value),
-                    "timeoutMs" to ParamValue.Num(12000.0)
-                )
-            ),
-            newBlock(
-                "kitClick",
+                "smartClick",
                 buildMap {
-                    put("by", ParamValue.Text(normalizedBy))
-                    put("match", ParamValue.Text(normalizedMatch))
+                    put("by", ParamValue.Text(effectiveBy))
                     put("value", ParamValue.Text(value))
+                    put("timeout", ParamValue.Num(12000.0))
+                    put("climb", ParamValue.Bool(true))
+                    put("gestureFallback", ParamValue.Bool(true))
                     if (compass.isNotBlank()) put("compass", ParamValue.Text(compass))
                 }
             )
@@ -226,10 +220,10 @@ private fun Block.numParam(key: String): Double? =
 private fun mapUiSelectorBy(rawBy: String): Pair<String, String>? = when (rawBy) {
     "text" -> "text" to "eq"
     "textContains" -> "text" to "contains"
-    "textMatches" -> "text" to "regex"
+    "textMatch", "textMatches" -> "text" to "regex"
     "desc" -> "desc" to "eq"
     "descContains" -> "desc" to "contains"
-    "descMatches" -> "desc" to "regex"
+    "descMatch", "descMatches" -> "desc" to "regex"
     else -> null
 }
 
@@ -311,7 +305,7 @@ fun projectToStepEntries(project: Project, sourceName: String = ""): ImportedSte
                     val name = b.textParam("name").trim().removePrefix("交互 · ").trim()
                     if (name.isNotBlank() && targetApp.isBlank()) targetApp = name
                 }
-                "launchPackage" -> {
+                "launchPackage", "launchAndWait" -> {
                     val raw = b.textParam("pkg").trim()
                     if (raw.isNotBlank()) {
                         val mappedPkg = KNOWN_APP_NAME_TO_PKG[raw.lowercase()] ?: KNOWN_APP_NAME_TO_PKG[raw]
@@ -390,8 +384,31 @@ fun projectToStepEntries(project: Project, sourceName: String = ""): ImportedSte
                 skippedOpeningGuard = true
                 i++
             }
-            (b.type == "launchPackage" || b.type == "launchApp") && !skippedOpeningLaunch && entries.isEmpty() && targetPkg.isNotBlank() -> {
+            (b.type == "launchPackage" || b.type == "launchApp" || b.type == "launchAndWait") && !skippedOpeningLaunch && entries.isEmpty() && targetPkg.isNotBlank() -> {
                 skippedOpeningLaunch = true
+                i++
+            }
+            b.type == "dismissPopups" && skippedOpeningLaunch && !skippedOpeningGuard && entries.isEmpty() -> {
+                skippedOpeningGuard = true
+                i++
+            }
+            // AutoJs6 6.8.1 原生 smartClick -> NodeTapStep（可换锚点）
+            b.type == "smartClick" &&
+                b.textParam("expr").isBlank() &&
+                b.textParam("value").isNotBlank() &&
+                mapUiSelectorBy(b.textParam("by").ifBlank { "textContains" }) != null -> {
+                val (by, match) = mapUiSelectorBy(b.textParam("by").ifBlank { "textContains" })!!
+                val value = b.textParam("value")
+                val compass = b.textParam("compass").trim()
+                entries += NodeTapStep(
+                    id = Ids.nextWith("step"),
+                    by = by,
+                    value = value,
+                    pkg = targetPkg,
+                    compass = compass,
+                    match = match,
+                    anchorOptions = buildFallbackAnchorOptions(by, match, value, compass)
+                )
                 i++
             }
             // 配对折叠：kitWaitFor + kitClick
@@ -476,7 +493,7 @@ fun projectToStepEntries(project: Project, sourceName: String = ""): ImportedSte
                 entries += StepTemplates.waitSeconds(Ids.nextWith("step"), sec)
                 i += 2
             }
-            b.type == "kitGuard" -> {
+            b.type == "kitGuard" || b.type == "dismissPopups" -> {
                 entries += StepTemplates.closeDialogs(Ids.nextWith("step"))
                 i++
             }
@@ -486,8 +503,8 @@ fun projectToStepEntries(project: Project, sourceName: String = ""): ImportedSte
                 entries += StepTemplates.waitCountdown(Ids.nextWith("step"), minSec, graceSec)
                 i++
             }
-            b.type == "kitEnsureForeground" -> {
-                entries += StepTemplates.ensureForeground(Ids.nextWith("step"))
+            b.type == "kitEnsureForeground" || b.type == "backToApp" -> {
+                entries += StepTemplates.ensureForeground(Ids.nextWith("step"), b.textParam("pkg").ifBlank { targetPkg })
                 i++
             }
             else -> {
@@ -547,40 +564,56 @@ object StepTemplates {
         )
     }
 
-    /** 「检测弹窗并关闭」：护栏 runtime 的 dismissDialogs() 只点取消/暂不/以后再说类按钮。
-     *  用 kitGuard 把风控 + 系统弹窗 + 危险页面一起兜住。 */
+    /** 「检测弹窗并关闭」：使用 AutoJs6 6.8.1 原生 dismissPopups 批量关闭取消/暂不/以后再说类干扰弹窗。 */
     fun closeDialogs(defId: String): TemplateStep = TemplateStep(
         id = defId,
         templateId = "closeDialogs",
         label = "检测弹窗并关闭",
         blocks = listOf(
-            newBlock("kitGuard")
-        )
-    )
-
-    /** 「检测倒计时器并等待」：等屏幕上倒计时归零 + 余量（kitWaitCountdown）。 */
-    fun waitCountdown(defId: String, minSec: Int = 12, graceSec: Int = 2): TemplateStep = TemplateStep(
-        id = defId,
-        templateId = "waitCountdown",
-        label = "等倒计时归零",
-        blocks = listOf(
             newBlock(
-                "kitWaitCountdown",
+                "dismissPopups",
                 mapOf(
-                    "minDwellSec" to ParamValue.Num(minSec.toDouble()),
-                    "graceSec" to ParamValue.Num(graceSec.toDouble())
+                    "targets" to ParamValue.Text("跳过, 关闭, 暂不, 以后再说, 取消, 我知道了"),
+                    "once" to ParamValue.Bool(false),
+                    "maxRounds" to ParamValue.Num(3.0),
+                    "timeout" to ParamValue.Num(800.0)
                 )
             )
         )
     )
 
-    /** 「检测是否跳转到其他 App」：目标 App 不在前台时用 launch 拉回（recoverForeground）。 */
-    fun ensureForeground(defId: String): TemplateStep = TemplateStep(
+    /** 「检测倒计时器并等待」：等待倒计时 + 余量后尝试原生 clickIfExists 点击「立即返回」。 */
+    fun waitCountdown(defId: String, minSec: Int = 12, graceSec: Int = 2): TemplateStep = TemplateStep(
+        id = defId,
+        templateId = "waitCountdown",
+        label = "等倒计时归零",
+        blocks = listOf(
+            newBlock("sleep", mapOf("ms" to ParamValue.Num(((minSec + graceSec) * 1000).toDouble()))),
+            newBlock(
+                "clickIfExists",
+                mapOf(
+                    "by" to ParamValue.Text("textContains"),
+                    "value" to ParamValue.Text("立即返回"),
+                    "timeout" to ParamValue.Num(2000.0)
+                )
+            )
+        )
+    )
+
+    /** 「检测是否跳转到其他 App」：使用 AutoJs6 6.8.1 原生 backToApp 自动连续返回到目标应用。 */
+    fun ensureForeground(defId: String, pkg: String = ""): TemplateStep = TemplateStep(
         id = defId,
         templateId = "ensureForeground",
         label = "检测跳转并拉回",
         blocks = listOf(
-            newBlock("kitEnsureForeground")
+            newBlock(
+                "backToApp",
+                mapOf(
+                    "pkg" to ParamValue.Text(pkg),
+                    "maxTimes" to ParamValue.Num(4.0),
+                    "delay" to ParamValue.Num(500.0)
+                )
+            )
         )
     )
 
@@ -629,6 +662,7 @@ data class RepeatedStepPattern(
 
 private val MODULE_EXTRACT_SKIP_BLOCK_TYPES = setOf(
     "autoWait",
+    "launchAndWait",
     "kitBoot",
     "kitLaunch",
     "kitFinish",

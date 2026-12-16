@@ -223,6 +223,7 @@ fun HelpPane(
                     }
                 }
             }
+            HelpDeviceExtrasSection(state)
         }
     }
 }

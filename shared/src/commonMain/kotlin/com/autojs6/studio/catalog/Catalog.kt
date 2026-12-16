@@ -18,23 +18,12 @@ object Catalog {
         Category("vision", "图像 / OCR", 0xFF8A63D2),
         Category("data", "数据 / 网络 / 文件", 0xFF3D8BD4),
         Category("debug", "调试与诊断", 0xFFD4A017),
-        Category("kit", "护栏运行时（aj6_kit）", 0xFF0D9488),
+        Category("kit", "旧版护栏（兼容保留）", 0xFF0D9488),
         Category("module", "我的模块", 0xFF64748B),
         Category("raw", "原生代码", 0xFF7A8699)
     )
 
-    val BY: List<SelectOption> = listOf(
-        SelectOption("text", "文本"),
-        SelectOption("desc", "描述"),
-        SelectOption("id", "id"),
-        SelectOption("textContains", "文本包含"),
-        SelectOption("textMatches", "文本正则"),
-        SelectOption("descContains", "描述包含"),
-        SelectOption("descMatches", "描述正则"),
-        SelectOption("idMatches", "id 正则"),
-        SelectOption("className", "类名"),
-        SelectOption("classNameMatches", "类名正则")
-    )
+    val BY: List<SelectOption> = CatalogNative681.BY
 
     // ---- param helpers -------------------------------------------------------
     private fun text(key: String, label: String, default: String = "") =
@@ -82,6 +71,7 @@ object Catalog {
         defVision()
         defData()
         defDebug()
+        CatalogNative681.register(::def)
         defKit()
         defRaw()
         defModule()
@@ -476,7 +466,7 @@ object Catalog {
             val rawEng = c.str(b, "engine").trim()
             val eng = if (rawEng in setOf("auto", "mlkit", "paddle", "rapid")) rawEng else "auto"
             val modeLine = if (eng != "auto") {
-                "if (typeof ocr !== \"undefined\" && ocr && typeof ocr.mode === \"function\") { ocr.mode(${c.quote(eng)}); }\n"
+                "if (typeof ocr !== \"undefined\" && ocr) { if (typeof ocr.tap === \"function\") { ocr.tap(${c.quote(eng)}); } else { ocr.mode = ${c.quote(eng)}; } }\n"
             } else {
                 ""
             }
@@ -518,8 +508,8 @@ object Catalog {
             listOf(text("var", "结果变量", "codes"))
         ) { b, c ->
             val v = c.ident(b, "var", "codes")
-            "let $v = (typeof barcode !== \"undefined\" && barcode && typeof barcode.detect === \"function\") ? (barcode.detect(images.captureScreen()) || []) : [];\n" +
-                "log(\"条码数: \" + (Array.isArray($v) ? $v.length : 0));"
+            "let $v = (typeof barcode !== \"undefined\" && barcode) ? ((typeof barcode.detectAll === \"function\" ? barcode.detectAll(images.captureScreen()) : (typeof barcode.detect === \"function\" ? [barcode.detect(images.captureScreen())].filter(Boolean) : [])) || []) : [];\n" +
+                "log(\"条码数: \" + ($v && typeof $v.length === \"number\" ? $v.length : 0));"
         }
         def(
             "yoloDetect", "vision", "YOLO 目标检测 {modelDir} → {var}（6.8+ 插件）",

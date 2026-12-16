@@ -203,6 +203,7 @@ fun PickerOverlay(state: StudioState) {
                             ViewTab("截图", s.view == PickerView.SHOT) { state.pickerSetView(PickerView.SHOT) }
                             Spacer(Modifier.weight(1f))
                             TinyToggle("只看可点击", s.onlyClickable) { state.pickerSetOnlyClickable(it) }
+                            TinyToggle("含悬浮窗", s.allWindows) { state.pickerSetAllWindows(it) }
                         }
                         SearchField(s.query, { state.pickerSetQuery(it) }, "过滤：文字 / 描述 / ID")
                     }
@@ -831,6 +832,7 @@ fun AuditOverlay(state: StudioState) {
         }
     ) { bodyMod ->
         Column(bodyMod) {
+            RecorderModeBar(state)
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (rows.isEmpty()) item { EmptyHint("项目里没有 by/value 选择器积木（只有表达式或坐标类积木时没有可体检项）。") }
                 // 逐条回填体检结果时列表内容在变，索引 key 会整表闪烁。
@@ -914,6 +916,7 @@ fun RecorderOverlay(state: StudioState) {
         }
     ) { bodyMod ->
         Column(bodyMod) {
+            RecorderModeBar(state)
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
                 if (s.events.isEmpty()) {
                     item {
@@ -925,14 +928,6 @@ fun RecorderOverlay(state: StudioState) {
                 }
                 items(count = s.events.size) { i ->
                     val e = s.events[i]
-                    val kind = when (e.type) {
-                        "start" -> Chip("开始", Palette.ok)
-                        "error" -> Chip("报错", Palette.err)
-                        "key" -> Chip("按键", Palette.textDim)
-                        "swipe" -> Chip("滑动", Palette.info)
-                        else -> if (state.recorderController.pickSelector(e) != null) Chip("点击", Palette.ok)
-                        else Chip("点击", Palette.warn)
-                    }
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 2.dp)
                             .clip(RoundedCornerShape(4.dp))
@@ -940,7 +935,7 @@ fun RecorderOverlay(state: StudioState) {
                             .padding(horizontal = 7.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        kind
+                        RecorderEventKindChip(state, e)
                         Spacer(Modifier.width(6.dp))
                         Text("#${i + 1}", fontSize = 10.5.sp, color = Palette.textDim, modifier = Modifier.width(30.dp))
                         if (e.pkg.isNotEmpty()) {

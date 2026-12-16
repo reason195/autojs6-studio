@@ -127,17 +127,18 @@ class NodeRecognitionCompassTest {
         assertTrue(code.contains("""desc("国家补贴×超级补贴, ").findOne(3000)"""), code)
         assertTrue(code.contains(""".compass("p2")"""), code)
 
-        // NodeTapStep 带 compass 展开为 kitClick(compass = "p2")
+        // NodeTapStep 带 compass 展开为原生 smartClick(compass = "p2")
         val step = NodeTapStep(id = "s1", by = "desc", value = "国家补贴×超级补贴, ", compass = "p2")
         val stepBlocks = step.toBlocks()
-        assertEquals(ParamValue.Text("p2"), stepBlocks[1].params["compass"])
-        val kitProj = Project(
-            name = "kit",
+        assertEquals(ParamValue.Text("p2"), stepBlocks[0].params["compass"])
+        val nativeProj = Project(
+            name = "native",
             root = Project.rootBlock().copy(children = mapOf("body" to stepBlocks))
         )
-        val kitCode = CodeGen.code(kitProj, markers = false, includeKit = false)
-        assertTrue(kitCode.contains("""compass: "p2""""), kitCode)
-        assertTrue(kitCode.contains("""value: "国家补贴×超级补贴, """"), kitCode)
+        val nativeCode = CodeGen.code(nativeProj, markers = false)
+        assertTrue(nativeCode.contains(""".compass("p2")"""), nativeCode)
+        assertTrue(nativeCode.contains("""descContains("国家补贴×超级补贴, ")"""), nativeCode)
+        assertTrue(nativeCode.contains("smartClick("), nativeCode)
     }
 
     @Test

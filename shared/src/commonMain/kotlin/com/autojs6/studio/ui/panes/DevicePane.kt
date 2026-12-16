@@ -400,6 +400,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                     }
                 }
 
+                DeviceRegisteredScriptsSection(state)
                 // ---------- ProxyPin MCP（默认折叠，保持真机页清爽） ----------
                 val currentPpLabel = project.bridge.proxyPinDevices.firstOrNull { it.url == state.proxyPinUrl }?.let {
                     val host = it.url.removePrefix("http://").removePrefix("https://").removeSuffix("/mcp")
@@ -1123,9 +1124,9 @@ internal fun StepActionPanelContent(
                     else -> action.title
                 }
                 val blockHint = when (action.id) {
-                    "closeDialogs" -> "kitGuard"
-                    "waitCountdown" -> "kitWaitCountdown"
-                    "ensureForeground" -> "kitEnsureForeground"
+                    "closeDialogs" -> "dismissPopups"
+                    "waitCountdown" -> "sleep + clickIfExists"
+                    "ensureForeground" -> "backToApp"
                     else -> action.id
                 }
                 Surface(

@@ -92,10 +92,13 @@ import kotlinx.serialization.json.contentOrNull
                 appendDevice("error", describeBridgeFailure(e))
                 // 401 不是「连不上」：地址已经通了，只是令牌被服务端拒绝。状态行要能一眼区分，
                 // 否则用户只看到「连接失败」，会去查 Wi-Fi / IP / 端口——首次连接、令牌不匹配时最常见的就是这种。
-                deviceStatusText = if ((e as? com.autojs6.studio.bridge.BridgeException)?.code == "UNAUTHORIZED") {
-                    "真机：令牌被拒（401）"
-                } else {
-                    "真机：连接失败"
+                deviceStatusText = when ((e as? com.autojs6.studio.bridge.BridgeException)?.code) {
+                    "UNAUTHORIZED" -> "真机：令牌被拒（401）"
+                    "PAIRING_REQUIRED" -> "真机：请在手机点「允许」配对"
+                    "PAIRING_DENIED" -> "真机：配对被拒，请重试"
+                    "HOST_UNAVAILABLE" -> "真机：请在手机打开 AutoJs6"
+                    "A11Y_SERVICE_NOT_RUNNING" -> "真机：无障碍服务未开启"
+                    else -> "真机：连接失败"
                 }
                 deviceStatusLevel = "err"
                 autojs6Conn = "err"

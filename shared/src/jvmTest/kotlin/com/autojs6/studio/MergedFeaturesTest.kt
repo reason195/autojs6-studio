@@ -217,7 +217,19 @@ class MergedFeaturesTest {
 
     @Test
     fun blockPatchGuardsAgainstDestructiveEditsAndCodeInjection() {
-        val proj = Templates.byId("jdServiceKit")!!.build()
+        val proj = com.autojs6.studio.model.Samples.emptyProject("旧版护栏测试").let {
+            it.copy(
+                root = it.root.copy(
+                    children = mapOf(
+                        "body" to listOf(
+                            newBlock("kitBoot", mapOf("pkg" to ParamValue.Text("com.jingdong.app.mall"))),
+                            newBlock("kitLaunch"),
+                            newBlock("kitFinish", mapOf("result" to ParamValue.Text("auto")))
+                        )
+                    )
+                )
+            )
+        }
         val bootBlock = proj.root.children["body"]!!.first { it.type == "kitBoot" }
         val finishBlock = proj.root.children["body"]!!.first { it.type == "kitFinish" }
 

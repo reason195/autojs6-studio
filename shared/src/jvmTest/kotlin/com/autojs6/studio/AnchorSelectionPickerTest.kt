@@ -207,9 +207,9 @@ class AnchorSelectionPickerTest {
             compass = resolved.third
         )
         val blocks = step.toBlocks()
-        assertEquals(listOf("kitWaitFor", "kitClick"), blocks.map { it.type })
-        val clickParams = blocks[1].params
-        assertEquals(ParamValue.Text("text"), clickParams["by"])
+        assertEquals(listOf("smartClick"), blocks.map { it.type })
+        val clickParams = blocks[0].params
+        assertEquals(ParamValue.Text("textContains"), clickParams["by"])
         assertEquals(ParamValue.Text("点击立即返回"), clickParams["value"])
         assertEquals(ParamValue.Text("k5"), clickParams["compass"])
         assertTrue(NodeSelectorEngine.isOpaqueHashOrToken("400890251b7c9e8a1234"))
