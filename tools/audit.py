@@ -8,6 +8,8 @@
   - 单文件失控：`Aj6KitRuntime` 这种上千行的文件，改一处要读一遍全文。
   - 注释占位符：TODO/FIXME 留在主干上，后面没人认领。
   - 文档漂移：README 写"约 250 项单测"，实际 359 项，看文档的人被误导。
+  - 许可漂移：安装包 copyright 写着 MPL-2.0，仓库里却没有 LICENSE（GitHub 显示 no license）。
+  - 备份漏掉凭据：新加了一个存令牌的文件，忘了写进 backup_rules.xml，于是它随云备份出境。
   - 热点路径现编正则：`Regex(...)` 写在函数体里，每次调用重新编译。
 
 用法：
@@ -130,6 +132,21 @@ VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 # versionCode 的唯一口径。shared 的 VersionCode.kt 与 androidApp/build.gradle.kts 必须一致。
 VERSION_CODE_FORMULA = "major*10000+minor*100+patch"
 
+# 许可的唯一口径：LICENSE 正文是 MPL-2.0，desktop 的 MSI copyright 必须写同一个 SPDX 标识。
+LICENSE_FILE = "LICENSE"
+LICENSE_HEADING = "Mozilla Public License Version 2.0"
+LICENSE_SPDX = "MPL-2.0"
+
+# 能在手机上跑脚本 / 花模型钱的凭据文件：必须出现在 Android 的备份排除清单里，否则会随云备份
+# 或换机迁移出境。名字的最终来源是 shared 里的常量（tokenPath() / AI_TOKENS_PATH / AI_CONFIG_PATH
+# 以及 PresetTokens.PATH），这里列出来是为了在「新增了一个凭据文件却没加排除」时能被拦住。
+SENSITIVE_FILES = ["a6studio.tokens.v1", "a6studio.tokens.ai.v1", "a6studio.ai.v1"]
+PRESET_TOKENS_KT = "shared/src/commonMain/kotlin/com/autojs6/studio/config/PresetTokens.kt"
+BACKUP_RULE_FILES = [
+    "androidApp/src/main/res/xml/backup_rules.xml",
+    "androidApp/src/main/res/xml/data_extraction_rules.xml",
+]
+
 # Studio 自身包名只允许出现在这个文件里；其他地方一律走 StudioAppIds.isStudio(...)。
 STUDIO_APP_IDS = "shared/src/commonMain/kotlin/com/autojs6/studio/config/StudioAppIds.kt"
 VERSION_CODE_KT = "shared/src/commonMain/kotlin/com/autojs6/studio/config/VersionCode.kt"
@@ -150,7 +167,10 @@ FILE_SIZE_BUDGETS = {
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/AiTrafficPane.kt": 1484,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/Overlays.kt": 974,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioApp.kt": 1486,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioState.kt": 1041,
+    # 1041 → 1079：代码渲染/体检挪到 Dispatchers.Default 时加了必要的说明与快照变量。
+    # 下一步该把「code / diagnostics」这一段（refreshCode / renderCodeLines / recomputeDiag /
+    # commit）整体拆成 StudioStateCode.kt，届时这里的数字必须跟着降。
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioState.kt": 1079,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateStep.kt": 1674,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateWorkbench.kt": 1592,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/canvas/CanvasPanel.kt": 1050,
@@ -558,6 +578,97 @@ def check_duplicate_ui_colors(report: Report) -> None:
             )
 
 
+def license_text_errors(text: str | None) -> list[str]:
+    """LICENSE 正文是否就是 [LICENSE_HEADING] 的正文；缺文件时单独报一条。"""
+    if text is None:
+        return ["仓库根目录缺少 LICENSE（安装包 copyright 已声明 MPL-2.0；没有它 GitHub 会显示 no license，"
+                "任何人都拿不到复用授权）"]
+    if LICENSE_HEADING not in text:
+        return [f"LICENSE 里没有 {LICENSE_HEADING!r} 的标题行，正文可能被改写或截断"]
+    return []
+
+
+def install_copyright_errors(build_text: str) -> list[str]:
+    """desktop 的 nativeDistributions.copyright 是否与 LICENSE 的 SPDX 标识一致。"""
+    m = re.search(r'copyright\s*=\s*"([^"]*)"', build_text)
+    if not m:
+        return ["desktop 的 nativeDistributions.copyright 缺失（MSI 的应用列表里会显示 Unknown）"]
+    declared = m.group(1).strip()
+    if declared.upper() != LICENSE_SPDX.upper():
+        return [f"MSI copyright 写的是 {declared!r}，与 LICENSE 的 {LICENSE_SPDX} 不一致；两处必须同步改"]
+    return []
+
+
+def check_license_matches_installer(report: Report) -> None:
+    """LICENSE 与安装包版权声明必须一致。
+
+    这两处最容易只改一边：换了许可（或加了个 LICENSE）却忘了安装包里的说明，或者反过来——
+    MSI 里写着 MPL-2.0，而仓库根目录根本没有 LICENSE。后者在法律上等于「保留所有权利」，
+    读 README 的人以为能复用，实际没有任何授权。
+    """
+    lic = ROOT / LICENSE_FILE
+    for msg in license_text_errors(read_text(lic) if lic.exists() else None):
+        report.error("license", msg, LICENSE_FILE)
+
+    build = ROOT / "desktop" / "build.gradle.kts"
+    body = read_text(build) if build.exists() else ""
+    for msg in install_copyright_errors(body):
+        report.error("license", msg, rel(build) if build.exists() else "desktop/build.gradle.kts")
+
+
+def preset_token_file_name(source: str) -> str | None:
+    """从 PresetTokens.kt 里取 `const val PATH = "..."` 的文件名。"""
+    m = re.search(r'const val PATH = "([^"]+)"', source)
+    return m.group(1) if m else None
+
+
+def credential_backup_errors(
+    names: list[str], xml_texts: dict[str, str], shared_source: str
+) -> list[str]:
+    """每个凭据文件都必须：① 名字仍是 shared 源码里的字面量；② 被两份备份规则精确排除。
+
+    ① 防的是「改了常量名、XML 还写旧名」——两边都不报错，排除规则静默失效；
+    ② 防的是「新增了一个存令牌的文件，忘了加排除」，那正是 tokens.presets.local.json 踩过的坑。
+    """
+    errors: list[str] = []
+    for name in names:
+        if f'"{name}"' not in shared_source:
+            errors.append(
+                f"凭据文件名 {name!r} 在 shared 源码里找不到：常量可能改名了，备份排除规则会随之失效"
+            )
+        for path, text in xml_texts.items():
+            if f'path="{name}"' not in text:
+                errors.append(
+                    f"{path} 没有排除凭据文件 {name}：它会随云备份 / 换机迁移出境"
+                )
+    return errors
+
+
+def check_credential_backup_exclusions(report: Report) -> None:
+    """令牌类文件不得随 Android 云备份与换机迁移带走（见 SECURITY.md 的凭据清单）。"""
+    names = list(SENSITIVE_FILES)
+    preset_kt = ROOT / PRESET_TOKENS_KT
+    if preset_kt.exists():
+        preset = preset_token_file_name(read_text(preset_kt))
+        if preset is None:
+            report.error("backup-exclusion", "PresetTokens.kt 里没有 const val PATH，无法核对排除规则",
+                         PRESET_TOKENS_KT)
+        elif preset not in names:
+            names.append(preset)
+
+    xml_texts = {
+        name: read_text(ROOT / name) for name in BACKUP_RULE_FILES if (ROOT / name).exists()
+    }
+    if len(xml_texts) != len(BACKUP_RULE_FILES):
+        report.error("backup-exclusion", "缺少 Android 备份规则文件（backup_rules.xml / data_extraction_rules.xml）")
+        return
+
+    shared = ROOT / "shared" / "src"
+    shared_source = "\n".join(read_text(p) for p in sorted(shared.rglob("*.kt"))) if shared.exists() else ""
+    for msg in credential_backup_errors(names, xml_texts, shared_source):
+        report.error("backup-exclusion", msg)
+
+
 CHECKS = [
     check_hardcoded_colors,
     check_duplicate_ui_colors,
@@ -567,6 +678,8 @@ CHECKS = [
     check_inline_regex,
     check_doc_test_count,
     check_version_single_source,
+    check_license_matches_installer,
+    check_credential_backup_exclusions,
     check_studio_package_single_source,
 ]
 

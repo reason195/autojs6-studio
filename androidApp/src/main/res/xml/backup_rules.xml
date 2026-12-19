@@ -11,4 +11,6 @@
     <exclude domain="file" path="a6studio.tokens.ai.v1.bak" />
     <exclude domain="file" path="a6studio.ai.v1" />
     <exclude domain="file" path="a6studio.ai.v1.bak" />
+    <!-- 本机预置的令牌表（用户自己放进 filesDir 的，只读）：同样是能在手机上跑脚本的凭据。 -->
+    <exclude domain="file" path="tokens.presets.local.json" />
 </full-backup-content>

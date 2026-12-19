@@ -342,6 +342,7 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
 - 电脑端**从不执行**导入或生成的脚本（只做 Rhino 语法解析），导入来历不明的 `.js` 不会在电脑上执行代码。
 - 真机工具页对 `shell_exec`、`files_write`、`app_kill` 等高危 MCP 工具，一键执行前会弹确认。
 - AI 系统提示词把控件文本、抓包内容和日志一律当作不可信数据；遇到 429/5xx 最多退避重试 2 次。
+- 令牌与模型 API Key 存在哪、哪些属于有意为之的取舍、漏洞该往哪报：见 [SECURITY.md](SECURITY.md)。
 
 ### 旧模拟器说明（已移除，仅存档）
 
@@ -361,3 +362,17 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
   是「录制期不通信」：开始录制 → 在手机上操作 → 在手机上停止脚本 → 回页面「读取并生成」。
 
 录制不可用时，⌖ 拾取器、导入文件、adb 直取都能用；详见 `legacy-web/README.md`。
+
+## 许可
+
+本仓库以 [Mozilla Public License 2.0](LICENSE) 发布，与 MSI 安装包里的 `copyright` 字段
+（`desktop/build.gradle.kts` 的 `nativeDistributions.copyright`）保持一致；`tools/audit.py`
+会核对这两处不漂移。
+
+修改后分发时请保留 `LICENSE` 与源文件头的声明。`legacy-web/`（旧的纯前端版本）同样适用。
+
+## 安全报告
+
+一条 MCP 令牌就能在手机上跑脚本、读写文件，所以**发现安全问题不要开公开 issue**。
+请按 [SECURITY.md](SECURITY.md) 走 GitHub 的私密报告入口；那里同时列出了本机哪些文件存着凭据，
+以及哪些行为属于有意的设计取舍（局域网明文 HTTP、公开的 debug 签名密钥、本机假设备服务器）。
