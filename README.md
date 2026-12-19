@@ -84,6 +84,14 @@ CI（`.github/workflows/ci.yml`）在 Windows runner 上跑同一套命令：单
 MSI → 免安装包，产物以 `windows-x64` 附件上传；jpackage 失败时会把 `desktop/build/compose/logs`
 一并存下来（它只会报一个 `exit 311`，日志才是线索）。
 
+同一份 workflow 还有两个 job：`linux` 跑单测 + 桌面可分发目录，并顺带跑
+`:androidApp:lintDebug`（只有 error 级别挡构建，报告在失败时作为 `android-lint-report` 附件上传）；
+`android-instrumented` 在 API 30 / 35 两个模拟器上并行跑 `androidTest` —— 悬浮条服务的启动/停止、
+运行中撤销悬浮窗权限、`addView` 失败收口这三条真机上难以稳定复现，只能靠它（失败时上传
+`androidTest-reports-<api>`）。跑测试的脚本是 `tools/ci-androidtest.sh`，接了模拟器/真机就能本地跑：
+它会在 Gradle 成功但「0 个用例」时判失败（避免用例被跳过却显示绿的假绿），并兼容 dash
+（`android-emulator-runner` 的 `script` 是逐行交给 `/usr/bin/sh` 的，`rc=$?` 跨行拿不到）。
+
 **发版就一个动作**：把 `gradle.properties` 的版本号改好、在 `docs/release-notes.md` 里加一节
 `## v<版本>`、提交后推 tag（`git tag v1.0.1 && git push origin v1.0.1`）。CI 会构建三件产物、
 算 SHA-256、创建或更新同名 Release，并把该版本小节的说明写进正文——发布说明里的哈希永远等于

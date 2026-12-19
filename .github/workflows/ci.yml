@@ -251,6 +251,19 @@ jobs:
       - name: Unit tests
         run: ./gradlew :shared:jvmTest --console=plain
 
+      # Android Lint 之前完全没进过流水线：NewApi、权限、manifest 合并这类问题只有它能拦。
+      # 只有 error 级别会失败（androidApp/build.gradle.kts 的 lint 块），存量 warning 留在报告里。
+      - name: Android Lint
+        run: ./gradlew :androidApp:lintDebug --console=plain
+
+      - name: Upload lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-lint-report
+          path: androidApp/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+
       - name: Desktop distributable (Linux)
         run: ./gradlew :desktop:createDistributable --console=plain
 
@@ -261,6 +274,110 @@ jobs:
           ls -la "$app"
           ls -la "$app/bin" || true
           test -x "$app/bin/AutoJs6 Studio"
+
+  # 仪器化测试（androidTest）：悬浮条服务的启动/停止、运行中撤销悬浮窗权限、addView 失败收口
+  # 这三条在真机上难以稳定复现，只能靠模拟器。这些用例写在 androidApp/src/androidTest 里，
+  # 但之前从没接进 CI —— 等于没有覆盖。
+  #
+  # KVM 只在 Linux runner 上有；api-level 取 targetSdk（35），要加更多 API 级别就把它改成 matrix。
+  android-instrumented:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # 两个 API 级别并行跑：35 是 targetSdk（含 Android 12+ 的前台服务后台启动限制、
+    # Android 14 的 foregroundServiceType 要求），30 代表「没有这些限制」的老平台 ——
+    # 悬浮条服务在这两类平台上的行为本来就不一样。并行执行，墙钟时间不变。
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # 与 linux job 相同：shared/ 应用了 Android library 插件，配置阶段就需要 SDK。
+      - name: Android SDK
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          [ -n "$sdk" ] || { echo "ANDROID_HOME 未设置" >&2; exit 1; }
+          echo "sdk.dir=$sdk" > local.properties
+          echo "Android SDK: $sdk"
+
+      - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.4
+
+      # 先单独编译，把「代码编译不过」和「模拟器起不来」两类失败分开报，省一次排查。
+      - name: Build app and test APKs
+        run: ./gradlew :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest --console=plain
+
+      # runner 的 /dev/kvm 是 crw-rw---- root:kvm，跑 job 的用户不在 kvm 组里，模拟器会直接退出并报
+      # "This user doesn't have permissions to use KVM"。udev 规则把设备放开到 0666 是官方
+      # android-emulator-runner README 里的做法；不放开的话 x86_64 镜像根本无法启动（不是慢，是起不来）。
+      - name: Enable KVM
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          # 结论写进 annotation：runner 原始日志在 GitHub 的私网存储上，这里能直接看到
+          echo "::notice title=KVM::$(ls -l /dev/kvm)"
+          if [ -x "$sdk/emulator/emulator" ]; then
+            echo "::notice title=accel-check::$("$sdk/emulator/emulator" -accel-check 2>&1 | head -3 | tr '\n' ' ')"
+          fi
+          nproc
+          free -h | head -2
+
+      - name: Run instrumentation tests on emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none -no-metrics
+          # action 逐行执行 script 且用 /usr/bin/sh（dash），跨行的 rc/变量都拿不住，
+          # 所以逻辑放在 tools/ci-androidtest.sh（单进程 bash），这里只负责调用。
+          script: bash tools/ci-androidtest.sh
+
+      # 失败时的兜底现场：tools/ci-androidtest.sh 已经吐出 Gradle 尾巴，这里补设备与结果文件状态。
+      - name: Emulator diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          emit() { printf '::error title=%s::%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ' | head -c 950)"; }
+          emit "adb devices" "$("$sdk/platform-tools/adb" devices -l 2>&1 | head -5)"
+          emit "kvm" "$(ls -l /dev/kvm 2>&1)"
+          xml=$(ls androidApp/build/outputs/androidTest-results/connected/*/*.xml 2>/dev/null | head -1)
+          if [ -n "$xml" ]; then
+            emit "androidTest" "$(grep -o '<failure[^>]*>[^<]\{0,400\}' "$xml" | head -3)"
+          else
+            emit "androidTest" "没有 androidTest-results：gradle 在设备就绪前就失败了"
+          fi
+          exit 0
+
+      - name: Upload instrumentation reports on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: androidTest-reports-${{ matrix.api }}
+          path: |
+            androidApp/build/reports/androidTests/**
+            androidApp/build/outputs/androidTest-results/**
+          if-no-files-found: ignore
 
   # 真机链路（ping / device_info / ui_dump / script_run / console_tail）只能在能访问
   # 192.168.x.x 的机器上跑：GitHub 托管的 runner 在局域网外，连不到手机。
