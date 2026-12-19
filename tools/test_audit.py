@@ -156,6 +156,71 @@ class VersionCodeTest(unittest.TestCase):
                 audit.version_code(bad)
 
 
+class LicenseGuardTest(unittest.TestCase):
+    """LICENSE 与安装包 copyright 的单一口径。
+
+    对应过的一次真实漂移：安装包 copyright 写着 MPL-2.0，仓库根目录却没有 LICENSE——
+    GitHub 显示 no license，法律上等于保留所有权利，而 README 还在描述怎么复用。
+    """
+
+    def test_missing_license_is_reported(self):
+        self.assertTrue(audit.license_text_errors(None))
+
+    def test_other_license_text_is_reported(self):
+        self.assertTrue(audit.license_text_errors("GNU GENERAL PUBLIC LICENSE\nVersion 3\n"))
+
+    def test_mpl_heading_is_accepted(self):
+        text = "Mozilla Public License Version 2.0\n==================================\n"
+        self.assertEqual(audit.license_text_errors(text), [])
+
+    def test_installer_copyright_must_match_spdx(self):
+        self.assertTrue(audit.install_copyright_errors('copyright = "Apache-2.0"'))
+        self.assertTrue(audit.install_copyright_errors("nativeDistributions { }"))
+        self.assertEqual(audit.install_copyright_errors('copyright = "MPL-2.0"'), [])
+
+    def test_repo_license_and_installer_agree(self):
+        report = audit.Report()
+        audit.check_license_matches_installer(report)
+        self.assertEqual([f.message for f in report.errors], [],
+                         "LICENSE 与 desktop 的 nativeDistributions.copyright 必须一致")
+
+
+class CredentialBackupTest(unittest.TestCase):
+    """能跑脚本的令牌文件不得随 Android 云备份 / 换机迁移出境。
+
+    对应过的真实漏项：`tokens.presets.local.json` 是通过 filesDir 读的，但两份备份规则里都没排除它，
+    于是它一边被 backup_rules.xml 的注释保证「绝不离开设备」，一边跟着云备份走了。
+    """
+
+    TOKEN = "a6studio.tokens.v1"
+
+    def test_preset_token_path_is_parsed(self):
+        src = 'object PresetTokens {\n    const val PATH = "tokens.presets.local.json"\n}'
+        self.assertEqual(audit.preset_token_file_name(src), "tokens.presets.local.json")
+
+    def test_missing_path_constant_is_not_guessed(self):
+        self.assertIsNone(audit.preset_token_file_name("object PresetTokens { }"))
+
+    def test_missing_exclusion_is_reported(self):
+        errors = audit.credential_backup_errors(
+            [self.TOKEN], {"backup_rules.xml": '<exclude domain="file" path="other.json" />'}, f'"{self.TOKEN}"'
+        )
+        self.assertTrue(any("backup_rules.xml" in e and self.TOKEN in e for e in errors), errors)
+
+    def test_renamed_constant_is_reported(self):
+        xml = f'<exclude domain="file" path="{self.TOKEN}" />'
+        errors = audit.credential_backup_errors(
+            [self.TOKEN], {"backup_rules.xml": xml}, '"a6studio.tokens.v2"'
+        )
+        self.assertTrue(any("改名" in e for e in errors), errors)
+
+    def test_repo_credential_files_are_excluded_from_backup(self):
+        report = audit.Report()
+        audit.check_credential_backup_exclusions(report)
+        self.assertEqual([f.message for f in report.errors], [],
+                         "令牌文件必须出现在 backup_rules.xml 与 data_extraction_rules.xml 里")
+
+
 class BuildGuardTest(unittest.TestCase):
     def test_version_code_literal_is_rejected(self):
         errors = audit.version_code_derivation_errors("defaultConfig { versionCode = 8 }")

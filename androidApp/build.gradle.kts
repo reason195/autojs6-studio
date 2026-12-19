@@ -88,6 +88,18 @@ android {
         }
     }
 
+    // CI 跑 `:androidApp:lintDebug`：只有 error 级别挡住构建，存量 warning 留在报告里慢慢清
+    // （一次性清零不现实，但 NewApi / 权限 / manifest 这类真错必须挡住）。
+    // 不查依赖模块：shared 的 lint 会被 app 的 lint 任务一并分析，重复报没有意义。
+    lint {
+        abortOnError = true
+        warningsAsErrors = false
+        checkDependencies = false
+        // 报告文件名固定，CI 失败时直接收 html + xml
+        htmlReport = true
+        xmlReport = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

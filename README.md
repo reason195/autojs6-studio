@@ -84,6 +84,14 @@ CI（`.github/workflows/ci.yml`）在 Windows runner 上跑同一套命令：单
 MSI → 免安装包，产物以 `windows-x64` 附件上传；jpackage 失败时会把 `desktop/build/compose/logs`
 一并存下来（它只会报一个 `exit 311`，日志才是线索）。
 
+同一份 workflow 还有两个 job：`linux` 跑单测 + 桌面可分发目录，并顺带跑
+`:androidApp:lintDebug`（只有 error 级别挡构建，报告在失败时作为 `android-lint-report` 附件上传）；
+`android-instrumented` 在 API 30 / 35 两个模拟器上并行跑 `androidTest` —— 悬浮条服务的启动/停止、
+运行中撤销悬浮窗权限、`addView` 失败收口这三条真机上难以稳定复现，只能靠它（失败时上传
+`androidTest-reports-<api>`）。跑测试的脚本是 `tools/ci-androidtest.sh`，接了模拟器/真机就能本地跑：
+它会在 Gradle 成功但「0 个用例」时判失败（避免用例被跳过却显示绿的假绿），并兼容 dash
+（`android-emulator-runner` 的 `script` 是逐行交给 `/usr/bin/sh` 的，`rc=$?` 跨行拿不到）。
+
 **发版就一个动作**：把 `gradle.properties` 的版本号改好、在 `docs/release-notes.md` 里加一节
 `## v<版本>`、提交后推 tag（`git tag v1.0.1 && git push origin v1.0.1`）。CI 会构建三件产物、
 算 SHA-256、创建或更新同名 Release，并把该版本小节的说明写进正文——发布说明里的哈希永远等于
@@ -342,6 +350,7 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
 - 电脑端**从不执行**导入或生成的脚本（只做 Rhino 语法解析），导入来历不明的 `.js` 不会在电脑上执行代码。
 - 真机工具页对 `shell_exec`、`files_write`、`app_kill` 等高危 MCP 工具，一键执行前会弹确认。
 - AI 系统提示词把控件文本、抓包内容和日志一律当作不可信数据；遇到 429/5xx 最多退避重试 2 次。
+- 令牌与模型 API Key 存在哪、哪些属于有意为之的取舍、漏洞该往哪报：见 [SECURITY.md](SECURITY.md)。
 
 ### 旧模拟器说明（已移除，仅存档）
 
@@ -361,3 +370,17 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
   是「录制期不通信」：开始录制 → 在手机上操作 → 在手机上停止脚本 → 回页面「读取并生成」。
 
 录制不可用时，⌖ 拾取器、导入文件、adb 直取都能用；详见 `legacy-web/README.md`。
+
+## 许可
+
+本仓库以 [Mozilla Public License 2.0](LICENSE) 发布，与 MSI 安装包里的 `copyright` 字段
+（`desktop/build.gradle.kts` 的 `nativeDistributions.copyright`）保持一致；`tools/audit.py`
+会核对这两处不漂移。
+
+修改后分发时请保留 `LICENSE` 与源文件头的声明。`legacy-web/`（旧的纯前端版本）同样适用。
+
+## 安全报告
+
+一条 MCP 令牌就能在手机上跑脚本、读写文件，所以**发现安全问题不要开公开 issue**。
+请按 [SECURITY.md](SECURITY.md) 走 GitHub 的私密报告入口；那里同时列出了本机哪些文件存着凭据，
+以及哪些行为属于有意的设计取舍（局域网明文 HTTP、公开的 debug 签名密钥、本机假设备服务器）。

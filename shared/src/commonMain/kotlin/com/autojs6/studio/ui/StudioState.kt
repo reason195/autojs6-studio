@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -518,6 +519,7 @@ class StudioState(
         flushSave()
         disposed = true
         diagJob?.cancel()
+        codeJob?.cancel()
         connJob?.cancel()
         scope.cancel()
         runCatching { http.close() }
@@ -863,12 +865,38 @@ class StudioState(
     }
 
     // ---- code / diagnostics -------------------------------------------------
+
+    /** 代码面板的渲染代次：异步渲染完成时若已过期（用户又改了一笔），丢弃旧结果。 */
+    private var codeToken = 0L
+    private var codeJob: Job? = null
+
+    /**
+     * 重新生成「代码」页的着色行。
+     *
+     * `CodeGen` + 逐行扫描挂在每一次击键的 [commit] 上：几百个积木的工程是几十毫秒，而且
+     * [scope] 是 `Dispatchers.Main`，所以原来每敲一个字都要占住 UI 线程。计算挪到 Default，
+     * 回主线程写状态。`codeMarkers` / `cleanCodeInfo` 只被代码面板读取，晚一帧没有副作用；
+     * [codeToken] 保证先发起、后完成的那次渲染不会盖掉更新的结果。
+     */
     fun refreshCode() {
+        val token = ++codeToken
+        val projectSnapshot = repo.current
+        codeJob?.cancel()
+        codeJob = scope.launch {
+            val rendered = withContext(Dispatchers.Default) { renderCodeLines(projectSnapshot) }
+            if (token != codeToken) return@launch
+            codeMarkers = rendered.first
+            cleanCodeInfo = rendered.second
+        }
+    }
+
+    /** 纯计算：只读 [project]，不碰 Compose 状态，因此可以离开主线程执行。 */
+    private fun renderCodeLines(project: Project): Pair<List<CodeLine>, String> {
         // 只生成一次带标记的代码；干净代码 = 去掉 //@id 标记行，行数/字节由此派生。
-        val marked = CodeGen.code(repo.current, markers = true)
+        val marked = CodeGen.code(project, markers = true)
         var lines = 0
         var bytes = 0
-        codeMarkers = marked.split('\n').map { line ->
+        val rendered = marked.split('\n').map { line ->
             val m = MARKER_LINE_RE.find(line)
             if (m != null) CodeLine("", m.groupValues[1], true) else {
                 if (lines > 0) bytes += 1
@@ -877,14 +905,24 @@ class StudioState(
                 CodeLine(line, null, false)
             }
         }
-        cleanCodeInfo = "$lines 行 · $bytes B"
+        return rendered to "$lines 行 · $bytes B"
     }
 
     fun recomputeDiag() {
         diagJob?.cancel()
         diagJob = scope.launch {
             delay(200)
-            issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
+            // 体检会再生成一遍整段脚本，并交给 Rhino 解析（ScriptLint），几百个积木要几十毫秒。
+            // scope 是 Dispatchers.Main：放在这里算就是「打字时界面卡住」，中端机上尤其明显。
+            // 输入先快照，计算挪到 Default，结果回主线程写 Compose 状态；期间又被 commit() 取消时
+            // withContext 会抛 CancellationException，旧结果不会覆盖新结果。
+            val projectSnapshot = repo.current
+            val deviceSnapshot = deviceInfo
+            val runSnapshot = lastRun
+            val computed = withContext(Dispatchers.Default) {
+                Diagnose.scan(projectSnapshot, deviceSnapshot) + Diagnose.fromRun(runSnapshot)
+            }
+            issues = computed
         }
     }
 

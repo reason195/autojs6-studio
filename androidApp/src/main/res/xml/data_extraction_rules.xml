@@ -12,6 +12,8 @@
         <exclude domain="file" path="a6studio.tokens.ai.v1.bak" />
         <exclude domain="file" path="a6studio.ai.v1" />
         <exclude domain="file" path="a6studio.ai.v1.bak" />
+        <!-- 本机预置的令牌表：云备份与换机迁移都不该带走。 -->
+        <exclude domain="file" path="tokens.presets.local.json" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="a6studio.tokens.v1" />
@@ -20,5 +22,7 @@
         <exclude domain="file" path="a6studio.tokens.ai.v1.bak" />
         <exclude domain="file" path="a6studio.ai.v1" />
         <exclude domain="file" path="a6studio.ai.v1.bak" />
+        <!-- 本机预置的令牌表：云备份与换机迁移都不该带走。 -->
+        <exclude domain="file" path="tokens.presets.local.json" />
     </device-transfer>
 </data-extraction-rules>
