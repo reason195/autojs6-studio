@@ -18,6 +18,42 @@ import kotlinx.serialization.json.intOrNull
 
 // ---- 零代码大模型脚本生成与自动修复 ----
 
+/** 焦点提示不重复复制积木参数；完整工程上下文仍走现有脱敏与外发确认流程。 */
+internal fun aiBlockFocusPrompt(block: com.autojs6.studio.model.Block): String {
+    val label = com.autojs6.studio.catalog.Catalog.byType(block.type)?.let {
+        com.autojs6.studio.catalog.Catalog.cleanName(it)
+    } ?: block.type
+    return "请聚焦检查并改进当前工程中选中的积木：$label（类型 ${block.type}，ID ${block.id}）。" +
+        "只在确有必要时调整该步骤及直接相关的等待/选择器护栏；保留其他正常业务步骤、模块和工程设置。" +
+        "先说明问题与修改理由，结果必须通过现有积木白名单校验。"
+}
+
+/** 将画布当前选中的积木作为焦点带入 AI 修复工作台。 */
+fun StudioState.openAiAssistantForBlock(block: com.autojs6.studio.model.Block) {
+    aiWorkflowMode = AiGenMode.FIX_CURRENT
+    aiWorkflowPrompt = aiBlockFocusPrompt(block)
+    aiPaneSubTab = "ai"
+    showPane(Pane.AI)
+}
+
+/** 将当前诊断转为修复请求；上下文内容在真正生成时仍经过原有脱敏/云端确认门禁。 */
+internal fun aiIssueFocusPrompt(issue: com.autojs6.studio.diagnose.Issue): String = buildString {
+    append("请解释并处理这条静态/运行诊断。标题：${issue.title}。")
+    if (issue.ruleId.isNotBlank()) append("规则：${issue.ruleId}。")
+    if (issue.loc.isNotBlank()) append("位置：${issue.loc}。")
+    if (issue.blockId != null) append("关联积木 ID：${issue.blockId}。")
+    val reason = issue.plainReason.ifBlank { issue.hint }
+    if (reason.isNotBlank()) append("诊断详情：${reason.take(800)}。")
+    append("先用简洁中文说明原因；如需改动，只修相关步骤并保留其他业务流程，给出可审阅的安全积木修复方案。")
+}
+
+fun StudioState.openAiAssistantForIssue(issue: com.autojs6.studio.diagnose.Issue) {
+    aiWorkflowMode = AiGenMode.FIX_CURRENT
+    aiWorkflowPrompt = aiIssueFocusPrompt(issue)
+    aiPaneSubTab = "ai"
+    showPane(Pane.AI)
+}
+
 /**
  * 发起零代码 AI 流程规划：
  *  - 自动按需采集真机当前页面控件树（含 compass 路径），杜绝模型瞎编按钮名；

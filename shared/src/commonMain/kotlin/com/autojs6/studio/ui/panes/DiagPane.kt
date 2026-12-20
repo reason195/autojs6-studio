@@ -159,7 +159,8 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
                             state.mobileSheet = com.autojs6.studio.ui.MobileSheet.CANVAS
                             state.toast("已跳到对应积木，改完可切回「工作台 → 诊断」复查")
                         },
-                        onQuickFix = { state.applyDiagQuickFix(issue) }
+                        onQuickFix = { state.applyDiagQuickFix(issue) },
+                        onAskAi = { state.openAiAssistantForIssue(issue) }
                     )
                 }
             }
@@ -259,7 +260,8 @@ internal fun DiagFilterChip(text: String, selected: Boolean, onClick: () -> Unit
 internal fun DiagIssueCard(
     issue: Issue,
     onLocate: (String) -> Unit,
-    onQuickFix: () -> Unit
+    onQuickFix: () -> Unit,
+    onAskAi: () -> Unit = {}
 ) {
     val color = when (issue.level) {
         Level.ERROR -> P.err
@@ -314,20 +316,20 @@ internal fun DiagIssueCard(
             }
         }
         val fix = issue.quickFix
-        if (fix != null || issue.blockId != null) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (issue.blockId != null) {
-                    SmallButton("定位积木 →") { onLocate(issue.blockId) }
-                }
-                if (fix != null) {
-                    if (issue.blockId != null) Spacer(Modifier.width(8.dp))
-                    SmallButton("${fix.label}", primary = true, onClick = onQuickFix)
-                }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (issue.blockId != null) {
+                SmallButton("定位积木 →") { onLocate(issue.blockId) }
             }
+            if (fix != null) {
+                if (issue.blockId != null) Spacer(Modifier.width(8.dp))
+                SmallButton("${fix.label}", primary = true, onClick = onQuickFix)
+            }
+            if (fix != null || issue.blockId != null) Spacer(Modifier.width(8.dp))
+            SmallButton("AI 排查") { onAskAi() }
         }
     }
 }

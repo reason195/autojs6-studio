@@ -108,7 +108,8 @@ fun CanvasPanel(
     onShowPalette: () -> Unit = {},
     onShowGuide: () -> Unit = {},
     drag: PaletteDragState? = null,
-    onExtractRepeated: ((RepeatedBlockPattern) -> Unit)? = null
+    onExtractRepeated: ((RepeatedBlockPattern) -> Unit)? = null,
+    onAskAiAboutBlock: ((Block) -> Unit)? = null
 ) {
     val scope = repo.currentScope
     val module = repo.currentModule()
@@ -244,6 +245,7 @@ fun CanvasPanel(
                     onPick = onPick,
                     onCommit = onCommit,
                     drag = drag,
+                    onAskAiAboutBlock = onAskAiAboutBlock,
                     parentId = rootId,
                     slot = "body",
                     index = i
@@ -278,6 +280,7 @@ private fun BlockCard(
     onPick: (String, String, PickKind) -> Unit,
     onCommit: () -> Unit,
     drag: PaletteDragState? = null,
+    onAskAiAboutBlock: ((Block) -> Unit)? = null,
     parentId: String = "root",
     slot: String = "body",
     index: Int = 0
@@ -501,7 +504,7 @@ private fun BlockCard(
                     }
                     kids.forEachIndexed { k, kid ->
                         DropLine(drag, block.id, slotDef.key, k)
-                        BlockCard(kid, repo, project, selectedId, onPick, onCommit, drag, block.id, slotDef.key, k)
+                        BlockCard(kid, repo, project, selectedId, onPick, onCommit, drag, onAskAiAboutBlock, block.id, slotDef.key, k)
                     }
                     DropLine(drag, block.id, slotDef.key, kids.size)
                 }
@@ -512,7 +515,7 @@ private fun BlockCard(
                 Spacer(Modifier.height(10.dp))
                 Divider()
                 Spacer(Modifier.height(6.dp))
-                BlockActionBar(block, repo, onCommit)
+                BlockActionBar(block, repo, onCommit, onAskAiAboutBlock)
             }
         }
     }
@@ -533,7 +536,12 @@ private fun DragDotsGlyph(color: Color) {
 
 /** 选中积木后底部展开的清晰操作栏。 */
 @Composable
-private fun BlockActionBar(block: Block, repo: ProjectRepo, onCommit: () -> Unit) {
+private fun BlockActionBar(
+    block: Block,
+    repo: ProjectRepo,
+    onCommit: () -> Unit,
+    onAskAiAboutBlock: ((Block) -> Unit)? = null
+) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -543,6 +551,9 @@ private fun BlockActionBar(block: Block, repo: ProjectRepo, onCommit: () -> Unit
         ActionPill(Icons.Filled.KeyboardArrowDown, "下移") { repo.shiftBlock(block.id, 1); onCommit() }
         ActionPill(Icons.Filled.AddCircle, "复制") { repo.duplicateBlock(block.id); onCommit() }
         ActionPill(Icons.Filled.Clear, if (block.disabled) "启用" else "跳过") { repo.toggleDisabled(block.id); onCommit() }
+        if (onAskAiAboutBlock != null) {
+            ActionPill(Icons.Filled.Search, "AI建议") { onAskAiAboutBlock(block) }
+        }
         Spacer(Modifier.weight(1f))
         ActionPill(Icons.Filled.Delete, "删除", danger = true) { repo.removeBlock(block.id); onCommit() }
     }
