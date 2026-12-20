@@ -245,27 +245,31 @@ class LlmClient(private val http: HttpClient) {
     fun buildWorkflowUserPrompt(req: AiWorkflowRequest): String {
         val raw = buildJsonObject {
             put("mode", req.mode.id)
-            put("userGoal", req.prompt.trim())
+            put("userGoal", Redaction.redactAndTruncate(req.prompt.trim(), 2_000))
             put("appPackage", req.appPackage)
-            put("appName", req.appName)
-            put("screenNodes", AiWorkflowBuilder.summarizeScreenNodes(req.screenNodes))
+            put("appName", Redaction.redactAndTruncate(req.appName, 80))
+            put("screenNodes", Redaction.redactAndTruncate(AiWorkflowBuilder.summarizeScreenNodes(req.screenNodes), 4_000))
             if (req.deepLinks.isNotEmpty()) {
-                put("deepLinks", buildJsonArray { req.deepLinks.take(8).forEach { add(JsonPrimitive(it)) } })
+                put("deepLinks", buildJsonArray {
+                    req.deepLinks.take(8).forEach { add(JsonPrimitive(Redaction.redactAndTruncate(it, 300))) }
+                })
             }
             if (req.trafficEndpoints.isNotEmpty()) {
-                put("trafficEndpoints", buildJsonArray { req.trafficEndpoints.take(12).forEach { add(JsonPrimitive(it)) } })
+                put("trafficEndpoints", buildJsonArray {
+                    req.trafficEndpoints.take(12).forEach { add(JsonPrimitive(Redaction.redactAndTruncate(it, 200))) }
+                })
             }
             if (req.currentBlocksSummary.isNotBlank()) {
-                put("currentBlocks", req.currentBlocksSummary.take(6_000))
+                put("currentBlocks", Redaction.redactAndTruncate(req.currentBlocksSummary, 6_000))
             }
             if (req.projectModulesSummary.isNotBlank()) {
-                put("projectModules", req.projectModulesSummary.take(3_000))
+                put("projectModules", Redaction.redactAndTruncate(req.projectModulesSummary, 3_000))
             }
             if (req.diagnosticsSummary.isNotBlank()) {
-                put("diagnostics", req.diagnosticsSummary.take(2_000))
+                put("diagnostics", Redaction.redactAndTruncate(req.diagnosticsSummary, 2_000))
             }
             if (req.lastErrorLog.isNotBlank()) {
-                put("lastErrorLog", req.lastErrorLog.take(3_000))
+                put("lastErrorLog", Redaction.redactAndTruncate(req.lastErrorLog, 3_000))
             }
         }
         return Redaction.redactTrafficPayload(
@@ -420,21 +424,26 @@ class LlmClient(private val http: HttpClient) {
     fun buildAgentStepPrompt(req: AgentStepRequest): String {
         val obs = req.observation
         val raw = buildJsonObject {
-            put("goal", req.goal.trim())
+            put("goal", Redaction.redactAndTruncate(req.goal.trim(), 1_500))
             put("step", "${req.stepNumber}/${req.maxSteps}")
             put("currentApp", buildJsonObject {
                 put("pkg", obs.packageName)
-                put("name", obs.appName)
+                put("name", Redaction.redactAndTruncate(obs.appName, 80))
                 put("activity", obs.activityName.substringAfterLast('.'))
                 put("screen", "${obs.screenWidth}x${obs.screenHeight}")
             })
-            put("nodes", AiDeviceAgentEngine.buildIndexedNodesJson(req.indexedNodes))
+            put("nodes", Redaction.redactTrafficPayload(
+                AiDeviceAgentEngine.buildIndexedNodesJson(req.indexedNodes),
+                RedactionOptions(maxStringLength = 8_000, maxArrayLength = 80, maxDepth = 6)
+            ).redactedPayload)
             if (obs.annotatedScreenshot && obs.compactTreeText.isNotBlank()) {
                 put("annotatedRefsHint", "截图上的 #n 编号框与 compactTree 中的 #n 一一对应；click_node / input_text 可直接返回 nodeRef（如 \"#n12\"）以精准操作，无需依赖坐标。")
-                put("compactTree", obs.compactTreeText.take(4500))
+                put("compactTree", Redaction.redactAndTruncate(obs.compactTreeText, 4_500))
             }
             if (obs.deepLinks.isNotEmpty()) {
-                put("deepLinks", buildJsonArray { obs.deepLinks.take(6).forEach { add(JsonPrimitive(it)) } })
+                put("deepLinks", buildJsonArray {
+                    obs.deepLinks.take(6).forEach { add(JsonPrimitive(Redaction.redactAndTruncate(it, 300))) }
+                })
             }
             if (req.history.isNotEmpty()) {
                 put("history", buildJsonArray {
@@ -442,9 +451,9 @@ class LlmClient(private val http: HttpClient) {
                         add(buildJsonObject {
                             put("step", h.stepIndex)
                             put("action", h.action.id)
-                            put("title", h.title.take(36))
+                            put("title", Redaction.redactAndTruncate(h.title, 36))
                             put("ok", h.ok)
-                            put("result", h.resultSummary.take(80))
+                            put("result", Redaction.redactAndTruncate(h.resultSummary, 80))
                         })
                     }
                 })
@@ -512,7 +521,7 @@ class LlmClient(private val http: HttpClient) {
         }
     }
 
-    private suspend fun callGeminiRawJson(
+    internal suspend fun callGeminiRawJson(
         systemPrompt: String,
         userPrompt: String,
         config: LlmConfig,
@@ -567,7 +576,7 @@ class LlmClient(private val http: HttpClient) {
         return text to model
     }
 
-    private suspend fun callOpenAiRawJson(
+    internal suspend fun callOpenAiRawJson(
         pid: LlmProviderId,
         rawBaseUrl: String,
         apiKey: String,
@@ -582,10 +591,13 @@ class LlmClient(private val http: HttpClient) {
         if (pid == LlmProviderId.OPENAI_COMPATIBLE) {
             require(apiKey.isNotBlank()) { "未配置 OpenAI 兼容 API Key" }
         }
+        if ((pid == LlmProviderId.OLLAMA || pid == LlmProviderId.LMSTUDIO) && !allowLocal) {
+            error("未启用本地推理（allowLocalInference=false）")
+        }
         val check = UrlSecurity.validateEndpointUrlResolved(
             rawBaseUrl,
             allowLocal = allowLocal,
-            requireHttpsForPublic = apiKey.isNotBlank()
+            requireHttpsForPublic = apiKey.isNotBlank() || !UrlSecurity.isLocalEndpoint(rawBaseUrl)
         )
         if (!check.valid || check.normalizedUrl == null) {
             error(check.reason ?: "URL 校验失败")

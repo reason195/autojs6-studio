@@ -154,7 +154,9 @@ data class Project(
     /** C4：关联的手机工作区脚本路径（拉取/推送成功后记住，用于一键同步）。旧文件无此字段按空串读取。 */
     @SerialName("deviceScriptPath") val deviceScriptPath: String = "",
     /** AutoJs6 6.8.1 `@agent` 已登记脚本元数据；未启用或旧工程为 null。 */
-    @SerialName("agentMeta") val agentMeta: AgentExportMeta? = null
+    @SerialName("agentMeta") val agentMeta: AgentExportMeta? = null,
+    /** P3：本地可执行断言测试 DSL；旧工程文件无此字段按 null 读取。 */
+    @SerialName("testSuite") val testSuite: ProjectTestSuite? = null
 ) {
     companion object {
         fun rootBlock() = Block(

@@ -291,7 +291,10 @@ fun StudioState.importDeviceSample(item: McpResourceItem) {
             val title = item.name.ifBlank { item.uri.substringAfterLast('/') }.removeSuffix(".js")
             val res = withContext(Dispatchers.Default) { ScriptImporter.import(text, title) }
             if (normUrl(bridgeUrl) != targetNorm) return@launch
+            clearAiProjectDrafts()
+            repo.snapshot("导入手机示例")
             repo.setProjectDirect(res.project)
+            refreshAll()
             agentTools.deviceSamplesStatus = "✓ 已导入「$title」（${res.mappedCount} 个积木 / ${res.moduleCount} 个模块）"
             toast("已从真机导入示例「$title」")
         } catch (e: CancellationException) {

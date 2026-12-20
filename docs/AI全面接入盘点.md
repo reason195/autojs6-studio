@@ -68,3 +68,17 @@
 - 无密钥、完整凭据、未脱敏请求体进入项目导出、日志或测试快照。
 - 新入口有离线/未配置 Provider/连接失败/无真机时的可理解降级体验。
 - 测试生成物必须运行本地测试；模型响应不能成为测试的 oracle。
+
+## 本轮补齐记录（2026-12-21）
+
+按 P1–P4 与安全验收要求完成源码、UI 与回归测试：
+
+| 缺口 | 本轮实现 | 代码入口 |
+|---|---|---|
+| P1 编辑器内联副驾 | 选中积木后出现「解释 / 改写 / 补等待重试护栏 / 生成注释」；只发送所选积木的最小脱敏摘要；模型输出经 `BlockPatch.guardAndApply` 白名单/护栏校验；展示 before/after、步骤差异与影响范围，用户确认后才应用并保留撤销快照；解释/注释不写任意 JS，注释由客户端生成 `comment` 积木 | `ai/AiInlineCopilot.kt`；`ui/StudioStateAiInline.kt`；`ui/AiInlineCopilotBar.kt` |
+| P2 诊断 → 多方案 → 真机验证 | 诊断 `blockId` / 生成代码行号 / 真机日志文案映射到相关积木；模型同一次响应给出多个候选方案，逐方案经护栏、生成代码语法与静态诊断校验；展示逐方案差异与诊断变化；应用前快照可撤销；真机运行仅由用户点「去真机验证」触发，未连真机时给出降级提示 | `ai/AiDiagnosisReview.kt`；`ui/StudioStateAiDiagnosis.kt`；`ui/AiCockpitCards.kt`；`ui/panes/DiagPane.kt` |
+| P3 AI 测试工程师 | 从需求与积木摘要生成测试草案（前置条件、动作、断言、清理），落为可序列化本地测试 DSL（随工程保存）；结构校验拒绝未知断言/不存在积木/空断言；本地确定性求值给出真实通过/失败；覆盖映射区分步骤/分支/异常路径并列出缺口与“不等同于形式化证明”声明；模型自述不参与判定 | `model/ProjectTestDsl.kt`；`ai/AiTestEngineer.kt`；`ui/StudioStateAiTests.kt`；`ui/AiCockpitCards.kt` |
+| P4 会话与来源追踪 | 可选本机会话记录（`a6studio.ai.sessions.v1`）：时间、入口、Provider/模型、脱敏请求摘要、来源引用、应用补丁 ID、本地验证结果、记录位置与请求数据位置（云端/本地模型服务）；关闭开关停止新增，支持一键清除；构造时强制脱敏并截断，不保存原始密钥或完整敏感上下文 | `ai/AiSessionLog.kt`；`ui/StudioStateAiSessions.kt`；`ui/AiCockpitCards.kt` |
+| 安全与降级 | 新入口复用云端外发确认（预览脱敏载荷后才发送）、`Redaction`、输出白名单/护栏校验、项目快照与撤销；本地 Provider 明确“仅发往配置的本地服务地址、不等同于绝对安全”；未配置/连接失败/未连真机均有状态提示 | `ai/LlmClient.kt`（`completeJson`）；`ui/AiLocalEndpointHint.kt`；各入口预览与错误文案 |
+
+验证：`./gradlew :shared:jvmTest` 全量通过（新增 `AiInlineCopilotTest`、`AiDiagnosisReviewTest`、`AiTestEngineerTest`、`AiSessionAndStateTest`）；`:shared:compileDebugKotlinAndroid` 与 `:desktop:compileKotlinJvm` 编译通过。Android 真机上的本地模型地址可达性与真机验证流程仍需在设备上复核。

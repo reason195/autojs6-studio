@@ -298,6 +298,7 @@ private fun StudioAppContent(state: StudioState) {
     if (state.stepErrorDialog.isNotBlank()) StepErrorDialog(state)
     if (state.deviceScriptsDialogOpen) com.autojs6.studio.ui.panes.DeviceScriptsDialog(state)
     state.pendingRiskyTool?.let { (tool, _) -> RiskyToolConfirm(state, tool) }
+    state.pendingToolModule?.let { m -> ToolModuleRiskConfirm(state, m, state.pendingToolModuleAll) }
 
     DragGhost(state)
 }
@@ -327,6 +328,33 @@ private fun RiskyToolConfirm(state: StudioState, tool: String) {
         },
         dismissButton = {
             com.autojs6.studio.ui.panes.SmallButton("取消") { state.cancelPendingRiskyTool() }
+        }
+    )
+}
+
+/** 工具模块运行前的高危确认（单模块或全部依次运行），防止保存过的模块绕过确认门禁。 */
+@Composable
+private fun ToolModuleRiskConfirm(state: StudioState, m: com.autojs6.studio.ui.ToolModule, all: Boolean) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { state.cancelPendingToolModule() },
+        containerColor = Palette.card,
+        title = { Text("确认执行高危工具模块？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
+        text = {
+            Text(
+                if (all) "即将依次运行全部工具模块，其中包含高危工具「${m.tool}」（${m.name}）。这类工具可能会修改手机文件、结束进程或执行命令，确定继续吗？"
+                else "模块「${m.name}」调用的「${m.tool}」属于高危工具，可能会修改手机文件、结束进程或执行命令，确定继续吗？",
+                fontSize = 12.5.sp,
+                color = Palette.text,
+                lineHeight = 19.sp
+            )
+        },
+        confirmButton = {
+            com.autojs6.studio.ui.panes.SmallButton("仍然执行", com.autojs6.studio.ui.panes.ButtonVariant.Danger) {
+                state.confirmPendingToolModule()
+            }
+        },
+        dismissButton = {
+            com.autojs6.studio.ui.panes.SmallButton("取消") { state.cancelPendingToolModule() }
         }
     )
 }
@@ -1183,6 +1211,8 @@ private fun CanvasColumn(
             }
             // 「分步编辑」「+ 模块」收进 ⋯ 菜单：画布头部只留"我现在在哪个作用域"和撤销/重做。
         }
+        // P1：选中积木后的编辑器内联副驾（解释 / 改写 / 补护栏 / 注释 → 受限补丁预览 → 确认应用）
+        AiInlineCopilotBar(state, Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             CanvasPanel(
                 repo = state.repo,

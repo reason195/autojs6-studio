@@ -19,6 +19,10 @@ import com.autojs6.studio.ui.DesktopStyle
 import com.autojs6.studio.ui.DesktopDarkStyle
 import com.autojs6.studio.ui.Pane
 import com.autojs6.studio.ui.openAudit
+import com.autojs6.studio.ui.dismissGuide
+import com.autojs6.studio.ui.openQuickStart
+import com.autojs6.studio.ui.openTemplates
+import com.autojs6.studio.ui.openStepBuilder
 import com.autojs6.studio.ui.openProjectLibrary
 import com.autojs6.studio.ui.openRecorder
 import com.autojs6.studio.ui.stepperGoToStage
@@ -74,9 +78,33 @@ private class DesktopPlatform(
         // The remembered tokens are credentials. Writing first and chmod-ing afterwards left a
         // window where the file was world-readable (typical umask 022), so create it owner-only
         // from the start: temp file with 600 → atomic rename onto the target.
-        if (f.name.startsWith("a6studio.tokens")) writeSecret(f, content) else f.writeText(content)
+        if (f.name.startsWith("a6studio.tokens")) writeSecret(f, content) else writeAtomic(f, content)
         true
     }.getOrDefault(false)
+
+    /** 非敏感配置文件同样先写临时文件再原子替换，避免崩溃/磁盘满留下截断 JSON。 */
+    private fun writeAtomic(f: File, content: String) {
+        val dir = f.absoluteFile.parentFile ?: return
+        val tmp = File(dir, f.name + ".tmp")
+        try {
+            runCatching { java.nio.file.Files.deleteIfExists(tmp.toPath()) }
+            java.nio.file.Files.newByteChannel(
+                tmp.toPath(),
+                setOf(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
+            ).use { ch -> ch.write(java.nio.ByteBuffer.wrap(content.toByteArray())) }
+            java.nio.file.Files.move(
+                tmp.toPath(), f.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE
+            )
+        } catch (e: UnsupportedOperationException) {
+            runCatching { tmp.delete() }
+            f.writeText(content)
+        } catch (e: java.io.IOException) {
+            runCatching { tmp.delete() }
+            throw e
+        }
+    }
 
     /**
      * Writes [f] so that it is never readable by other users, not even between the write and a
@@ -115,7 +143,14 @@ private class DesktopPlatform(
         }
     }
 
-    override suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String? {
+    override suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String? =
+        (saveTextAsResult(suggestedName, content, mimeType) as? com.autojs6.studio.platform.SaveFileResult.Saved)?.name
+
+    override suspend fun saveTextAsResult(
+        suggestedName: String,
+        content: String,
+        mimeType: String
+    ): com.autojs6.studio.platform.SaveFileResult {
         val dialog = FileDialog(null as Frame?, "保存", FileDialog.SAVE)
         val (dir, name) = try {
             dialog.file = suggestedName
@@ -124,12 +159,19 @@ private class DesktopPlatform(
         } finally {
             dialog.dispose()
         }
-        if (dir == null || name == null) return null
+        if (dir == null || name == null) return com.autojs6.studio.platform.SaveFileResult.Cancelled
         val target = File(dir, name)
-        return withContext(Dispatchers.IO) { runCatching { target.writeText(content); target.name }.getOrNull() }
+        val result = withContext(Dispatchers.IO) { runCatching { target.writeText(content); target.name } }
+        return result.fold(
+            onSuccess = { com.autojs6.studio.platform.SaveFileResult.Saved(it) },
+            onFailure = { com.autojs6.studio.platform.SaveFileResult.Failed(it.message ?: "写入文件失败") }
+        )
     }
 
-    override suspend fun openTextFile(extensions: List<String>): Pair<String, String>? {
+    override suspend fun openTextFile(extensions: List<String>): Pair<String, String>? =
+        (openTextFileResult(extensions) as? com.autojs6.studio.platform.OpenFileResult.Opened)?.let { it.name to it.content }
+
+    override suspend fun openTextFileResult(extensions: List<String>): com.autojs6.studio.platform.OpenFileResult {
         val dialog = FileDialog(null as Frame?, "打开", FileDialog.LOAD)
         val (dir, name) = try {
             if (extensions.isNotEmpty()) {
@@ -142,10 +184,13 @@ private class DesktopPlatform(
         } finally {
             dialog.dispose()
         }
-        if (dir == null || name == null) return null
+        if (dir == null || name == null) return com.autojs6.studio.platform.OpenFileResult.Cancelled
         val file = File(dir, name)
-        val text = withContext(Dispatchers.IO) { runCatching { file.readText() }.getOrNull() } ?: return null
-        return file.name to text
+        val read = withContext(Dispatchers.IO) { runCatching { file.readText() } }
+        return read.fold(
+            onSuccess = { com.autojs6.studio.platform.OpenFileResult.Opened(file.name, it) },
+            onFailure = { com.autojs6.studio.platform.OpenFileResult.Failed(it.message ?: "读取文件失败") }
+        )
     }
 
     override fun copyToClipboard(text: String) {

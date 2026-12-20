@@ -55,28 +55,46 @@ class AndroidPlatform(private val ctx: Context) : Platform {
         name.startsWith("a6studio.tokens") || name.startsWith("a6studio.ai.")
 
     override suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String? =
+        (saveTextAsResult(suggestedName, content, mimeType) as? com.autojs6.studio.platform.SaveFileResult.Saved)?.name
+
+    override suspend fun openTextFile(extensions: List<String>): Pair<String, String>? {
+        val result = openTextFileResult(extensions)
+        return (result as? com.autojs6.studio.platform.OpenFileResult.Opened)?.let { it.name to it.content }
+    }
+
+    override suspend fun saveTextAsResult(
+        suggestedName: String,
+        content: String,
+        mimeType: String
+    ): com.autojs6.studio.platform.SaveFileResult =
         suspendCancellableCoroutine { cont ->
-            val cb: (String?) -> Unit = { name ->
-                if (cont.isActive) cont.resume(name)
+            val cb: (com.autojs6.studio.platform.SaveFileResult) -> Unit = { result ->
+                if (cont.isActive) cont.resume(result)
             }
             cont.invokeOnCancellation { SafBridge.cancelSave(cb) }
             val started = SafBridge.saveText(suggestedName, content, cb)
-            if (!started && cont.isActive) cont.resume(null)
+            if (!started && cont.isActive) {
+                cont.resume(com.autojs6.studio.platform.SaveFileResult.Failed("当前界面无法打开保存对话框"))
+            }
         }
 
-    override suspend fun openTextFile(extensions: List<String>): Pair<String, String>? =
+    override suspend fun openTextFileResult(
+        extensions: List<String>
+    ): com.autojs6.studio.platform.OpenFileResult =
         suspendCancellableCoroutine { cont ->
             val mimes = if (extensions.contains("json")) {
                 arrayOf("application/json", "text/plain", "*/*")
             } else {
                 arrayOf("text/plain", "*/*")
             }
-            val cb: (Pair<String, String>?) -> Unit = { result ->
+            val cb: (com.autojs6.studio.platform.OpenFileResult) -> Unit = { result ->
                 if (cont.isActive) cont.resume(result)
             }
             cont.invokeOnCancellation { SafBridge.cancelOpen(cb) }
             val started = SafBridge.openText(mimes, cb)
-            if (!started && cont.isActive) cont.resume(null)
+            if (!started && cont.isActive) {
+                cont.resume(com.autojs6.studio.platform.OpenFileResult.Failed("当前界面无法打开文件选择器"))
+            }
         }
 
     override fun copyToClipboard(text: String) {

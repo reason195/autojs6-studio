@@ -530,6 +530,20 @@ import kotlinx.serialization.json.put
         } else {
             stepEntries.forEach { body += it.toBlocks() }
         }
+        // 若步骤中含 kit* 积木（如 kitBack/kitSwipeUp），必须补齐 kitBoot 初始化，
+        // 否则生成的脚本引用 $kit 会在真机运行时报 ReferenceError。
+        if (body.any { it.type.startsWith("kit") && it.type != "kitBoot" } && body.none { it.type == "kitBoot" }) {
+            val boot = newBlock(
+                "kitBoot",
+                mapOf(
+                    "pkg" to ParamValue.Text(pkg),
+                    "name" to ParamValue.Text(label),
+                    "maxRuntimeMs" to ParamValue.Num(900_000.0)
+                )
+            )
+            val insertAt = if (body.firstOrNull()?.type == "autoWait") 1 else 0
+            body.add(insertAt.coerceIn(0, body.size), boot)
+        }
         return Project(
             name = "交互 · $label",
             root = Project.rootBlock().copy(children = mapOf("body" to body)),
@@ -557,7 +571,13 @@ import kotlinx.serialization.json.put
         val project = stepPreviewProject ?: return
         val code = stepPreviewCode
         scope.launch {
-            val saved = platform.saveTextAs("${project.name}.js", code, "text/javascript")
+            val saveResult = platform.saveTextAsResult("${project.name}.js", code, "text/javascript")
+            if (saveResult is com.autojs6.studio.platform.SaveFileResult.Failed) {
+                stepStatus = "保存失败：${saveResult.message}；步骤和当前工程均保留。"
+                toast("保存失败：${saveResult.message}")
+                return@launch
+            }
+            val saved = (saveResult as? com.autojs6.studio.platform.SaveFileResult.Saved)?.name
             if (saved == null) {
                 stepStatus = "已取消保存；步骤和当前工程均保留。"
                 return@launch
@@ -606,6 +626,7 @@ import kotlinx.serialization.json.put
     fun StudioState.stepperConfirmReplaceCurrent() {
         val project = stepPreviewProject ?: return
         stepReplaceConfirmOpen = false
+        clearAiProjectDrafts()
         repo.snapshot("交互式单步生成")
         repo.setProjectDirect(project)
         refreshAll()
@@ -1304,8 +1325,10 @@ fun StudioState.stepperImportFromJsText(
 /** 弹出文件选择器，从本地 `.js` / `.json` 脚本或工程文件直接导入到分步搭建编辑。 */
 fun StudioState.stepperImportFromLocalScript() {
     scope.launch {
-        val picked = platform.openTextFile(listOf("js", "json", "txt")) ?: return@launch
-        val (fileName, content) = picked
+        val opened = platform.openTextFileResult(listOf("js", "json", "txt"))
+        if (opened is com.autojs6.studio.platform.OpenFileResult.Failed) { toast("打开文件失败：${opened.message}"); return@launch }
+        val (fileName, content) = (opened as? com.autojs6.studio.platform.OpenFileResult.Opened)
+            ?.let { it.name to it.content } ?: return@launch
         val name = fileName.substringBeforeLast('.').ifBlank { "本地脚本" }
         if (fileName.endsWith(".json", ignoreCase = true)) {
             val parsed = try {
@@ -1490,9 +1513,7 @@ fun StudioState.stepperQuickPressKey(
     label: String,
     recordToScript: Boolean = true
 ) {
-    if (quickControlBusy) return
-    quickControlBusy = true
-    scope.launch {
+    launchQuickControl {
         quickControlStatus = "正在执行：$label…"
         stepStatus = "真机控制：$label…"
         try {
@@ -1501,7 +1522,7 @@ fun StudioState.stepperQuickPressKey(
             if (res.isError) {
                 quickControlStatus = "$label 失败：${res.text.take(120)}"
                 stepStatus = quickControlStatus
-                return@launch
+                return@launchQuickControl
             }
             if (recordToScript) {
                 val entry = buildControlKeyStep(key)
@@ -1535,8 +1556,6 @@ fun StudioState.stepperQuickPressKey(
         } catch (e: Exception) {
             quickControlStatus = "$label 失败：${e.message}"
             stepStatus = quickControlStatus
-        } finally {
-            quickControlBusy = false
         }
     }
 }
@@ -1547,9 +1566,7 @@ fun StudioState.stepperQuickScroll(
     label: String,
     recordToScript: Boolean = true
 ) {
-    if (quickControlBusy) return
-    quickControlBusy = true
-    scope.launch {
+    launchQuickControl {
         quickControlStatus = "正在执行：$label…"
         stepStatus = "真机控制：$label…"
         try {
@@ -1558,7 +1575,7 @@ fun StudioState.stepperQuickScroll(
             if (res.isError) {
                 quickControlStatus = "$label 失败：${res.text.take(120)}"
                 stepStatus = quickControlStatus
-                return@launch
+                return@launchQuickControl
             }
             if (recordToScript) {
                 val entry = buildControlScrollStep(
@@ -1596,8 +1613,6 @@ fun StudioState.stepperQuickScroll(
         } catch (e: Exception) {
             quickControlStatus = "$label 失败：${e.message}"
             stepStatus = quickControlStatus
-        } finally {
-            quickControlBusy = false
         }
     }
 }
@@ -1607,9 +1622,7 @@ fun StudioState.stepperPickQuickRecentTask(
     title: String,
     recordToScript: Boolean = true
 ) {
-    if (quickControlBusy) return
-    quickControlBusy = true
-    scope.launch {
+    launchQuickControl {
         quickControlStatus = "正在切换到 $title…"
         stepStatus = "真机控制：切换到 $title…"
         try {
@@ -1650,8 +1663,6 @@ fun StudioState.stepperPickQuickRecentTask(
         } catch (e: Exception) {
             quickControlStatus = "切换到 $title 失败：${e.message}"
             stepStatus = quickControlStatus
-        } finally {
-            quickControlBusy = false
         }
     }
 }

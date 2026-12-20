@@ -145,7 +145,91 @@ class StudioState(
     var pendingAiWorkflowPreview by mutableStateOf<String?>(null)
         internal set
     internal var pendingAiWorkflowRequest: com.autojs6.studio.ai.AiWorkflowRequest? = null
+    internal var pendingAiWorkflowConfig: com.autojs6.studio.ai.LlmConfig? = null
+    internal var pendingAiWorkflowProvider: LlmProviderId? = null
     internal var aiWorkflowJob: kotlinx.coroutines.Job? = null // 见 launchAiWorkflow：切换项目时取消
+    internal var aiWorkflowSessionEntryId: String? = null
+    /** P1 内联副驾：当前选中的意图 / 待确认的云端请求 / 已校验补丁预览 / 最近一次会话记录 ID。 */
+    var aiInlineAction by mutableStateOf(com.autojs6.studio.ai.InlineCopilotAction.EXPLAIN)
+    var aiInlineBusy by mutableStateOf(false)
+        internal set
+    var aiInlineStatus by mutableStateOf("")
+        internal set
+    /** 内联副驾最近一次外发摘要：模型目标 + 将发送的数据 + 脱敏状态（本地 Provider 也展示）。 */
+    var aiInlineOutboundSummary by mutableStateOf("")
+        internal set
+    var aiInlinePreview by mutableStateOf<com.autojs6.studio.ai.InlinePatchPreview?>(null)
+        internal set
+    internal var pendingAiInlineRequest: com.autojs6.studio.ai.InlineCopilotRequest? = null
+    /** 云端外发确认时的配置快照：确认后仍按预览时的通道/地址发送，避免中途改配置绕过预览。 */
+    internal var pendingAiInlineConfig: com.autojs6.studio.ai.LlmConfig? = null
+    internal var pendingAiInlineBaseProject: Project? = null
+    var pendingAiInlineCloudPreview by mutableStateOf<String?>(null)
+        internal set
+    internal var aiInlineSessionEntryId: String? = null
+    /** 当前内联预览/待确认请求对应的积木 ID（防止切换选中后张冠李戴）。 */
+    var aiInlineTargetBlockId by mutableStateOf("")
+        internal set
+    internal var aiInlineJob: kotlinx.coroutines.Job? = null
+
+    /** P2 诊断多方案审阅：关联积木、云端外发确认、候选方案与最近应用方案 ID。 */
+    var aiDiagIssue by mutableStateOf<com.autojs6.studio.diagnose.Issue?>(null)
+    var aiDiagTarget by mutableStateOf<com.autojs6.studio.ai.DiagnosisTarget?>(null)
+    var aiDiagReview by mutableStateOf<com.autojs6.studio.ai.AiDiagnosisReview?>(null)
+    var aiDiagBusy by mutableStateOf(false)
+        internal set
+    var aiDiagStatus by mutableStateOf("")
+        internal set
+    var aiDiagAppliedCandidateId by mutableStateOf("")
+        internal set
+    internal var pendingAiDiagIssue: com.autojs6.studio.diagnose.Issue? = null
+    internal var pendingAiDiagTarget: com.autojs6.studio.ai.DiagnosisTarget? = null
+    internal var pendingAiDiagConfig: com.autojs6.studio.ai.LlmConfig? = null
+    internal var pendingAiDiagProvider: LlmProviderId? = null
+    internal var pendingAiDiagBaseProject: Project? = null
+    internal var pendingAiDiagLogs: List<String> = emptyList()
+    internal var pendingAiDiagBundle: com.autojs6.studio.ai.DiagnosisPromptBundle? = null
+    internal var pendingAiDiagOutbound: String = ""
+    internal var aiDiagToken: Long = 0L
+    internal var aiDiagAppliedProject: Project? = null
+    var pendingAiDiagCloudPreview by mutableStateOf<String?>(null)
+        internal set
+    internal var aiDiagSessionEntryId: String? = null
+    internal var aiDiagJob: kotlinx.coroutines.Job? = null
+
+    /** P3 AI 测试工程师：草案、校验、本地执行报告与覆盖映射。 */
+    var aiTestRequirement by mutableStateOf("")
+    var aiTestBusy by mutableStateOf(false)
+        internal set
+    var aiTestStatus by mutableStateOf("")
+        internal set
+    var aiTestDraft by mutableStateOf<com.autojs6.studio.ai.AiTestDraftPreview?>(null)
+        internal set
+    var aiTestRunResult by mutableStateOf<com.autojs6.studio.ai.TestSuiteRunResult?>(null)
+        internal set
+    /** 执行报告对应的工程快照：工程被改过时提示结果已过期，避免误导。 */
+    internal var aiTestExecutedProject: Project? = null
+    var pendingAiTestCloudPreview by mutableStateOf<String?>(null)
+        internal set
+    internal var pendingAiTestRequirement: String? = null
+    internal var pendingAiTestConfig: com.autojs6.studio.ai.LlmConfig? = null
+    internal var pendingAiTestProvider: LlmProviderId? = null
+    internal var pendingAiTestBaseProject: Project? = null
+    internal var pendingAiTestBundle: com.autojs6.studio.ai.TestPromptBundle? = null
+    internal var pendingAiTestOutbound: String = ""
+    internal var aiTestSessionEntryId: String? = null
+    internal var aiTestJob: kotlinx.coroutines.Job? = null
+
+    /** P4 可选 AI 会话与来源记录（本机文件，默认不存原始密钥/完整敏感上下文）。 */
+    var aiSessionLogEnabled by mutableStateOf(true)
+    var aiSessionEntries by mutableStateOf<List<com.autojs6.studio.ai.AiSessionEntry>>(emptyList())
+        internal set
+    /** 测试注入：关闭真实大模型网络调用（连不上的 Provider 会立即失败，不消耗超时）。 */
+    internal var aiDisableNetworkForTest: Boolean = false
+
+    /** 是否有任意 AI 任务在跑：会发起模型调用或写回工程的入口统一互斥。 */
+    internal fun anyAiBusy(): Boolean =
+        aiInlineBusy || aiDiagBusy || aiTestBusy || aiWorkflowBusy || aiAgentRunning
 
     // ---- AI Agent 自主控机探索 & 自动试跑修复闭环状态 ----
     var aiAgentRunning by mutableStateOf(false)
@@ -295,6 +379,11 @@ class StudioState(
     var toolFlowRunning by mutableStateOf(false)
         internal set
     var toolFlowResult by mutableStateOf("")
+        internal set
+    /** 工具模块运行前的高危确认：单模块或全部依次运行。 */
+    var pendingToolModule by mutableStateOf<ToolModule?>(null)
+        internal set
+    var pendingToolModuleAll by mutableStateOf(false)
         internal set
 
     // ---- 已安装应用与快捷控机 ----
@@ -638,6 +727,7 @@ class StudioState(
         bridge.setUrl(bridgeUrl)
         bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
         loadAiConfig()
+        loadAiSessionLog()
 
         // 占位地址修正：旧版默认/示例地址（AutoJs6 的 192.168.1.100、ProxyPin 的未配置默认）
         // 只是安装占位，不是用户主动选的真机。检测到占位时切到第一台预置真实设备，开箱即用。
@@ -706,6 +796,7 @@ class StudioState(
         const val BRIDGE_CONFIG_PATH = "a6studio.bridge.v1"
         const val AI_CONFIG_PATH = "a6studio.ai.v1"
         const val AI_TOKENS_PATH = "a6studio.tokens.ai.v1"
+        const val AI_SESSIONS_PATH = "a6studio.ai.sessions.v1"
         const val UI_STATE_PATH = "a6studio.ui.v1"
         const val THEME_PATH = "a6studio.theme.v1"
     }
@@ -733,102 +824,6 @@ class StudioState(
             put("sheet", mobileSheet.name)
         }
         platform.writeTextFile(UI_STATE_PATH, obj.toString())
-    }
-
-    fun dismissGuide() {
-        showGuide = false
-        if (overlay == Overlay.GUIDE) overlay = Overlay.NONE
-        platform.writeTextFile(GUIDE_MARKER, "1")
-    }
-
-    /** Closes the [Overlay.GUIDE] QuickStart home and opens one of its three paths. */
-    fun openFromQuickStart(openPath: () -> Unit) {
-        dismissGuide()
-        openPath()
-    }
-
-    /** 随时把「快速开始」整页入口重新打开出来（更多菜单 → 快速开始）。 */
-    fun openQuickStart() {
-        showGuide = false
-        overlay = Overlay.GUIDE
-    }
-
-    fun changeThemeMode(mode: ThemeMode) {
-        themeMode = mode
-        platform.writeTextFile(THEME_PATH, mode.name)
-    }
-
-    /** 跟随系统 → 浅色 → 暗色 循环切换。 */
-    fun cycleThemeMode() = changeThemeMode(themeMode.next())
-
-    /** 顶栏真机状态点击入口：直达连接页，不改模式、不改工作区状态。 */
-    fun openDeviceConnection() {
-        pane = Pane.DEVICE
-        deviceTab = "connect"
-        mobileSheet = MobileSheet.DEVICE
-    }
-
-    /** 进入分步搭建前校验阶段：若无已录步骤且停留在空审查页或空会话，自动归位到阶段 0（目标 App），避免一打开就落在「⑤ 审查生成」。 */
-    private fun normalizeStepStageOnEnter() {
-        val noData = stepEntries.isEmpty() && stepAllBoundsNodes.isEmpty() && stepLayoutNodes.isEmpty()
-        if (noData || (stepWizardStage == 4 && stepEntries.isEmpty())) {
-            stepWizardStage = if (stepAllBoundsNodes.isNotEmpty() || stepLayoutNodes.isNotEmpty()) 2 else 0
-            if (stepStatus.startsWith("已跳过可选阶段")) stepStatus = ""
-        }
-    }
-
-    /** 快速开始 → 真机入口：已连接直接进「分步搭建」，未连接先落到连接页。 */
-    fun openDeviceGuide() {
-        // 首页按钮在已连接时写的是「开始引导生成」，落到连接页会让用户以为没生效。
-        if (deviceInfo != null || deviceStatusLevel == "ok") {
-            openStepBuilder()
-        } else {
-            pane = Pane.DEVICE
-            deviceTab = "connect"
-            mobileSheet = MobileSheet.DEVICE
-            stepFullscreen = false
-        }
-    }
-
-    /**
-     * 进入分步搭建。
-     *  - 手机：独立的主分栏（底部导航的第四个按钮），和其它三个入口平级，不再藏在「真机」子页签里；
-     *  - 桌面：仍是沉浸式全屏页，返回后落回真机连接页。
-     */
-    fun openStepBuilder() {
-        pane = Pane.DEVICE
-        deviceTab = "guide"
-        normalizeStepStageOnEnter()
-        if (platform.name == "android") {
-            mobileSheet = MobileSheet.STEP
-            stepFullscreen = false
-        } else {
-            mobileSheet = MobileSheet.DEVICE
-            stepFullscreen = true
-        }
-    }
-
-    /** 兼容旧调用：进入分步搭建（手机端走独立分栏，桌面端走全屏）。 */
-    fun enterStepFullscreen() = openStepBuilder()
-
-    /** 退出全屏；桌面上退回真机连接页，避免落在一个不存在子页签的空白页。 */
-    fun exitStepFullscreen() {
-        stepFullscreen = false
-        if (deviceTab == "guide") deviceTab = "connect"
-    }
-
-    fun openTemplates() { showTemplatePicker = true }
-
-    fun closeTemplates() { showTemplatePicker = false }
-
-    /** Loads a ready-made script and tells the user what to do next. */
-    fun applyTemplate(template: com.autojs6.studio.model.Template) {
-        repo.snapshot("选择模板")
-        repo.setProjectDirect(template.build())
-        showTemplatePicker = false
-        refreshAll()
-        showPane(Pane.RUN)
-        toast("已载入「${template.title}」，点「▶ 运行」看看效果")
     }
 
     fun toast(msg: String) {
@@ -1032,48 +1027,11 @@ class StudioState(
     /** 单步助手（识别/点击/深链/OCR/布局/YOLO）的当前任务与代次；关闭面板时必须取消。 */
     internal var stepperJob: Job? = null
     internal var stepperToken: Long = 0L
+    internal var quickControlJob: Job? = null
+    internal var quickControlToken: Long = 0L
     val auditController: AuditController get() = audit
     val recorderController: RecorderController get() = recorder
     val platformRef: Platform get() = platform
 }
 
 private val MARKER_LINE_RE = Regex("""^[ \t]*//@([A-Za-z0-9_]+)$""")
-
-/** 取消在途单步助手任务并安全复位状态锁（递增代次，阻止旧协程 finally 误解新任务锁）。 */
-internal fun StudioState.cancelStepper() {
-    stepperToken++
-    stepperJob?.cancel()
-    stepperJob = null
-    stepBusy = false
-    stepYoloBusy = false
-    stepWaitInProgress = false
-}
-
-/** 单步助手的协程统一出入口：新任务先取消上一个，保证关闭面板能真正停手且旧任务 finally 不踩踏新任务锁。 */
-internal fun StudioState.launchStepper(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
-    val token = ++stepperToken
-    stepperJob?.cancel()
-    stepBusy = true
-    stepperJob = scope.launch {
-        try {
-            block()
-        } finally {
-            // 只有仍是最新一代任务才复位锁，旧协程的 finally 不会击穿新任务的互斥。
-            if (stepperToken == token) {
-                stepBusy = false
-                stepYoloBusy = false
-                stepWaitInProgress = false
-                stepperJob = null
-            }
-        }
-    }
-}
-
-/** 协程安全的 runCatching：始终透传 CancellationException，避免取消失效或旧任务写回脏状态。 */
-internal inline fun <T> runSuspendCatching(block: () -> T): Result<T> = try {
-    Result.success(block())
-} catch (e: kotlinx.coroutines.CancellationException) {
-    throw e
-} catch (e: Throwable) {
-    Result.failure(e)
-}

@@ -1,6 +1,7 @@
 package com.autojs6.studio.ui
 
 import com.autojs6.studio.ai.AgentApprovalRequest
+import com.autojs6.studio.ai.modelLabelFor
 import com.autojs6.studio.ai.AgentDeviceDriver
 import com.autojs6.studio.ai.AgentObservation
 import com.autojs6.studio.ai.AgentScriptRunResult
@@ -489,6 +490,17 @@ private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
                 aiWorkflowStatus = "✓ ${outcome.compiledPlan.routingNote}（共 ${outcome.compiledPlan.steps.size} 步，可一键写入画布离线运行）"
             }
             aiAgentStatus = if (outcome.completed) "✓ ${outcome.summary}" else outcome.summary
+            recordAiSession(
+                kind = "device_agent",
+                title = "AI 控机探索",
+                provider = outcome.compiledPlan?.providerUsed ?: llmProvider,
+                model = outcome.compiledPlan?.modelUsed?.takeIf { it.isNotBlank() }
+                    ?: llmConfig.modelLabelFor(llmProvider),
+                requestSummary = goal.take(120),
+                references = outcome.traces.take(8).map { "step:${it.stepIndex}" },
+                status = if (outcome.completed) "completed" else "stopped",
+                verification = "${outcome.traces.count { it.ok }}/${outcome.traces.size} 步成功 · ${outcome.summary}"
+            )
             toast(if (outcome.completed) "AI 控机完成并已生成离线脚本" else outcome.summary.take(36))
         } catch (e: CancellationException) {
             if (aiAgentToken == token) aiAgentStatus = "AI 控机已手动中止（已走通轨迹仍可一键固化）"
@@ -552,6 +564,21 @@ private fun StudioState.startAiAutoVerifyRepairInternal() {
                 aiAgentStatus = if (outcome.succeeded) "✓ ${outcome.summary}" else outcome.summary
                 toast(if (outcome.succeeded) "真机自动试跑验证通过" else outcome.summary.take(40))
             }
+            recordAiSession(
+                kind = "auto_repair",
+                title = "真机自动试跑修复",
+                provider = outcome.lastPlan?.providerUsed ?: llmProvider,
+                model = outcome.lastPlan?.modelUsed?.takeIf { it.isNotBlank() }
+                    ?: llmConfig.modelLabelFor(llmProvider),
+                requestSummary = aiWorkflowPrompt.trim().take(120),
+                references = listOf("rounds:${outcome.roundLogs.size}"),
+                status = when {
+                    changed && userEdited -> "not_applied"
+                    outcome.succeeded -> "passed"
+                    else -> "failed"
+                },
+                verification = "${outcome.summary.take(160)} · 未自动覆盖用户编辑=${changed && userEdited}"
+            )
         } catch (e: CancellationException) {
             if (aiAgentToken == token) aiAgentStatus = "自动试跑修复已手动停止"
             throw e

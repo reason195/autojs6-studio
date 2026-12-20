@@ -26,6 +26,18 @@ internal expect fun lintScriptOrNull(source: String): List<LintFinding>?
 object ScriptLint {
     private val markerRe = Regex("""^\s*//@(\S+)\s*$""")
 
+    /**
+     * 只做语法检查：返回 null 表示当前平台无法执行 AST 检查（解析器异常/不可用），
+     * 空列表表示语法通过。调用方不应把 null 当成“通过”（fail-closed）。
+     */
+    fun syntaxErrorsOrNull(project: Project): List<String>? {
+        val code = runCatching { CodeGen.code(project, markers = true, includeKit = false) }.getOrNull() ?: return null
+        val findings = lintScriptOrNull(code) ?: return null
+        return findings.filter { it.ruleId == "lint_syntax" }.map { f ->
+            "${f.title}：${f.hint.take(120)}".trimEnd('：')
+        }
+    }
+
     fun scan(project: Project): List<Issue> {
         val code = runCatching { CodeGen.code(project, markers = true, includeKit = false) }.getOrNull()
             ?: return emptyList()

@@ -1,5 +1,18 @@
 package com.autojs6.studio.platform
 
+/** 用户选择文件的结果：区分「用户取消」与「选择成功但读写失败」。 */
+sealed interface OpenFileResult {
+    data class Opened(val name: String, val content: String) : OpenFileResult
+    data object Cancelled : OpenFileResult
+    data class Failed(val message: String) : OpenFileResult
+}
+
+sealed interface SaveFileResult {
+    data class Saved(val name: String) : SaveFileResult
+    data object Cancelled : SaveFileResult
+    data class Failed(val message: String) : SaveFileResult
+}
+
 /** Host services the shared UI needs but only a platform can provide. */
 interface Platform {
     val name: String
@@ -15,6 +28,18 @@ interface Platform {
 
     /** Reads a user-chosen text file; returns its content or null when cancelled. */
     suspend fun openTextFile(extensions: List<String>): Pair<String, String>?
+
+    /** 带失败原因的文件保存结果；默认适配旧实现，平台可覆盖以区分取消与失败。 */
+    suspend fun saveTextAsResult(suggestedName: String, content: String, mimeType: String): SaveFileResult {
+        val name = saveTextAs(suggestedName, content, mimeType)
+        return if (name != null) SaveFileResult.Saved(name) else SaveFileResult.Cancelled
+    }
+
+    /** 带失败原因的文件打开结果；默认适配旧实现，平台可覆盖以区分取消与失败。 */
+    suspend fun openTextFileResult(extensions: List<String>): OpenFileResult {
+        val picked = openTextFile(extensions)
+        return if (picked != null) OpenFileResult.Opened(picked.first, picked.second) else OpenFileResult.Cancelled
+    }
 
     fun copyToClipboard(text: String)
     /** Current clipboard text, or null when empty / not text / not available. */

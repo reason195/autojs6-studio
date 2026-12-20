@@ -685,6 +685,7 @@ fun StudioState.applyDiagQuickFix(issue: Issue) {
         issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
         return
     }
+    clearAiProjectDrafts()
     repo.snapshot("诊断修复：${fix.label}")
     repo.setProjectDirect(fixed)
     refreshCode()
@@ -699,6 +700,7 @@ fun StudioState.applyAllDiagAutoFixes() {
         toast("当前没有可自动修复的问题")
         return
     }
+    clearAiProjectDrafts()
     repo.snapshot("诊断一键修复全部")
     repo.setProjectDirect(fixed)
     refreshCode()

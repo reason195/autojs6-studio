@@ -261,7 +261,17 @@ setInterval(function () {}, 1000);
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
-            update { it.copy(starting = false, pendingStop = false) }
+            // 启动被取消：不能停在「录制中/启动中」卡死后续操作；若已拿到 executionId 则保留句柄可停止。
+            update {
+                it.copy(
+                    starting = false,
+                    pendingStop = false,
+                    executionId = startedId,
+                    status = if (startedId != null) RecorderStatus.RECORDING else RecorderStatus.IDLE,
+                    note = if (startedId != null) "启动被取消，但手机监听脚本可能已在运行（executionId=$startedId），请点「停止」确认"
+                    else "启动已取消"
+                )
+            }
             throw e // M1: cancellation must propagate, or Stop/close never takes effect
         } catch (e: Exception) {
             update { it.copy(starting = false, pendingStop = false, status = RecorderStatus.ERROR, note = "启动失败：${e.message}") }
@@ -312,6 +322,7 @@ setInterval(function () {}, 1000);
         }
         try {
             bridge.scriptStop(id)
+            update { it.copy(executionId = null, note = "已停止录制") }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -336,6 +347,7 @@ setInterval(function () {}, 1000);
                 it.copy(
                     status = RecorderStatus.DONE,
                     events = events,
+                    inserted = 0,
                     consecutiveTimeouts = 0,
                     note = if (events.isEmpty()) "手机上的 $OUT_PATH 里还没有内容（这次录制没有写出事件，或工作目录不对）。"
                     else "已读到 ${events.size} 行事件，点「生成积木」把它们变成积木。"

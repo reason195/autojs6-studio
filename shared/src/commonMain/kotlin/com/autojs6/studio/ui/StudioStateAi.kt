@@ -89,8 +89,11 @@ import kotlinx.coroutines.withContext
                 com.autojs6.studio.model.Project.serializer(), repo.current
             )
             val name = (repo.current.name.ifBlank { "autojs6" }) + ".a6proj.json"
-            val saved = platform.saveTextAs(name, json, "application/json")
-            toast(if (saved != null) "已导出项目" else "已取消导出")
+            when (val saved = platform.saveTextAsResult(name, json, "application/json")) {
+                is com.autojs6.studio.platform.SaveFileResult.Saved -> toast("已导出项目")
+                is com.autojs6.studio.platform.SaveFileResult.Failed -> toast("导出失败：${saved.message}")
+                com.autojs6.studio.platform.SaveFileResult.Cancelled -> toast("已取消导出")
+            }
         }
     }
 
@@ -100,8 +103,10 @@ import kotlinx.coroutines.withContext
      */
     fun StudioState.importScript() {
         scope.launch {
-            val picked = platform.openTextFile(listOf("js", "json", "txt")) ?: return@launch
-            val (fileName, content) = picked
+            val opened = platform.openTextFileResult(listOf("js", "json", "txt"))
+            if (opened is com.autojs6.studio.platform.OpenFileResult.Failed) { toast("打开文件失败：${opened.message}"); return@launch }
+            val (fileName, content) = (opened as? com.autojs6.studio.platform.OpenFileResult.Opened)
+                ?.let { it.name to it.content } ?: return@launch
             val name = fileName.substringBeforeLast('.')
             // N-M9：与 importProject 一致，导入失败给出明确提示，而不是落到全局 handler 只显示「内部错误」
             val result = try {
@@ -115,6 +120,7 @@ import kotlinx.coroutines.withContext
                 toast("这个文件是空的，没有可导入的内容")
                 return@launch
             }
+            clearAiProjectDrafts()
             repo.snapshot("导入脚本")
             repo.setProjectDirect(result.project)
             refreshAll()
@@ -126,8 +132,10 @@ import kotlinx.coroutines.withContext
 
     fun StudioState.importProject() {
         scope.launch {
-            val picked = platform.openTextFile(listOf("json", "js"))
-            if (picked == null) return@launch
+            val opened = platform.openTextFileResult(listOf("json", "js"))
+            if (opened is com.autojs6.studio.platform.OpenFileResult.Failed) { toast("打开文件失败：${opened.message}"); return@launch }
+            val picked = (opened as? com.autojs6.studio.platform.OpenFileResult.Opened)
+                ?.let { it.name to it.content } ?: return@launch
             try {
                 val fallbackName = picked.first.substringBeforeLast('.')
                 val irImported = com.autojs6.studio.importer.FlowIrImporter.tryImport(picked.second, fallbackName)
@@ -137,6 +145,7 @@ import kotlinx.coroutines.withContext
                     ?: throw IllegalStateException("不是可识别的工程文件")
                 // Every other destructive path snapshots first; without this, importing the wrong
                 // .a6proj.json overwrote the project with no way back (save() also persisted it).
+                clearAiProjectDrafts()
                 repo.snapshot("导入项目")
                 repo.setProjectDirect(p)
                 refreshAll()
@@ -438,15 +447,20 @@ import kotlinx.coroutines.withContext
     fun StudioState.recorderExportScript() {
         scope.launch {
             val content = RecorderController.EXPORT_BANNER + recorder.activeDeviceScript()
-            val saved = platform.saveTextAs("a6studio-record.js", content, "text/javascript")
-            toast(if (saved != null) "已导出 a6studio-record.js，放到手机上用 AutoJs6 运行" else "已取消导出")
+            when (val saved = platform.saveTextAsResult("a6studio-record.js", content, "text/javascript")) {
+                is com.autojs6.studio.platform.SaveFileResult.Saved -> toast("已导出 a6studio-record.js，放到手机上用 AutoJs6 运行")
+                is com.autojs6.studio.platform.SaveFileResult.Failed -> toast("导出失败：${saved.message}")
+                com.autojs6.studio.platform.SaveFileResult.Cancelled -> toast("已取消导出")
+            }
         }
     }
 
     fun StudioState.recorderImport() {
         scope.launch {
-            val picked = platform.openTextFile(listOf("jsonl", "txt", "log", "json")) ?: return@launch
-            val n = recorder.importText(picked.second)
+            val opened = platform.openTextFileResult(listOf("jsonl", "txt", "log", "json"))
+            if (opened is com.autojs6.studio.platform.OpenFileResult.Failed) { toast("打开文件失败：${opened.message}"); return@launch }
+            val picked = (opened as? com.autojs6.studio.platform.OpenFileResult.Opened) ?: return@launch
+            val n = recorder.importText(picked.content)
             toast(if (n > 0) "已导入 $n 条事件" else "文件里没有可识别的事件")
         }
     }

@@ -43,6 +43,10 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
         if (bridgeUrl.isBlank()) return
         val token = runToken
         val execId = activeExecutionId
+        // 先取消本地跟踪，避免等待 scriptStop 期间轮询继续并把结果标成 finished
+        runJob?.cancel()
+        runStatus = "已停止"
+        runStatusLevel = "warn"
         scope.launch {
             try {
                 applyBridgeConfig()
@@ -54,12 +58,10 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
                     bridge.stopAllScripts()
                     appendDevice("sys", "已请求手机停止所有脚本")
                 }
-                runJob?.cancel()
-                runStatus = "已停止"
-                runStatusLevel = "warn"
             } catch (e: BridgeException) {
                 appendDevice("error", "停止失败：${e.message}")
-                runJob?.cancel()
+                runStatus = "停止失败：${e.message}"
+                runStatusLevel = "err"
             } finally {
                 if (runToken == token) {
                     activeExecutionId = null
@@ -141,6 +143,7 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
         runJob = scope.launch {
             var finalStatus = "finished"
             var finalError: String? = null
+            var stoppedByUser = false
             try {
                 if (chunked) {
                     val approxKb = (encodedBytes / 1024).coerceAtLeast(1)
@@ -281,6 +284,8 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
+                stoppedByUser = true
+                finalStatus = "stopped"
                 throw e
             } catch (e: Exception) {
                 finalStatus = "error"
@@ -295,7 +300,11 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
                     val runLogs = deviceLog.after(logMark)
                     val hadErr = finalStatus == "error" || runLogs.any { it.level == "error" }
                     lastRun = RunResult(
-                        status = if (hadErr) "error" else "finished",
+                        status = when {
+                            stoppedByUser -> "stopped"
+                            hadErr -> "error"
+                            else -> "finished"
+                        },
                         error = finalError ?: runLogs.lastOrNull { it.level == "error" }?.msg,
                         logs = runLogs.takeLast(120),
                         code = script

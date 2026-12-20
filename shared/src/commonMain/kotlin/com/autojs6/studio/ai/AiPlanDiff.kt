@@ -23,6 +23,30 @@ object AiPlanDiff {
     fun diff(old: List<Block>, new: List<AiStepSpec>): PlanDiff {
         val a = old.map { it.type to it.params.mapValues { (_, v) -> v.asText() } }
         val b = new.map { it.type to it.params.mapValues { (_, v) -> v.content } }
+        return diffPairs(a, b)
+    }
+
+    /** 两个积木列表的步骤级差异（用于内联补丁与诊断修复方案的 before/after 审阅）。 */
+    fun diffBlocks(old: List<Block>, new: List<Block>): PlanDiff {
+        val a = old.map { it.type to blockValues(it) }
+        val b = new.map { it.type to blockValues(it) }
+        return diffPairs(a, b)
+    }
+
+    private fun blockValues(b: Block): Map<String, String> = buildMap {
+        b.params.forEach { (k, v) -> put(k, v.asText()) }
+        if (b.disabled) put("__disabled", "true")
+        if (b.children.isNotEmpty()) {
+            b.children.forEach { (slot, kids) ->
+                put("__children_$slot", kids.joinToString(",") { it.type + "(" + fmt(it.params.mapValues { e -> e.value.asText() }) + ")" })
+            }
+        }
+    }
+
+    private fun diffPairs(
+        a: List<Pair<String, Map<String, String>>>,
+        b: List<Pair<String, Map<String, String>>>
+    ): PlanDiff {
         val n = a.size; val m = b.size
         val dp = Array(n + 1) { IntArray(m + 1) }
         for (i in n - 1 downTo 0) for (j in m - 1 downTo 0) {
@@ -33,8 +57,10 @@ object AiPlanDiff {
         while (i < n || j < m) {
             when {
                 i < n && j < m && a[i].first == b[j].first -> {
-                    val (pa, pb) = fmt(a[i].second) to fmt(b[j].second)
-                    if (pa != pb) out += StepChange(StepChange.Kind.MODIFIED, a[i].first, pa, pb)
+                    // 比较完整参数值，避免第 40 字符之后的变化被漏报；展示时再截断
+                    if (a[i].second != b[j].second) {
+                        out += StepChange(StepChange.Kind.MODIFIED, a[i].first, fmt(a[i].second), fmt(b[j].second))
+                    }
                     i++; j++
                 }
                 j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j]) -> {

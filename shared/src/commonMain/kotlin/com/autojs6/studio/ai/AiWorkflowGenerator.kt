@@ -82,6 +82,7 @@ object AiWorkflowBuilder {
     /** AI 允许生成的安全积木白名单（严禁 rawJs、funcDef 等任意代码执行积木）。 */
     val ALLOWED_BLOCK_TYPES: Set<String> = setOf(
         "autoWait",
+        "comment",
         // AutoJs6 6.8.1 原生积木（默认首选）
         "launchAndWait",
         "backToApp",
@@ -180,7 +181,9 @@ object AiWorkflowBuilder {
                 val name = def?.let { Catalog.cleanName(it) } ?: b.type
                 val pSummary = b.params.entries
                     .filter { (_, v) -> v.asText().isNotBlank() }
-                    .joinToString(", ") { (k, v) -> "$k=${v.asText().take(120)}" }
+                    .joinToString(", ") { (k, v) ->
+                        "$k=${Redaction.redactAndTruncate(v.asText(), 120)}"
+                    }
                 val prefix = if (indent == 0) {
                     topIndex++
                     "$topIndex."
@@ -201,10 +204,9 @@ object AiWorkflowBuilder {
         return project.modules.take(maxModules).joinToString("\n") { mod ->
             val body = mod.children["body"].orEmpty()
             val preview = body.take(8).joinToString(" -> ") { b ->
-                val v = b.params["value"]?.asText()?.take(24)
-                    ?: b.params["url"]?.asText()?.take(24)
-                    ?: b.params["pkg"]?.asText()?.take(24)
-                    ?: ""
+                val v = listOf("value", "url", "pkg").firstNotNullOfOrNull { key ->
+                    b.params[key]?.asText()?.takeIf { it.isNotBlank() }?.let { Redaction.redactAndTruncate(it, 24) }
+                }.orEmpty()
                 if (v.isNotBlank()) "${b.type}($v)" else b.type
             }
             val more = if (body.size > 8) " …(共${body.size}步)" else ""
@@ -218,8 +220,8 @@ object AiWorkflowBuilder {
         if (issues.isEmpty()) return ""
         return issues.take(maxIssues).joinToString("\n") { issue ->
             val blockTag = issue.blockId?.let { " [block=$it]" }.orEmpty()
-            val detail = issue.hint.ifBlank { issue.plainReason }
-            "- [${issue.level.name}]$blockTag ${issue.title}: $detail"
+            val detail = Redaction.redactAndTruncate(issue.hint.ifBlank { issue.plainReason }, 300)
+            "- [${issue.level.name}]$blockTag ${Redaction.redactAndTruncate(issue.title, 100)}: $detail"
         }
     }
 
@@ -262,18 +264,34 @@ object AiWorkflowBuilder {
         if (arr == null || depth > 4) return emptyList()
         return arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
-            val type = (o["type"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            if (type !in ALLOWED_BLOCK_TYPES) return@mapNotNull null
-            val title = (o["title"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-            val paramsObj = o["params"] as? JsonObject
-            val params = LinkedHashMap<String, JsonPrimitive>()
-            paramsObj?.forEach { (k, v) ->
-                if (v is JsonPrimitive) params[k] = v
-            }
-            val kids = parseStepsArray(o["children"] as? JsonArray, depth + 1)
-            AiStepSpec(type = type, title = title, params = params, children = kids)
+            parseStepObject(o, depth)
         }
     }
+
+    /** 解析单个白名单积木蓝图对象（内联补丁 / 诊断方案复用同一套白名单入口）。 */
+    fun parseStepObject(o: JsonObject, depth: Int = 0): AiStepSpec? {
+        if (depth > 4) return null
+        val type = (o["type"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (type !in ALLOWED_BLOCK_TYPES) return null
+        val title = (o["title"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val paramsObj = o["params"] as? JsonObject
+        val params = LinkedHashMap<String, JsonPrimitive>()
+        paramsObj?.forEach { (k, v) ->
+            if (v is JsonPrimitive) params[k] = v
+        }
+        val kids = parseStepsArray(o["children"] as? JsonArray, depth + 1)
+        return AiStepSpec(type = type, title = title, params = params, children = kids)
+    }
+
+    /**
+     * 将单条蓝图编译为积木（白名单、参数契约与代码/表达式禁用规则与整套生成一致）。
+     * 供内联补丁、诊断方案等需要把模型输出转成 [BlockPatchOp.AddBlock] 的入口复用。
+     */
+    fun compileStepSpecForPatch(
+        spec: AiStepSpec,
+        warnings: MutableList<String>,
+        validModuleIds: Set<String> = emptySet()
+    ): Block? = convertStepToBlock(spec, warnings, depth = 0, validModuleIds = validModuleIds)
 
     /** 将 [AiWorkflowPlan] 编译为通过安全护栏的 [Project]。 */
     fun compileToProject(
@@ -315,25 +333,27 @@ object AiWorkflowBuilder {
             val isFullReplacement = compiledBlocks.any { it.type in setOf("autoWait", "kitBoot", "kitFinish") }
             if (isFullReplacement) {
                 // 完整修复流程：保留原有 modules / tests / bridge，替换主流程并保底保留原有护栏积木
-                val finalBlocks = compiledBlocks.toMutableList()
                 val oldAutoWait = rootBody.firstOrNull { it.type == "autoWait" }
                 val oldBoot = rootBody.firstOrNull { it.type == "kitBoot" }
                 val oldGuard = rootBody.firstOrNull { it.type == "kitGuard" }
                 val oldFinish = rootBody.lastOrNull { it.type == "kitFinish" }
-                if (oldBoot != null && finalBlocks.none { it.type == "kitBoot" }) {
+                // 全量替换时原样保留旧护栏积木（同 id / 同参数）：既保住 policyJson 与 maxRuntimeMs 的
+                // 既有策略，也避免新 id 绕过 BlockPatch 的「既有 kitBoot 超时不可放大 2 倍」校验。
+                val finalBlocks = compiledBlocks.filterNot { it.type == "kitBoot" && oldBoot != null }.toMutableList()
+                if (oldBoot != null) {
                     val insertIdx = if (finalBlocks.firstOrNull()?.type == "autoWait") 1 else 0
-                    finalBlocks.add(insertIdx, newBlock("kitBoot", oldBoot.params))
+                    finalBlocks.add(insertIdx, oldBoot)
                 }
                 if (oldAutoWait != null && finalBlocks.none { it.type == "autoWait" }) {
-                    finalBlocks.add(0, newBlock("autoWait"))
+                    finalBlocks.add(0, oldAutoWait)
                 }
                 if (oldGuard != null && finalBlocks.none { it.type == "kitGuard" }) {
                     val bootIdx = finalBlocks.indexOfFirst { it.type == "kitBoot" }
                     val insertIdx = (bootIdx + 1).coerceAtLeast(0).coerceAtMost(finalBlocks.size)
-                    finalBlocks.add(insertIdx, newBlock("kitGuard"))
+                    finalBlocks.add(insertIdx, oldGuard)
                 }
                 if (oldFinish != null && finalBlocks.none { it.type == "kitFinish" }) {
-                    finalBlocks.add(newBlock("kitFinish", oldFinish.params))
+                    finalBlocks.add(oldFinish)
                 }
                 rootBody.forEach { oldBlock ->
                     ops += BlockPatchOp.RemoveBlock(oldBlock.id)
@@ -400,14 +420,18 @@ object AiWorkflowBuilder {
         }
 
         val finalCode = CodeGen.code(guarded.project)
-        val leaked = Redaction.assertNoPlaintextSecrets(finalCode)
-        if (leaked.isNotEmpty()) {
+        // 增量比对：只拦截本次生成新增的明文凭据，避免工程里已有的 rawJs/参数误伤所有修复
+        val beforeCode = if (mode == AiGenMode.CREATE_FULL) "" else CodeGen.code(baseProject)
+        val secretsBefore = Redaction.countPlaintextSecrets(beforeCode)
+        val secretsAfter = Redaction.countPlaintextSecrets(finalCode)
+        val newSecrets = secretsAfter.filter { (label, cnt) -> cnt > (secretsBefore[label] ?: 0) }.keys
+        if (newSecrets.isNotEmpty()) {
             return AiWorkflowBuildResult(
                 accepted = false,
                 project = baseProject,
                 addedCount = 0,
                 warnings = warnings,
-                errors = listOf("安全护栏拦截：生成脚本包含疑似明文凭据（${leaked.joinToString("、")}）")
+                errors = listOf("安全护栏拦截：生成脚本新增疑似明文凭据（${newSecrets.joinToString("、")}）")
             )
         }
 
@@ -515,7 +539,15 @@ object AiWorkflowBuilder {
             if (converted != null) params[pd.key] = converted
         }
 
-        val block = newBlock(effectiveType, params)
+        var block = newBlock(effectiveType, params)
+        // newBlock 会用 Catalog 默认值补全所有参数：CODE/EXPR 默认值非空（如 httpPostJson.payload="{}"）
+        // 会被 BlockPatch 护栏拒绝。AI 通道禁止写表达式/代码参数，这里统一清空为空白文本。
+        val codeExprKeys = def.params.filter { it.kind == ParamKind.CODE || it.kind == ParamKind.EXPR }.map { it.key }
+        if (codeExprKeys.isNotEmpty()) {
+            val cleared = block.params.toMutableMap()
+            codeExprKeys.forEach { k -> cleared[k] = ParamValue.Text("") }
+            block = block.copy(params = cleared)
+        }
         if (spec.children.isNotEmpty() && def.slots.any { it.key == "body" }) {
             val childBlocks = spec.children.mapNotNull { convertStepToBlock(it, warnings, depth + 1, validModuleIds) }
             if (childBlocks.isNotEmpty()) {

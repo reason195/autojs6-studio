@@ -530,6 +530,11 @@ private fun AiWorkflowSubPane(state: StudioState) {
         }
     }
 
+    // P2/P3/P4：诊断多方案修复、AI 测试工程师、会话与来源追踪
+    AiDiagnosisPlansCard(state)
+    AiTestEngineerCard(state)
+    AiSessionLogCard(state)
+
     // 2. AI 生成结果（纯人话步骤卡片，零代码即可审阅与一键应用）
     val plan = state.aiWorkflowPlan
     if (plan == null && !state.aiWorkflowBusy && !state.aiAgentRunning) {
@@ -807,16 +812,6 @@ internal fun formatAiStepSummary(step: AiStepSpec): String {
         if (parts.size >= 3) break
     }
     return parts.joinToString(" · ")
-}
-
-private fun truncateWithEllipsis(text: String, maxLen: Int): String =
-    if (text.length <= maxLen) text else text.take((maxLen - 1).coerceAtLeast(1)) + "…"
-
-private fun formatDurationMsHuman(raw: String): String {
-    val ms = raw.toLongOrNull() ?: return "等待 ${raw}ms"
-    if (ms < 1000L) return "等待 ${ms}ms"
-    val tenths = (ms + 50L) / 100L
-    return if (tenths % 10L == 0L) "等待 ${tenths / 10L}秒" else "等待 ${tenths / 10L}.${tenths % 10L}秒"
 }
 
 @Composable

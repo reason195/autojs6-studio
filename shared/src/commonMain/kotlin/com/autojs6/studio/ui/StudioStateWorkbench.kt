@@ -565,8 +565,14 @@ import kotlinx.serialization.json.put
                     }
                 }.getOrNull()
                 if (runRes == null) {
+                    // 深链来自抓包/界面输入，属于不可信文本：拒绝控制字符与非法 scheme，
+                    // shell 回退必须用单引号转义，不能直接拼进双引号命令。
+                    val scheme = link.substringBefore("://").lowercase()
+                    require(DEEP_LINK_SCHEME_FORMAT_RE.matches(scheme) && link.contains("://")) { "非法深链格式" }
+                    require(link.none { it.code < 0x20 || it.code == 0x7f }) { "深链包含控制字符" }
+                    val quoted = "'" + link.replace("'", "'\\''") + "'"
                     withContext(Dispatchers.Default) {
-                        bridge.shellExec("am start -a android.intent.action.VIEW -d \"$link\"")
+                        bridge.shellExec("am start -a android.intent.action.VIEW -d $quoted")
                     }
                 }
                 stepDeepLinkStatus = "✓ 已在真机触发跳转：$short"
@@ -1388,6 +1394,7 @@ import kotlinx.serialization.json.put
                 (obj["llmProvider"] as? JsonPrimitive)?.contentOrNull?.let { pid ->
                     LlmProviderId.entries.firstOrNull { it.id == pid || it.name == pid }?.let { llmProvider = it }
                 }
+                (obj["sessionLogEnabled"] as? JsonPrimitive)?.booleanOrNull?.let { aiSessionLogEnabled = it }
                 (obj["proxyPinToken"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
                     legacyProxyToken = it
                     migratedLegacySecrets = true
@@ -1460,6 +1467,7 @@ import kotlinx.serialization.json.put
             put("proxyPinUrl", proxyPinUrl)
             put("proxyPinDomainFilter", proxyPinDomainFilter)
             put("llmProvider", llmProvider.id)
+            put("sessionLogEnabled", aiSessionLogEnabled)
             put("llmConfig", buildJsonObject {
                 put("geminiModel", llmConfig.geminiModel)
                 put("openAiBaseUrl", llmConfig.openAiBaseUrl)
@@ -1517,23 +1525,6 @@ import kotlinx.serialization.json.put
         persistAiTokens()
     }
 
-    fun StudioState.updateProxyPinDomainFilter(filter: String) {
-        proxyPinDomainFilter = filter
-        persistAiConfig()
-    }
-
-    fun StudioState.updateLlmProvider(pid: LlmProviderId) {
-        llmProvider = pid
-        persistAiConfig()
-    }
-
-    fun StudioState.updateLlmConfig(cfg: LlmConfig) {
-        val secretChanged = cfg.geminiApiKey != llmConfig.geminiApiKey || cfg.openAiApiKey != llmConfig.openAiApiKey
-        llmConfig = cfg
-        persistAiConfig()
-        if (secretChanged) persistAiTokens()
-    }
-
     fun StudioState.saveCurrentDevice() {
         repo.saveDevice(bridgeUrl, "")
         persistBridgeConfig()
@@ -1565,6 +1556,7 @@ import kotlinx.serialization.json.put
 // 放在文件顶层：这些函数每条抓包记录都会调用一次，正则必须在类初始化时编译一次就够。
 // ─────────────────────────────────────────────────────────────────
 
+private val DEEP_LINK_SCHEME_FORMAT_RE = Regex("^[a-z][a-z0-9+.-]*$")
 private val SCHEME_PREFIX_RE = Regex("^[a-z][a-z0-9+.\\-]*://", RegexOption.IGNORE_CASE)
 private val DEEP_LINK_SCHEME_RE = Regex("^([a-z][a-z0-9+.\\-]{1,30})://", RegexOption.IGNORE_CASE)
 private val API_HOST_RE = Regex("^(api|gw|ajax|rest|graphql|static|img|cdn|log|monitor|collect|upload)\\.")

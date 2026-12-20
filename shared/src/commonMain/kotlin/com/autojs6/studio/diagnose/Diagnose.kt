@@ -799,8 +799,10 @@ object Diagnose {
                     val raw = b.params["compass"]?.asText().orEmpty().trim()
                     if (NodeSelectorEngine.isValidCompass(raw)) return@updateBlockById b
                     val repaired = raw.replace(compassStrayGtRe, "$1")
-                    val finalCompass = if (NodeSelectorEngine.isValidCompass(repaired)) repaired else ""
-                    b.copy(params = b.params + ("compass" to ParamValue.Text(finalCompass)))
+                    // 修不好时保留原值，不能把 compass 清空改变定位语义
+                    val finalCompass = if (NodeSelectorEngine.isValidCompass(repaired)) repaired else raw
+                    if (finalCompass == raw) b
+                    else b.copy(params = b.params + ("compass" to ParamValue.Text(finalCompass)))
                 }
             }
         }
@@ -814,7 +816,7 @@ object Diagnose {
     fun applyAllAutoFixes(project: Project, deviceInfo: DeviceInfo? = null): Pair<Project, Int> {
         var current = project
         var fixedCount = 0
-        repeat(24) {
+        repeat(200) {
             val issues = scan(current, deviceInfo)
             var nextProject: Project? = null
             for (issue in issues) {

@@ -40,6 +40,24 @@ internal fun StudioState.cancelProjectScopedWork() {
     aiLastFixErrorLog = ""
     pendingAiWorkflowPreview = null
     pendingAiWorkflowRequest = null
+    pendingAiWorkflowConfig = null
+    pendingAiWorkflowProvider = null
+    aiWorkflowSessionEntryId = null
+    cancelAiInlineWork()
+    aiDiagJob?.cancel()
+    aiDiagJob = null
+    aiDiagBusy = false
+    aiDiagIssue = null
+    aiDiagTarget = null
+    aiDiagReview = null
+    aiDiagStatus = ""
+    aiDiagAppliedCandidateId = ""
+    pendingAiDiagIssue = null
+    pendingAiDiagTarget = null
+    pendingAiDiagConfig = null
+    pendingAiDiagCloudPreview = null
+    aiDiagSessionEntryId = null
+    cancelAiTestWork()
     pendingAiAgentAction = null
     pendingAiAgentCloudConfirm = null
     aiAgentRepairLogs = emptyList()

@@ -160,7 +160,8 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
                             state.toast("已跳到对应积木，改完可切回「工作台 → 诊断」复查")
                         },
                         onQuickFix = { state.applyDiagQuickFix(issue) },
-                        onAskAi = { state.openAiAssistantForIssue(issue) }
+                        onAskAi = { state.openAiAssistantForIssue(issue) },
+                        onAiPlans = { state.openAiDiagnosisReview(issue, autoRequest = true) }
                     )
                 }
             }
@@ -261,7 +262,8 @@ internal fun DiagIssueCard(
     issue: Issue,
     onLocate: (String) -> Unit,
     onQuickFix: () -> Unit,
-    onAskAi: () -> Unit = {}
+    onAskAi: () -> Unit = {},
+    onAiPlans: () -> Unit = {}
 ) {
     val color = when (issue.level) {
         Level.ERROR -> P.err
@@ -316,20 +318,19 @@ internal fun DiagIssueCard(
             }
         }
         val fix = issue.quickFix
-        Row(
+        androidx.compose.foundation.layout.FlowRow(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (issue.blockId != null) {
                 SmallButton("定位积木 →") { onLocate(issue.blockId) }
             }
             if (fix != null) {
-                if (issue.blockId != null) Spacer(Modifier.width(8.dp))
                 SmallButton("${fix.label}", primary = true, onClick = onQuickFix)
             }
-            if (fix != null || issue.blockId != null) Spacer(Modifier.width(8.dp))
             SmallButton("AI 排查") { onAskAi() }
+            SmallButton("修复方案") { onAiPlans() }
         }
     }
 }

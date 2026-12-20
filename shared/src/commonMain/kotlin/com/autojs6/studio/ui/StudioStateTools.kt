@@ -100,6 +100,30 @@ private fun parseToolArgs(json: String): JsonObject =
 /** 运行单个工具模块：按模块记录的服务器（AutoJs6 / ProxyPin）路由调用。 */
 fun StudioState.runToolModule(m: ToolModule) {
     if (deviceToolRunning) return
+    if (m.server != "proxypin" && isRiskyDeviceTool(m.tool)) {
+        pendingToolModule = m
+        pendingToolModuleAll = false
+        return
+    }
+    executeToolModule(m)
+}
+
+/** 用户确认高危工具模块后执行。 */
+fun StudioState.confirmPendingToolModule() {
+    val m = pendingToolModule ?: return
+    val all = pendingToolModuleAll
+    pendingToolModule = null
+    pendingToolModuleAll = false
+    if (all) executeAllToolModules() else executeToolModule(m)
+}
+
+fun StudioState.cancelPendingToolModule() {
+    pendingToolModule = null
+    pendingToolModuleAll = false
+}
+
+private fun StudioState.executeToolModule(m: ToolModule) {
+    if (deviceToolRunning) return
     deviceToolRunning = true
     scope.launch {
         deviceToolResultName = m.tool
@@ -134,6 +158,18 @@ fun StudioState.runToolModule(m: ToolModule) {
 
 /** 依次运行全部工具模块（简单流程）。结果按顺序累积到 [toolFlowResult]。 */
 fun StudioState.runAllToolModules() {
+    if (toolFlowRunning) return
+    val modules = toolModules
+    if (modules.isEmpty()) { toast("还没有工具模块，先把工具+参数保存为模块"); return }
+    if (modules.any { it.server != "proxypin" && isRiskyDeviceTool(it.tool) }) {
+        pendingToolModule = modules.first { it.server != "proxypin" && isRiskyDeviceTool(it.tool) }
+        pendingToolModuleAll = true
+        return
+    }
+    executeAllToolModules()
+}
+
+private fun StudioState.executeAllToolModules() {
     if (toolFlowRunning) return
     val modules = toolModules
     if (modules.isEmpty()) { toast("还没有工具模块，先把工具+参数保存为模块"); return }

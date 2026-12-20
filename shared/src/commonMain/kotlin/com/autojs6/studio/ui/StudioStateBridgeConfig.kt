@@ -215,8 +215,10 @@ import kotlinx.serialization.json.put
 
     fun StudioState.importMcpFromFile() {
         scope.launch {
-            val picked = platform.openTextFile(listOf("json", "txt")) ?: return@launch
-            importMcpConfig(picked.second, "文件「${picked.first}」")
+            val opened = platform.openTextFileResult(listOf("json", "txt"))
+            if (opened is com.autojs6.studio.platform.OpenFileResult.Failed) { toast("打开文件失败：${opened.message}"); return@launch }
+            val picked = opened as? com.autojs6.studio.platform.OpenFileResult.Opened ?: return@launch
+            importMcpConfig(picked.content, "文件「${picked.name}」")
         }
     }
 
@@ -288,8 +290,10 @@ import kotlinx.serialization.json.put
 
     fun StudioState.importProxyPinFromFile() {
         scope.launch {
-            val picked = platform.openTextFile(listOf("json", "txt")) ?: return@launch
-            importProxyPinConfig(picked.second, "文件「${picked.first}」")
+            val opened = platform.openTextFileResult(listOf("json", "txt"))
+            if (opened is com.autojs6.studio.platform.OpenFileResult.Failed) { toast("打开文件失败：${opened.message}"); return@launch }
+            val picked = opened as? com.autojs6.studio.platform.OpenFileResult.Opened ?: return@launch
+            importProxyPinConfig(picked.content, "文件「${picked.name}」")
         }
     }
 

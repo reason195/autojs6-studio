@@ -1,6 +1,7 @@
 package com.autojs6.studio.android
 
-import com.autojs6.studio.ui.*
+import com.autojs6.studio.platform.OpenFileResult
+import com.autojs6.studio.platform.SaveFileResult
 
 import android.content.Context
 import android.net.Uri
@@ -23,8 +24,8 @@ object SafBridge {
 
     private var host: Host? = null
 
-    private var pendingOpen: ((Pair<String, String>?) -> Unit)? = null
-    private var pendingSave: ((String?) -> Unit)? = null
+    private var pendingOpen: ((OpenFileResult) -> Unit)? = null
+    private var pendingSave: ((SaveFileResult) -> Unit)? = null
 
     /** Content waiting for the user to pick a destination; written by the Activity that gets the Uri. */
     private var pendingContent: String? = null
@@ -33,45 +34,45 @@ object SafBridge {
 
     fun detach(h: Host) { if (host === h) host = null }
 
-    fun openText(mimes: Array<String>, onResult: (Pair<String, String>?) -> Unit): Boolean {
+    fun openText(mimes: Array<String>, onResult: (OpenFileResult) -> Unit): Boolean {
         val h = host ?: return false
-        pendingOpen?.invoke(null)
+        pendingOpen?.invoke(OpenFileResult.Cancelled)
         pendingOpen = onResult
         h.launchOpen(mimes)
         return true
     }
 
-    fun saveText(suggestedName: String, content: String, onResult: (String?) -> Unit): Boolean {
+    fun saveText(suggestedName: String, content: String, onResult: (SaveFileResult) -> Unit): Boolean {
         val h = host ?: return false
-        pendingSave?.invoke(null)
+        pendingSave?.invoke(SaveFileResult.Cancelled)
         pendingSave = onResult
         pendingContent = content
         h.launchSave(suggestedName)
         return true
     }
 
-    fun cancelOpen(cb: (Pair<String, String>?) -> Unit) {
+    fun cancelOpen(cb: (OpenFileResult) -> Unit) {
         if (pendingOpen === cb) pendingOpen = null
     }
 
-    fun cancelSave(cb: (String?) -> Unit) {
+    fun cancelSave(cb: (SaveFileResult) -> Unit) {
         if (pendingSave === cb) {
             pendingSave = null
             pendingContent = null
         }
     }
 
-    fun onOpenResult(result: Pair<String, String>?) {
+    fun onOpenResult(result: OpenFileResult) {
         val cb = pendingOpen
         pendingOpen = null
         cb?.invoke(result)
     }
 
-    fun onSaveResult(name: String?) {
+    fun onSaveResult(result: SaveFileResult) {
         val cb = pendingSave
         pendingSave = null
         pendingContent = null
-        cb?.invoke(name)
+        cb?.invoke(result)
     }
 
     /** Writes [content] to [uri] for the save dialog that just returned; false when it failed. */
