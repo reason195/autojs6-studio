@@ -137,6 +137,8 @@ object AiWorkflowBuilder {
 
     private val lenientJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
     private val QUOTED_PHRASE_RE = Regex("""[「『"']([^「」『』"']{1,24})[」』"']""")
+    // Used repeatedly while compiling plans; keep regex compilation out of this hot path.
+    private val UNSAFE_PROJECT_NAME_RE = Regex("""[\\/:*?"<>|\u0000-\u001F]+""")
 
     /** 把真机节点压缩成高信息密度、可直接给大模型参考的紧凑文本（已限制条数并保留 compass 路径）。 */
     fun summarizeScreenNodes(nodes: List<LayoutNode>, limit: Int = 45): String {
@@ -525,7 +527,7 @@ object AiWorkflowBuilder {
 
     private fun sanitizeProjectName(raw: String): String =
         raw.trim()
-            .replace(Regex("""[\\/:*?"<>|\u0000-\u001F]+"""), "_")
+            .replace(UNSAFE_PROJECT_NAME_RE, "_")
             .take(48)
             .ifBlank { "AI自动脚本" }
 }
