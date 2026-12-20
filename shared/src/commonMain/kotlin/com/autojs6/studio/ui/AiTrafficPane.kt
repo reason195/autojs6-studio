@@ -103,7 +103,6 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
         }
 
-        // 未配置外部模型时的友好引导条
         val needsModelKey = when (state.llmProvider) {
             LlmProviderId.GEMINI -> state.llmConfig.geminiApiKey.isBlank()
             LlmProviderId.OPENAI_COMPATIBLE -> state.llmConfig.openAiBaseUrl.isBlank() || state.llmConfig.openAiApiKey.isBlank()
@@ -296,7 +295,6 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
         }
 
-        // 紧凑摘要条 + 可折叠进阶设置（避免首屏按钮堆砌）
         val optionSummary = buildString {
             append(if (state.aiIncludeScreenContext) "读屏幕✓" else "读屏幕✗")
             append(" · ")
@@ -713,6 +711,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
             LlmProviderId.OLLAMA -> {
                 Text("Ollama（本机离线大模型）", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text)
+                AiLocalEndpointHint()
                 InlineField(
                     value = cfg.ollamaBaseUrl,
                     onValueChange = { state.updateLlmConfig(cfg.copy(ollamaBaseUrl = it)) },
@@ -736,6 +735,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
             LlmProviderId.LMSTUDIO -> {
                 Text("LM Studio（本机离线大模型）", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text)
+                AiLocalEndpointHint()
                 InlineField(
                     value = cfg.lmStudioBaseUrl,
                     onValueChange = { state.updateLlmConfig(cfg.copy(lmStudioBaseUrl = it)) },

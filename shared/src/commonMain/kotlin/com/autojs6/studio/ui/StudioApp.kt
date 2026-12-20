@@ -1196,7 +1196,8 @@ private fun CanvasColumn(
                 onShowPalette = onOpenPalette,
                 onShowGuide = { state.showGuide = true },
                 drag = if (wideLayout) state.paletteDrag else null,
-                onExtractRepeated = { state.extractCanvasRepeatedToModule(it) }
+                onExtractRepeated = { state.extractCanvasRepeatedToModule(it) },
+                onAskAiAboutBlock = { state.openAiAssistantForBlock(it) }
             )
         }
     }
