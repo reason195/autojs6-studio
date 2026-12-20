@@ -30,6 +30,7 @@ internal fun aiBlockFocusPrompt(block: com.autojs6.studio.model.Block): String {
 
 /** 将画布当前选中的积木作为焦点带入 AI 修复工作台。 */
 fun StudioState.openAiAssistantForBlock(block: com.autojs6.studio.model.Block) {
+    aiFocusedBlockId = block.id
     aiWorkflowMode = AiGenMode.FIX_CURRENT
     aiWorkflowPrompt = aiBlockFocusPrompt(block)
     aiPaneSubTab = "ai"
@@ -48,6 +49,7 @@ internal fun aiIssueFocusPrompt(issue: com.autojs6.studio.diagnose.Issue): Strin
 }
 
 fun StudioState.openAiAssistantForIssue(issue: com.autojs6.studio.diagnose.Issue) {
+    aiFocusedBlockId = null
     aiWorkflowMode = AiGenMode.FIX_CURRENT
     aiWorkflowPrompt = aiIssueFocusPrompt(issue)
     aiPaneSubTab = "ai"
@@ -65,6 +67,8 @@ fun StudioState.requestAiWorkflowGenerate(
     mode: AiGenMode = aiWorkflowMode
 ) {
     if (aiWorkflowBusy) return
+    val focusBlockId = aiFocusedBlockId
+    aiFocusedBlockId = null // one-shot: never leak a stale selected block into a later request
     val prompt = rawPrompt.trim().ifBlank {
         when (mode) {
             AiGenMode.FIX_CURRENT -> "分析当前脚本报错与真机屏幕控件，修复找不到的选择器并补全弹窗/等待护栏"
@@ -150,7 +154,10 @@ fun StudioState.requestAiWorkflowGenerate(
                 screenNodes = if (aiIncludeScreenContext) nodes else emptyList(),
                 deepLinks = if (aiIncludeTrafficContext) stepDeepLinks else emptyList(),
                 trafficEndpoints = if (aiIncludeTrafficContext) trafficEndpoints else emptyList(),
-                currentBlocksSummary = AiWorkflowBuilder.summarizeProjectBlocks(repo.current),
+                currentBlocksSummary = AiWorkflowBuilder.summarizeProjectBlocks(
+                    repo.current,
+                    focusBlockId = focusBlockId
+                ),
                 projectModulesSummary = AiWorkflowBuilder.summarizeProjectModules(repo.current),
                 diagnosticsSummary = AiWorkflowBuilder.summarizeDiagnostics(repo.current),
                 lastErrorLog = if (mode == AiGenMode.FIX_CURRENT) errLogs else "",

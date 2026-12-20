@@ -127,9 +127,9 @@ class StudioState(
         internal set
     var aiBusy by mutableStateOf(false)
         internal set
-
     // ---- 零代码大模型脚本生成与修复状态 ----
     var aiWorkflowPrompt by mutableStateOf("")
+    var aiFocusedBlockId by mutableStateOf<String?>(null)
     var aiWorkflowMode by mutableStateOf(com.autojs6.studio.ai.AiGenMode.CREATE_FULL)
     var aiIncludeScreenContext by mutableStateOf(true)
     var aiIncludeTrafficContext by mutableStateOf(true)

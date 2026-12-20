@@ -245,7 +245,9 @@ fun CanvasPanel(
                     onPick = onPick,
                     onCommit = onCommit,
                     drag = drag,
-                    onAskAiAboutBlock = onAskAiAboutBlock,
+                    // FIX_CURRENT repairs the project's root flow; hide this action in module scope
+                    // rather than pretending the AI patch can target a module body.
+                    onAskAiAboutBlock = if (scope == Scope.Root) onAskAiAboutBlock else null,
                     parentId = rootId,
                     slot = "body",
                     index = i

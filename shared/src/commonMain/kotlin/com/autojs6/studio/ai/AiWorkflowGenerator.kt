@@ -170,7 +170,7 @@ object AiWorkflowBuilder {
     }
 
     /** 把当前工程的主流程积木压缩为给大模型阅读的编号目录（保留完整关键参数，避免修复时丢失选择器/URL/模块引用）。 */
-    fun summarizeProjectBlocks(project: Project, maxLines: Int = 80): String {
+    fun summarizeProjectBlocks(project: Project, maxLines: Int = 80, focusBlockId: String? = null): String {
         val lines = mutableListOf<String>()
         var topIndex = 0
         fun walk(list: List<Block>, indent: Int) {
@@ -187,7 +187,8 @@ object AiWorkflowBuilder {
                 } else {
                     "${"  ".repeat(indent)}-"
                 }
-                lines += "$prefix ${b.type}($name): $pSummary"
+                val focusMarker = if (b.id == focusBlockId) " [AI_FOCUS id=${b.id}]" else ""
+                lines += "$prefix ${b.type}($name): $pSummary$focusMarker"
                 b.children.values.forEach { walk(it, indent + 1) }
             }
         }
