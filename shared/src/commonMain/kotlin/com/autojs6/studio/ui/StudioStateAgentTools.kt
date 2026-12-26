@@ -287,15 +287,21 @@ internal fun StudioState.restoreOfficialSampleCache() {
 private fun StudioState.persistOfficialSampleCache() {
     val at = agentTools
     if (at.deviceSamples.isEmpty()) return
-    val payload = runCatching {
-        OfficialSampleCacheCodec.encode(
-            samples = at.deviceSamples,
-            sources = at.sampleSources,
-            savedAt = nowMillis(),
-            deviceLabel = deviceInfo?.label.orEmpty()
-        )
-    }.getOrNull() ?: return
-    runCatching { platform.writeTextFile(OFFICIAL_SAMPLE_CACHE_FILE, payload) }
+    val samplesSnapshot = at.deviceSamples
+    val sourcesSnapshot = at.sampleSources
+    val savedAt = nowMillis()
+    val deviceLabel = deviceInfo?.label.orEmpty()
+    scope.launch(Dispatchers.Default) {
+        val payload = runCatching {
+            OfficialSampleCacheCodec.encode(
+                samples = samplesSnapshot,
+                sources = sourcesSnapshot,
+                savedAt = savedAt,
+                deviceLabel = deviceLabel
+            )
+        }.getOrNull() ?: return@launch
+        runCatching { platform.writeTextFile(OFFICIAL_SAMPLE_CACHE_FILE, payload) }
+    }
 }
 
 fun StudioState.selectOfficialSampleCategory(category: OfficialSampleCategory) {
@@ -378,8 +384,24 @@ fun StudioState.openOfficialSampleDetail(item: McpResourceItem) {
     if (!cached.isNullOrBlank()) {
         val title = sampleTitle(item)
         agentTools.selectedSampleSource = cached
-        agentTools.selectedSamplePreview = ScriptImporter.import(cached, title)
-        agentTools.sampleDetailStatus = "已使用缓存源码（${cached.length} 字符）"
+        agentTools.sampleDetailLoading = true
+        agentTools.sampleDetailStatus = "正在解析缓存源码并生成导入预览…"
+        agentTools.sampleDetailJob = scope.launch {
+            try {
+                val res = withContext(Dispatchers.Default) { ScriptImporter.import(cached, title) }
+                if (agentTools.selectedSample?.uri != item.uri) return@launch
+                agentTools.selectedSamplePreview = res
+                agentTools.sampleDetailStatus = "已使用缓存源码（${cached.length} 字符）"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (agentTools.selectedSample?.uri == item.uri) {
+                    agentTools.sampleDetailStatus = "预览解析失败：${e.message ?: e::class.simpleName}"
+                }
+            } finally {
+                if (agentTools.selectedSample?.uri == item.uri) agentTools.sampleDetailLoading = false
+            }
+        }
         return
     }
     applyBridgeConfig()

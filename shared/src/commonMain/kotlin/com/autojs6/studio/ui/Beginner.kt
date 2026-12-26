@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.sp
 import com.autojs6.studio.importer.OfficialSampleCategory
 import com.autojs6.studio.importer.OfficialSamplesSupport
 import com.autojs6.studio.model.Template
-import com.autojs6.studio.model.Templates
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -61,7 +60,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import com.autojs6.studio.platform.BackHandler
+import com.autojs6.studio.ui.code.JsSyntaxHighlighter
+import com.autojs6.studio.ui.code.SyntaxColors
 import com.autojs6.studio.ui.components.Badge
 import com.autojs6.studio.ui.components.BadgeKind
 import com.autojs6.studio.ui.components.Divider
@@ -96,9 +100,9 @@ fun GuideOverlay(state: StudioState) {
             tryLabel = "开始（1/5）"
         ),
         GuideStep(
-            title = "先挑一个现成模板",
+            title = "先挑一个官方示例",
             body = listOf(
-                "可从已连接的 AutoJs6 手机直接读取官方示例脚本并导入为积木。",
+                "连上 AutoJs6 手机后，可直接读取官方示例脚本并导入为积木；读取过一次后离线也能浏览。",
                 "挑一个最接近你想法的，不用从空白开始。"
             ),
             tryLabel = "浏览官方示例",
@@ -299,7 +303,11 @@ fun TemplateOverlay(state: StudioState) {
                             fontSize = 11.5.sp, color = Palette.textDim
                         )
                     }
-                    com.autojs6.studio.ui.components.ModalCloseButton(onClose = { state.closeTemplates() })
+                    com.autojs6.studio.ui.components.ModalCloseButton(
+                        onClose = {
+                            if (selected != null) state.closeOfficialSampleDetail() else state.closeTemplates()
+                        }
+                    )
                 }
                 Divider()
 
@@ -395,9 +403,9 @@ fun TemplateOverlay(state: StudioState) {
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                                                Text(cat.label, fontSize = 10.sp, color = Palette.accent)
+                                                Badge(cat.label, BadgeKind.RUN)
                                                 if (src.isNotBlank()) {
-                                                    Text("已缓存", fontSize = 10.sp, color = Palette.ok)
+                                                    Badge("已缓存", BadgeKind.OK)
                                                 }
                                             }
                                             if (sample.description.isNotBlank()) {
@@ -446,10 +454,20 @@ private fun OfficialSampleDetailPane(state: StudioState, connected: Boolean) {
     val source = at.selectedSampleSource
     val preview = at.selectedSamplePreview
     val category = OfficialSamplesSupport.classify(sample, source)
-    val numberedSource = remember(source) {
-        if (source.isBlank()) "" else source.lines().mapIndexed { i, line ->
-            (i + 1).toString().padStart(4) + "  " + line
-        }.joinToString("\n")
+    val syntaxColors = if (Palette.isDark) SyntaxColors.Dark else SyntaxColors.Light
+    val highlightedSource = remember(source, syntaxColors) {
+        if (source.isBlank()) buildAnnotatedString {} else buildAnnotatedString {
+            var inBlockComment = false
+            val lines = source.lines()
+            lines.forEachIndexed { idx, line ->
+                val num = (idx + 1).toString().padStart(4) + "  "
+                withStyle(SpanStyle(color = Palette.textDim)) { append(num) }
+                val (annotated, nextBlock) = JsSyntaxHighlighter.highlight(line, syntaxColors, inBlockComment)
+                append(annotated)
+                inBlockComment = nextBlock
+                if (idx < lines.lastIndex) append('\n')
+            }
+        }
     }
     val running = at.sampleRunningUri == sample.uri
 
@@ -513,61 +531,19 @@ private fun OfficialSampleDetailPane(state: StudioState, connected: Boolean) {
         } else if (source.isBlank()) {
             EmptyHint(at.sampleDetailStatus.ifBlank { "暂无源码预览，请先连接手机读取该示例。" })
         } else {
-            androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
+            androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f).fillMaxWidth()) {
                 Text(
-                    numberedSource,
+                    highlightedSource,
                     fontSize = 10.5.sp,
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     color = Palette.text,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .fillMaxSize()
                         .clip(RoundedCornerShape(8.dp))
                         .background(Palette.codeBg)
                         .verticalScroll(rememberScrollState())
                         .padding(10.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TemplateCard(
-    template: Template,
-    onPick: () -> Unit,
-    onEditInStepper: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = Palette.card,
-        border = BorderStroke(1.dp, Palette.borderSoft),
-        shadowElevation = 1.dp
-    ) {
-        Column(
-            Modifier.fillMaxWidth().clickable(onClick = onPick).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                template.title,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Palette.text,
-                maxLines = 2,
-                lineHeight = 19.sp,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(template.summary, fontSize = 12.sp, color = Palette.textDim, lineHeight = 18.sp)
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Spacer(Modifier.weight(1f))
-                SmallButton("进分步编辑") { onEditInStepper() }
-                SmallButton("载入画布", primary = true) { onPick() }
             }
         }
     }
@@ -610,7 +586,7 @@ fun QuickStart(state: StudioState) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "套用现成模板、真机分步引导、或自由拼接，选一种方式立即开始。",
+                    "导入官方示例、真机分步引导、或自由拼接，选一种方式立即开始。",
                     fontSize = subSize,
                     color = Palette.textDim,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -635,9 +611,9 @@ fun QuickStart(state: StudioState) {
                 ) {
                     QuickStartCard(
                         icon = Icons.AutoMirrored.Filled.List,
-                        title = "从现成模板开始",
+                        title = "从官方示例开始",
                         tag = "最快上手",
-                        hint = "内置多个现成护栏脚本骨架，载入后按真机页面微调文字即可运行。",
+                        hint = "从已连接的 AutoJs6 手机读取官方示例（支持离线缓存），一键转为积木并可按需微调。",
                         actionLabel = "浏览官方示例",
                         // 唯一主焦点：已连真机时推荐分步搭建，否则推荐模板
                         primary = !connected,

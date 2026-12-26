@@ -32,6 +32,8 @@ data class OfficialSampleCache(
 
 object OfficialSamplesSupport {
 
+    private val GOAL_TOKEN_RE = Regex("[A-Za-z0-9_]{2,}|[\\u4e00-\\u9fff]{2,}")
+
     private val ADVANCED_KEYWORDS = listOf(
         "thread", "threads.", "worker", "timer", "setinterval", "settimeout", "async", "await",
         "promise", "event", "observe", "keyevent", "sensor", "storages"
@@ -91,7 +93,7 @@ object OfficialSamplesSupport {
     ): String {
         val withSource = samples.filter { !sources[it.uri].isNullOrBlank() }
         if (withSource.isEmpty()) return ""
-        val tokens = Regex("[A-Za-z0-9_]{2,}|[\\u4e00-\\u9fff]{2,}")
+        val tokens = GOAL_TOKEN_RE
             .findAll(goal.lowercase())
             .map { it.value }
             .distinct()
@@ -142,8 +144,8 @@ object OfficialSamplesSupport {
 
 object OfficialSampleCacheCodec {
 
-    private const val MAX_SOURCE_BYTES = 96 * 1024
-    private const val MAX_TOTAL_BYTES = 2 * 1024 * 1024
+    private const val MAX_SOURCE_CHARS = 96 * 1024
+    private const val MAX_TOTAL_CHARS = 2 * 1024 * 1024
 
     fun encode(
         samples: List<McpResourceItem>,
@@ -151,12 +153,12 @@ object OfficialSampleCacheCodec {
         savedAt: Long,
         deviceLabel: String = ""
     ): String {
-        var budget = MAX_TOTAL_BYTES
+        var budget = MAX_TOTAL_CHARS
         val sourceObj = buildJsonObject {
             samples.forEach { item ->
                 val src = sources[item.uri] ?: return@forEach
                 if (src.isBlank() || budget <= 0) return@forEach
-                val clipped = if (src.length > MAX_SOURCE_BYTES) src.take(MAX_SOURCE_BYTES) else src
+                val clipped = if (src.length > MAX_SOURCE_CHARS) src.take(MAX_SOURCE_CHARS) else src
                 budget -= clipped.length
                 put(item.uri, JsonPrimitive(clipped))
             }
@@ -185,18 +187,20 @@ object OfficialSampleCacheCodec {
         return runCatching {
             val root = Json.parseToJsonElement(raw).jsonObject
             val samples = root["samples"]?.jsonArray?.mapNotNull { el ->
-                val o = el.jsonObject
-                val uri = o["uri"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                McpResourceItem(
-                    uri = uri,
-                    name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    description = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    mimeType = o["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                )
+                runCatching {
+                    val o = el.jsonObject
+                    val uri = o["uri"]?.jsonPrimitive?.contentOrNull ?: return@runCatching null
+                    McpResourceItem(
+                        uri = uri,
+                        name = o["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        description = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        mimeType = o["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    )
+                }.getOrNull()
             }.orEmpty()
             val sources = buildMap {
                 root["sources"]?.jsonObject?.forEach { (k, v) ->
-                    val text = v.jsonPrimitive.contentOrNull
+                    val text = runCatching { v.jsonPrimitive.contentOrNull }.getOrNull()
                     if (text != null) put(k, text)
                 }
             }

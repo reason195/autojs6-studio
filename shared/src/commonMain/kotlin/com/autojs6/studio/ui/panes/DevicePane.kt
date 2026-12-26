@@ -95,7 +95,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
     val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
 
     // 进入任一子页先自动探活：连上了就直接展示内容，不再让用户先看一条「未连接」横幅。
-    // 顶栏左上角已经常驻连接状态，这里只负责「进来就能用」。
+    // 底栏已经常驻连接灯状态，这里只负责「进来就能用」。
     LaunchedEffect(tab) {
         if (tab != "connect" && !connected) state.connectDevice()
     }
@@ -104,7 +104,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
     val scrollState = rememberScrollState()
     Column(
         modifier
-            .then(if (tab == "guide") Modifier else Modifier.verticalScroll(scrollState))
+            .verticalScroll(scrollState)
             .padding(10.dp)
     ) {
         SectionTabs(
@@ -117,7 +117,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(10.dp))
 
-        // 自动探活失败才提示，且只占一行；连接状态本身由顶栏负责，这里不重复占地方。
+        // 自动探活失败才提示，且只占一行；连接状态本身由底栏连接灯负责，这里不重复占地方。
         if (tab != "connect" && !connected && state.deviceStatusLevel == "err") {
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 8.dp),

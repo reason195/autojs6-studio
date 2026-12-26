@@ -1,0 +1,376 @@
+package com.autojs6.studio.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import com.autojs6.studio.ai.LlmConfig
+import com.autojs6.studio.ai.LlmProviderId
+import com.autojs6.studio.bridge.BridgeException
+import com.autojs6.studio.bridge.CallMcpGatewayOptions
+import com.autojs6.studio.bridge.McpClient
+import com.autojs6.studio.bridge.McpServerId
+import com.autojs6.studio.bridge.ProxyPinFlow
+import com.autojs6.studio.config.StudioAppIds
+import com.autojs6.studio.model.ParamValue
+import com.autojs6.studio.model.Block
+import com.autojs6.studio.model.newBlock
+import com.autojs6.studio.model.Ids
+import com.autojs6.studio.runtime.appendCapped
+import com.autojs6.studio.step.StepEntry
+import com.autojs6.studio.step.TemplateStep
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+
+    // ---- 工作台增强：选 App 启动 / AI 深链 / OCR / layouts ----
+
+    /** 从已安装应用里挑一个启动；只要已有步骤就先确认（重复选同一个 App 也会清空步骤）。 */
+    /**
+     * Device failures need different actions: a pairing prompt is waiting on the phone, a timeout
+     * means the MCP server is starved, a network error means the address/port is wrong.
+     */
+    fun StudioState.describeBridgeFailure(e: Throwable): String {
+        val code = (e as? BridgeException)?.code
+        val msg = e.message ?: e.toString()
+        val hint = when (code) {
+            "PAIRING_REQUIRED" -> "现在去手机上点「允许」完成配对，然后重新点「连接并读取设备」。"
+            "TIMEOUT" -> "手机端口在听但不应答：先确认 AutoJs6「插件 → MCP Server」开关已打开、「设置 → 允许局域网连接」也已打开；若都正常，多半是录制脚本或无障碍查询占住了 AutoJs6 主线程。在手机上停止脚本、重启 MCP Server 后重连。"
+            "NETWORK" -> "连不上地址：确认手机与电脑同一 Wi-Fi、IP 未变、MCP Server 在前台且已加入后台白名单。"
+            "RATE_LIMITED" -> "截屏限流：等一会儿再试。"
+            "INVALID_ARGUMENTS" -> "参数被设备拒绝：见下面的原始信息（如 files_read 的 encoding 只接受 utf-8 / base64，注意是 utf-8 不是 utf8）。"
+            "BAD_ENDPOINT" -> "地址不是 MCP 端点：检查是否少了 /mcp，或桥接未启动。"
+            "HOST_ERROR" -> "AutoJs6 工作目录不存在：在手机内部存储根目录新建「脚本」文件夹。"
+            "UNAUTHORIZED" -> "令牌不对。手机 → AutoJs6 → 插件 → MCP Server → 设置，复制当前令牌填进来（重新配对后令牌会变）。"
+            "EMPTY_BODY", "EMPTY_RESPONSE" -> "手机没返回内容：确认 MCP 插件已启用（开关是打开的）、「允许局域网连接」已打开，然后重新点连接。"
+            else -> null
+        }
+        return if (hint != null) "连接失败：$msg\n→ $hint" else "连接失败：$msg"
+    }
+
+    internal fun StudioState.appendDevice(level: String, msg: String) {
+        deviceLog = deviceLog.appendCapped(level, msg)
+    }
+
+    fun StudioState.updateBridgeUrl(url: String) {
+        val prevAuthority = urlAuthority(bridgeUrl)
+        val nextAuthority = urlAuthority(url)
+        val prevToken = bridgeToken
+        bridgeUrl = url
+        repo.updateBridgeUrl(url)
+        bridge.setUrl(url)
+        val savedForNew = bridge.authMap()[normUrl(url)]?.removePrefix("Bearer ").orEmpty()
+        when {
+            savedForNew.isNotEmpty() -> bridgeToken = savedForNew
+            prevToken.isBlank() -> bridgeToken = ""
+            prevAuthority.isNotEmpty() && prevAuthority == nextAuthority -> {
+                // 只改路径/查询参数：同一主机内保留令牌，避免每改一个字符就清空
+                bridgeToken = prevToken
+                runCatching {
+                    bridge.setAuthFor(url, prevToken)
+                    persistTokens()
+                }
+            }
+            else -> {
+                // 主机/端口变了：绝不把旧令牌带到新地址；切回原地址时仍可从 authMap 取回
+                bridgeToken = ""
+                runCatching { bridge.setAuthFor(url, "") }
+                toast("地址已变更，已清除旧主机令牌；请确认新地址后重新填写")
+            }
+        }
+        persistBridgeConfig()
+    }
+
+    fun StudioState.updateBridgeToken(token: String) {
+        bridgeToken = token
+        try {
+            bridge.setAuthFor(bridgeUrl, token)
+            persistTokens()
+        } catch (e: BridgeException) {
+            toast(e.message ?: "MCP 令牌无效")
+        }
+    }
+
+    fun StudioState.changeRememberToken(v: Boolean) {
+        rememberToken = v
+        platform.writeTextFile(rememberMarkerPath(), if (v) "1" else "0")
+        if (v) {
+            // 合并磁盘已有令牌与当前内存令牌（当前内存优先），绝不清空用户刚输入的令牌
+            val merged = readRememberedTokensMap().toMutableMap()
+            merged.putAll(bridge.authMap())
+            if (bridgeToken.isNotBlank() && bridgeUrl.isNotBlank()) {
+                runCatching { McpClient.buildAuthorizationHeader(bridgeToken) }.getOrNull()?.let { hdr ->
+                    merged[normUrl(bridgeUrl)] = hdr
+                }
+            }
+            bridge.setAuthMap(merged)
+            persistTokens()
+            persistAiTokens()
+        } else {
+            // 关闭记住开关只清空磁盘凭据文件，保留当前会话内存中的输入
+            platform.writeTextFile(tokenPath(), "{}")
+            platform.writeTextFile(StudioState.AI_TOKENS_PATH, "{}")
+        }
+    }
+
+    internal fun StudioState.rememberMarkerPath() = "a6studio.remember.v1"
+    internal fun StudioState.tokenPath() = "a6studio.tokens.v1"
+
+    internal fun StudioState.readRememberedTokensMap(): Map<String, String> {
+        val raw = platform.readTextFile(tokenPath()) ?: return emptyMap()
+        return runCatching {
+            Json.parseToJsonElement(raw).let { el ->
+                (el as? JsonObject)
+                    ?.entries
+                    ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { normUrl(k) to it } }
+                    ?.toMap()
+                    .orEmpty()
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    internal fun StudioState.loadRememberedTokens() {
+        bridge.setAuthMap(readRememberedTokensMap())
+    }
+
+    internal fun StudioState.persistTokens() {
+        if (!rememberToken) {
+            platform.writeTextFile(tokenPath(), "{}")
+            return
+        }
+        val obj = buildJsonObject { bridge.authMap().forEach { (k, v) -> put(k, v) } }
+        platform.writeTextFile(tokenPath(), obj.toString())
+    }
+
+    internal fun StudioState.readSavedBridgeConfig(): Pair<String, List<Pair<String, String>>>? {
+        val raw = platform.readTextFile(StudioState.BRIDGE_CONFIG_PATH) ?: return null
+        return runCatching {
+            val obj = Json.parseToJsonElement(raw) as? JsonObject ?: return null
+            val url = (obj["url"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val devices = (obj["devices"] as? JsonArray)?.mapNotNull { el ->
+                val d = el as? JsonObject ?: return@mapNotNull null
+                val u = (d["url"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                val n = (d["name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (u.isEmpty()) null else u to n
+            }.orEmpty()
+            url to devices
+        }.getOrNull()
+    }
+
+    internal fun StudioState.persistBridgeConfig() {
+        val obj = buildJsonObject {
+            put("version", 1)
+            put("url", bridgeUrl)
+            put("devices", buildJsonArray {
+                repo.current.bridge.devices.forEach { d ->
+                    add(buildJsonObject {
+                        put("url", d.url)
+                        put("name", d.name)
+                    })
+                }
+            })
+        }
+        platform.writeTextFile(StudioState.BRIDGE_CONFIG_PATH, obj.toString())
+    }
+
+    internal fun StudioState.loadAiConfig() {
+        var legacyProxyToken = ""
+        var legacyGeminiKey = ""
+        var legacyOpenAiKey = ""
+        var migratedLegacySecrets = false
+
+        platform.readTextFile(StudioState.AI_CONFIG_PATH)?.let { raw ->
+            runCatching {
+                val obj = Json.parseToJsonElement(raw) as? JsonObject ?: return@runCatching
+                (obj["proxyPinUrl"] as? JsonPrimitive)?.contentOrNull?.let { if (it.isNotBlank()) proxyPinUrl = it }
+                (obj["proxyPinDomainFilter"] as? JsonPrimitive)?.contentOrNull?.let { proxyPinDomainFilter = it }
+                (obj["llmProvider"] as? JsonPrimitive)?.contentOrNull?.let { pid ->
+                    LlmProviderId.entries.firstOrNull { it.id == pid || it.name == pid }?.let { llmProvider = it }
+                }
+                (obj["proxyPinToken"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                    legacyProxyToken = it
+                    migratedLegacySecrets = true
+                }
+                val lc = obj["llmConfig"] as? JsonObject
+                if (lc != null) {
+                    fun s(k: String, fallback: String): String =
+                        (lc[k] as? JsonPrimitive)?.contentOrNull ?: fallback
+                    (lc["geminiApiKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                        legacyGeminiKey = it
+                        migratedLegacySecrets = true
+                    }
+                    (lc["openAiApiKey"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                        legacyOpenAiKey = it
+                        migratedLegacySecrets = true
+                    }
+                    llmConfig = llmConfig.copy(
+                        geminiModel = s("geminiModel", llmConfig.geminiModel),
+                        openAiBaseUrl = s("openAiBaseUrl", llmConfig.openAiBaseUrl),
+                        openAiModel = s("openAiModel", llmConfig.openAiModel),
+                        ollamaBaseUrl = s("ollamaBaseUrl", llmConfig.ollamaBaseUrl),
+                        ollamaModel = s("ollamaModel", llmConfig.ollamaModel),
+                        lmStudioBaseUrl = s("lmStudioBaseUrl", llmConfig.lmStudioBaseUrl),
+                        lmStudioModel = s("lmStudioModel", llmConfig.lmStudioModel),
+                        allowLocalInference = (lc["allowLocalInference"] as? JsonPrimitive)?.booleanOrNull
+                            ?: llmConfig.allowLocalInference
+                    )
+                }
+            }
+        }
+
+        if (rememberToken) {
+            var tokenFromFile = ""
+            var geminiFromFile = ""
+            var openAiFromFile = ""
+            platform.readTextFile(StudioState.AI_TOKENS_PATH)?.let { raw ->
+                runCatching {
+                    val obj = Json.parseToJsonElement(raw) as? JsonObject ?: return@runCatching
+                    tokenFromFile = (obj["proxyPinToken"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    geminiFromFile = (obj["geminiApiKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    openAiFromFile = (obj["openAiApiKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                }
+            }
+            proxyPinToken = tokenFromFile.ifEmpty { legacyProxyToken }
+            llmConfig = llmConfig.copy(
+                geminiApiKey = geminiFromFile.ifEmpty { legacyGeminiKey },
+                openAiApiKey = openAiFromFile.ifEmpty { legacyOpenAiKey }
+            )
+            if (migratedLegacySecrets) {
+                persistAiTokens()
+                persistAiConfig()
+            }
+        } else if (migratedLegacySecrets) {
+            // 关闭记住令牌时，也顺手清理旧版配置文件中的明文凭据
+            persistAiConfig()
+        }
+
+        // 预置设备/导入配置的令牌按 URL 存在 authMap；AI 令牌文件为空时用同一 URL 的令牌兜底，
+        // 避免第二次启动只剩地址、没有 Bearer 而 401。
+        if (proxyPinToken.isBlank()) proxyPinToken = proxyPinTokenFor(proxyPinUrl)
+
+        if (proxyPinUrl.isNotBlank()) {
+            runCatching { proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true) }
+        }
+    }
+
+    internal fun StudioState.persistAiConfig() {
+        val obj = buildJsonObject {
+            put("version", 1)
+            put("proxyPinUrl", proxyPinUrl)
+            put("proxyPinDomainFilter", proxyPinDomainFilter)
+            put("llmProvider", llmProvider.id)
+            put("llmConfig", buildJsonObject {
+                put("geminiModel", llmConfig.geminiModel)
+                put("openAiBaseUrl", llmConfig.openAiBaseUrl)
+                put("openAiModel", llmConfig.openAiModel)
+                put("ollamaBaseUrl", llmConfig.ollamaBaseUrl)
+                put("ollamaModel", llmConfig.ollamaModel)
+                put("lmStudioBaseUrl", llmConfig.lmStudioBaseUrl)
+                put("lmStudioModel", llmConfig.lmStudioModel)
+                put("allowLocalInference", llmConfig.allowLocalInference)
+            })
+        }
+        platform.writeTextFile(StudioState.AI_CONFIG_PATH, obj.toString())
+    }
+
+    internal fun StudioState.persistAiTokens() {
+        if (!rememberToken) {
+            platform.writeTextFile(StudioState.AI_TOKENS_PATH, "{}")
+            return
+        }
+        val obj = buildJsonObject {
+            if (proxyPinToken.isNotEmpty()) put("proxyPinToken", proxyPinToken)
+            if (llmConfig.geminiApiKey.isNotEmpty()) put("geminiApiKey", llmConfig.geminiApiKey)
+            if (llmConfig.openAiApiKey.isNotEmpty()) put("openAiApiKey", llmConfig.openAiApiKey)
+        }
+        platform.writeTextFile(StudioState.AI_TOKENS_PATH, obj.toString())
+    }
+
+    fun StudioState.updateProxyPinUrl(url: String) {
+        val prevAuthority = urlAuthority(proxyPinUrl)
+        val nextAuthority = urlAuthority(url)
+        val hadToken = proxyPinToken.isNotBlank()
+        proxyPinUrl = url
+        val saved = proxyPinTokenFor(url)
+        when {
+            saved.isNotEmpty() -> proxyPinToken = saved
+            prevAuthority.isEmpty() || prevAuthority != nextAuthority -> {
+                // 换主机/端口时不能把上一台设备的 Bearer 带过去
+                proxyPinToken = ""
+                if (hadToken) toast("ProxyPin 地址已变更，已清除旧设备令牌")
+            }
+            // 同一主机只改路径：保留当前令牌
+        }
+        persistAiConfig()
+        persistAiTokens()
+    }
+
+    fun StudioState.updateProxyPinToken(token: String) {
+        proxyPinToken = token
+        if (proxyPinUrl.isNotBlank()) {
+            runCatching {
+                bridge.setAuthFor(proxyPinUrl, token)
+                persistTokens()
+            }
+        }
+        persistAiTokens()
+    }
+
+    fun StudioState.updateProxyPinDomainFilter(filter: String) {
+        proxyPinDomainFilter = filter
+        persistAiConfig()
+    }
+
+    fun StudioState.updateLlmProvider(pid: LlmProviderId) {
+        llmProvider = pid
+        persistAiConfig()
+    }
+
+    fun StudioState.updateLlmConfig(cfg: LlmConfig) {
+        val secretChanged = cfg.geminiApiKey != llmConfig.geminiApiKey || cfg.openAiApiKey != llmConfig.openAiApiKey
+        llmConfig = cfg
+        persistAiConfig()
+        if (secretChanged) persistAiTokens()
+    }
+
+    fun StudioState.saveCurrentDevice() {
+        repo.saveDevice(bridgeUrl, "")
+        persistBridgeConfig()
+        toast("已保存设备")
+    }
+
+    /** 删除一条已保存的设备；若删的是当前地址，切回第一台/默认地址。 */
+    fun StudioState.deleteSavedDevice(url: String) {
+        if (url.isBlank()) return
+        repo.removeDevice(url)
+        // 被删设备的令牌也要一并抹掉；若 ProxyPin 仍引用同一 URL，则保留共用认证表中的令牌。
+        val sharedWithProxyPin = repo.current.bridge.proxyPinDevices.any { normUrl(it.url) == normUrl(url) }
+        if (!sharedWithProxyPin) {
+            bridge.setAuthFor(url, "")
+        }
+        if (normUrl(url) == normUrl(bridgeUrl)) {
+            val next = repo.current.bridge.devices.firstOrNull()?.url
+            bridgeUrl = next?.takeIf { it.isNotBlank() } ?: com.autojs6.studio.config.AppConfig.defaultUrl
+            bridge.setUrl(bridgeUrl)
+            repo.updateBridgeUrl(bridgeUrl)
+            bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
+        }
+        // 切换完地址后再持久化：先存会把已被删除的地址写回配置文件，重启后又“复活”。
+        persistBridgeConfig()
+        persistTokens()
+        toast("已删除设备（不可撤销，可从 AutoJs6 插件页重新复制配置）")
+    }
+
+// ─────────────────────────────────────────────────────────────────
+// 抓包 URL 判型常量（见 StudioState.isPageLikeUrl / isCustomDeepLinkScheme）。
+// 放在文件顶层：这些函数每条抓包记录都会调用一次，正则必须在类初始化时编译一次就够。
+// ─────────────────────────────────────────────────────────────────
