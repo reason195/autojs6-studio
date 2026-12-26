@@ -4,8 +4,22 @@ on:
   push:
     branches: [master]
     tags: ['v*']
+    # 只改文档的提交不跑构建（省掉 Windows + Linux + 两个模拟器）。
+    # GitHub 对 tag 的推送不评估路径过滤，所以发版流程不受影响。
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'legacy-web/**'
+      - 'review/**'
+      - '.screenshots/**'
   pull_request:
     branches: [master]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'legacy-web/**'
+      - 'review/**'
+      - '.screenshots/**'
   workflow_dispatch:
 
 jobs:
@@ -63,16 +77,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.4
 
-      # legacy-web 的回归测试：选择器单测 + 本轮修复（模块名冲突、导入校验、录制竞态）。
-      - name: Legacy web tests (picker)
-        run: node legacy-web/tests/picker-unit.mjs
-
-      - name: Legacy web tests (regression)
-        run: node legacy-web/tests/legacy-regression.mjs
-
-      - name: Legacy web tests (electron smoke)
-        run: node legacy-web/tests/electron-smoke.mjs
-
+      # legacy-web 已归档，它的三个 Node 测试不再在 CI 里跑（需要时手动执行）。
       - name: Unit tests
         run: ./gradlew :shared:jvmTest --console=plain
 
@@ -222,15 +227,6 @@ jobs:
           echo "Android SDK: $sdk"
 
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.4
-
-      - name: Legacy web tests (picker)
-        run: node legacy-web/tests/picker-unit.mjs
-
-      - name: Legacy web tests (regression)
-        run: node legacy-web/tests/legacy-regression.mjs
-
-      - name: Legacy web tests (electron smoke)
-        run: node legacy-web/tests/electron-smoke.mjs
 
       # 仓库自检：不需要 JDK，几秒跑完。挡住的是"慢性变脏"——颜色写死、单文件无上限增长、
       # 注释占位符、README 与代码对不上的测试数、函数体里现编正则。
