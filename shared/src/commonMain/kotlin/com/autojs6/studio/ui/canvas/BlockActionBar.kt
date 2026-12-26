@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -57,7 +58,8 @@ internal fun BlockActionBar(
     onCommit: () -> Unit,
     isBreakpoint: Boolean = false,
     onToggleBreakpoint: ((String) -> Unit)? = null,
-    onRunBlock: ((String, RunBlockAction) -> Unit)? = null
+    onRunBlock: ((String, RunBlockAction) -> Unit)? = null,
+    onAskAiAboutBlock: ((Block) -> Unit)? = null
 ) {
     var runMenu by remember(block.id) { mutableStateOf(false) }
     Row(
@@ -91,6 +93,9 @@ internal fun BlockActionBar(
                     }
                 }
             }
+        }
+        if (onAskAiAboutBlock != null) {
+            ActionPill(Icons.Filled.Search, "AI建议") { onAskAiAboutBlock(block) }
         }
         ActionPill(Icons.Filled.Delete, "删除", danger = true) { repo.removeBlock(block.id); onCommit() }
     }

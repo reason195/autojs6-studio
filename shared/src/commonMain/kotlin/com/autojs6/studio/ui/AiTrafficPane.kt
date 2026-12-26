@@ -104,7 +104,6 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
         }
 
-        // 未配置外部模型时的友好引导条
         val needsModelKey = when (state.llmProvider) {
             LlmProviderId.GEMINI -> state.llmConfig.geminiApiKey.isBlank()
             LlmProviderId.OPENAI_COMPATIBLE -> state.llmConfig.openAiBaseUrl.isBlank() || state.llmConfig.openAiApiKey.isBlank()
@@ -297,7 +296,6 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
         }
 
-        // 紧凑摘要条 + 可折叠进阶设置（避免首屏按钮堆砌）
         val optionSummary = buildString {
             append(if (state.aiIncludeScreenContext) "读屏幕✓" else "读屏幕✗")
             append(" · ")
@@ -533,6 +531,11 @@ private fun AiWorkflowSubPane(state: StudioState) {
         }
     }
 
+    // P2/P3/P4：诊断多方案修复、AI 测试工程师、会话与来源追踪
+    AiDiagnosisPlansCard(state)
+    AiTestEngineerCard(state)
+    AiSessionLogCard(state)
+
     // 2. AI 生成结果（纯人话步骤卡片，零代码即可审阅与一键应用）
     val plan = state.aiWorkflowPlan
     if (plan == null && !state.aiWorkflowBusy && !state.aiAgentRunning) {
@@ -714,6 +717,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
             LlmProviderId.OLLAMA -> {
                 Text("Ollama（本机离线大模型）", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text)
+                AiLocalEndpointHint()
                 InlineField(
                     value = cfg.ollamaBaseUrl,
                     onValueChange = { state.updateLlmConfig(cfg.copy(ollamaBaseUrl = it)) },
@@ -737,6 +741,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             }
             LlmProviderId.LMSTUDIO -> {
                 Text("LM Studio（本机离线大模型）", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.text)
+                AiLocalEndpointHint()
                 InlineField(
                     value = cfg.lmStudioBaseUrl,
                     onValueChange = { state.updateLlmConfig(cfg.copy(lmStudioBaseUrl = it)) },
@@ -808,16 +813,6 @@ internal fun formatAiStepSummary(step: AiStepSpec): String {
         if (parts.size >= 3) break
     }
     return parts.joinToString(" · ")
-}
-
-private fun truncateWithEllipsis(text: String, maxLen: Int): String =
-    if (text.length <= maxLen) text else text.take((maxLen - 1).coerceAtLeast(1)) + "…"
-
-private fun formatDurationMsHuman(raw: String): String {
-    val ms = raw.toLongOrNull() ?: return "等待 ${raw}ms"
-    if (ms < 1000L) return "等待 ${ms}ms"
-    val tenths = (ms + 50L) / 100L
-    return if (tenths % 10L == 0L) "等待 ${tenths / 10L}秒" else "等待 ${tenths / 10L}.${tenths % 10L}秒"
 }
 
 @Composable

@@ -103,7 +103,7 @@ data class PendingRiskyToolModule(val modules: List<ToolModule>, val single: Boo
 /** 运行单个工具模块：高危工具先进入确认队列，确认后再执行。 */
 fun StudioState.runToolModule(m: ToolModule) {
     if (deviceToolRunning) return
-    if (isRiskyDeviceTool(m.tool)) {
+    if (m.server != "proxypin" && isRiskyDeviceTool(m.tool)) {
         pendingRiskyToolModule = PendingRiskyToolModule(listOf(m), single = true)
         return
     }
@@ -159,7 +159,7 @@ fun StudioState.runAllToolModules() {
     if (toolFlowRunning) return
     val modules = toolModules
     if (modules.isEmpty()) { toast("还没有工具模块，先把工具+参数保存为模块"); return }
-    if (modules.any { isRiskyDeviceTool(it.tool) }) {
+    if (modules.any { it.server != "proxypin" && isRiskyDeviceTool(it.tool) }) {
         pendingRiskyToolModule = PendingRiskyToolModule(modules, single = false)
         return
     }

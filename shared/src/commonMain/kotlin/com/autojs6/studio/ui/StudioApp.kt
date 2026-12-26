@@ -1219,6 +1219,8 @@ private fun CanvasColumn(
             )
             // 「分步编辑」「+ 模块」收进 ⋯ 菜单：画布头部只留"我现在在哪个作用域"和撤销/重做。
         }
+        // P1：选中积木后的编辑器内联副驾（解释 / 改写 / 补护栏 / 注释 → 受限补丁预览 → 确认应用）
+        AiInlineCopilotBar(state, Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             CanvasPanel(
                 navigation = state.canvasNavigation,
@@ -1245,7 +1247,8 @@ private fun CanvasColumn(
                     }
                 },
                 multiSelected = if (state.multiEdit) state.repo.multiSelectedIds else emptySet(),
-                onToggleMulti = if (state.multiEdit) ({ id: String -> state.batchToggleSelect(id) }) else null
+                onToggleMulti = if (state.multiEdit) ({ id: String -> state.batchToggleSelect(id) }) else null,
+                onAskAiAboutBlock = { state.openAiAssistantForBlock(it) }
             )
             if (state.multiEdit) {
                 com.autojs6.studio.ui.canvas.BatchBar(

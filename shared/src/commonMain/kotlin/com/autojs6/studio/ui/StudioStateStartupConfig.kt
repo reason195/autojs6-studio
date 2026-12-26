@@ -53,6 +53,7 @@ internal fun StudioState.restoreStartupBridgeAndProxyConfig(
         }.getOrNull()
     }?.isNotBlank() == true
     loadAiConfig()
+    loadAiSessionLog()
 
     // 预置地址进入对应下拉：端口 9127 为 ProxyPin，其余归入 AutoJs6。
     presetMap.keys.forEach { u ->

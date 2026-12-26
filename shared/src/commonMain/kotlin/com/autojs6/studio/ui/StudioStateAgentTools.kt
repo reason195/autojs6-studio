@@ -497,6 +497,7 @@ fun StudioState.importDeviceSample(item: McpResourceItem, runAfterImport: Boolea
             val title = sampleTitle(item)
             val res = withContext(Dispatchers.Default) { ScriptImporter.import(text, title) }
             if (cached.isNullOrBlank() && normUrl(bridgeUrl) != targetNorm) return@launch
+            clearAiProjectDrafts()
             repo.snapshot("从真机导入示例")
             repo.setProjectDirect(res.project)
             agentTools.deviceSamplesStatus = "✓ 已导入「$title」（${res.mappedCount} 个积木 / ${res.moduleCount} 个模块 / ${res.rawCount} 段保留 JS）"

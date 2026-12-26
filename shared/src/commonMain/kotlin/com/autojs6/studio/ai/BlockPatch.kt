@@ -156,7 +156,20 @@ object BlockPatch {
         for (op in ops) {
             when (op) {
                 is BlockPatchOp.AddBlock -> {
-                    validateBlockRecursive(op.block, errs)
+                    // 保留旧 kitBoot 时允许原样携带既有 policyJson；但任何新的 policyJson 仍禁止。
+                    val existingPolicies = flattenAllProjectBlocks(before)
+                        .filter { it.type == "kitBoot" }
+                        .map { it.params["policyJson"]?.asText().orEmpty() }
+                        .toSet()
+                    for (nb in flattenBlocks(listOf(op.block))) {
+                        if (nb.type == "kitBoot") {
+                            val policy = nb.params["policyJson"]?.asText().orEmpty()
+                            if (policy.isNotBlank() && policy !in existingPolicies) {
+                                errs += "拒绝：新增 kitBoot 不能携带新的 policyJson（护栏策略只能经导入设置）"
+                            }
+                        }
+                    }
+                    validateBlockRecursive(stripKitPolicy(op.block), errs)
                     for (nb in flattenBlocks(listOf(op.block))) {
                         if (nb.id.isBlank()) {
                             errs += "拒绝：新增积木缺少非空 id (${nb.type})"
@@ -213,7 +226,13 @@ object BlockPatch {
                 else -> {
                     // 既有积木：只校验值发生变化或新出现的参数
                     b.params.forEach { (k, v) ->
-                        if (old.params[k] != v) validateSingleParam(b.type, k, v, errs)
+                        if (old.params[k] != v) {
+                            if (b.type == "kitBoot" && k == "policyJson") {
+                                errs += "拒绝：补丁通道禁止修改 kitBoot.policyJson（护栏策略只能经导入设置）"
+                            } else {
+                                validateSingleParam(b.type, k, v, errs)
+                            }
+                        }
                     }
                     // 既有积木新增了插槽
                     val def = Catalog.byType(b.type)
@@ -275,6 +294,13 @@ object BlockPatch {
         } else {
             PatchGuardResult(false, before, errs.distinct())
         }
+    }
+
+    /** 校验 AddBlock 时暂时剥离 kitBoot.policyJson（是否允许由调用处按既有策略单独判断）。 */
+    private fun stripKitPolicy(b: Block): Block {
+        val cleaned = if (b.type == "kitBoot") b.copy(params = b.params - "policyJson") else b
+        if (cleaned.children.isEmpty()) return cleaned
+        return cleaned.copy(children = cleaned.children.mapValues { (_, kids) -> kids.map(::stripKitPolicy) })
     }
 
     private fun validateBlockRecursive(b: Block, errs: MutableList<String>) = validateBlock(b, errs, recurse = true)

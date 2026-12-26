@@ -30,6 +30,15 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * 真机后台运行的日志跟踪上限：超过就不再轮询 `script_list`。
+ * 脚本本身不会被停掉（那是用户的决定），只是不再无限期地占着 running 状态与日志滚动。
+ */
+private const val DEVICE_RUN_TRACK_TIMEOUT_MS = 10 * 60_000L
+
+/** 跟踪期间的 `script_list` 轮询间隔。 */
+private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
+
     // ---- run (真机运行) ------------------------------------------------------
     /**
      * 运行期间是否允许把当前设备/地址改成 [newUrl]。
@@ -347,6 +356,7 @@ import kotlinx.coroutines.launch
         runJob = scope.launch {
             var finalStatus = "finished"
             var finalError: String? = null
+            var stoppedByUser = false
             try {
                 if (chunked) {
                     val approxKb = (encodedBytes / 1024).coerceAtLeast(1)
@@ -445,11 +455,17 @@ import kotlinx.coroutines.launch
                         runStatus = "真机运行中（#$execId）"
                         runStatusLevel = "run"
                         appendDevice("info", "脚本仍在真机后台运行（executionId=$execId），持续跟踪日志，可随时点「停止」…")
-                        // 超过 60s 等待上限后，持续轮询 script_list 直到脚本真正结束
-                        while (true) {
-                            delay(2_000)
+                        // 超过 60s 等待上限后，持续轮询 script_list 直到脚本真正结束——但必须有上限。
+                        // 脚本卡在死循环、或设备一直把同一个 executionId 报活时，无上限轮询会让
+                        // running 永久为 true、运行按钮一直置灰，界面上还说不清到底在等什么。
+                        var trackedMs = 0L
+                        var finished = false
+                        while (trackedMs < DEVICE_RUN_TRACK_TIMEOUT_MS) {
+                            delay(DEVICE_RUN_POLL_INTERVAL_MS)
+                            trackedMs += DEVICE_RUN_POLL_INTERVAL_MS
                             pullTail()
                             val active = runSuspendCatching { boundClient.scriptList() }.getOrNull()
+                            // 查询失败不能当成「跑完了」：那会把一次仍在进行的运行显示成绿色已完成。
                             if (active == null) {
                                 finalStatus = "unknown"
                                 runStatus = "无法确认运行状态"
@@ -457,11 +473,24 @@ import kotlinx.coroutines.launch
                                 appendDevice("warn", "无法查询脚本 #$execId 的状态，可能仍在运行，请在手机上确认。")
                                 return@launch
                             }
-                            if (active.none { it.executionId == execId }) break
+                            if (active.none { it.executionId == execId }) { finished = true; break }
                         }
                         pullTail()
-                        runStatus = "真机 · 完成"
-                        runStatusLevel = "ok"
+                        when {
+                            finished -> {
+                                runStatus = "真机 · 完成"
+                                runStatusLevel = "ok"
+                            }
+                            else -> {
+                                // 跟踪到达上限：手机上的脚本可能仍在跑（死循环 / 等弹窗），如实标成「未确认」，
+                                // 不能记成已完成，否则历史里会出现一次假成功。
+                                finalStatus = "unknown"
+                                val minutes = DEVICE_RUN_TRACK_TIMEOUT_MS / 60_000
+                                appendDevice("warn", "已跟踪 $minutes 分钟仍未结束：#$execId 可能卡在死循环或等待弹窗。已停止跟踪日志，可点「停止」终止手机上的脚本。")
+                                runStatus = "真机 · 仍在运行（#$execId）"
+                                runStatusLevel = "warn"
+                            }
+                        }
                         deviceStatusText = "真机：已连接"
                         deviceStatusLevel = "ok"
                     }

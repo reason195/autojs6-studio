@@ -565,8 +565,14 @@ import kotlinx.serialization.json.put
                     }
                 }.getOrNull()
                 if (runRes == null) {
+                    // 深链来自抓包/界面输入，属于不可信文本：拒绝控制字符与非法 scheme，
+                    // shell 回退必须用单引号转义，不能直接拼进双引号命令。
+                    val scheme = link.substringBefore("://").lowercase()
+                    require(DEEP_LINK_SCHEME_FORMAT_RE.matches(scheme) && link.contains("://")) { "非法深链格式" }
+                    require(link.none { it.code < 0x20 || it.code == 0x7f }) { "深链包含控制字符" }
+                    val quoted = "'" + link.replace("'", "'\\''") + "'"
                     withContext(Dispatchers.Default) {
-                        bridge.shellExec("am start -a android.intent.action.VIEW -d \"$link\"")
+                        bridge.shellExec("am start -a android.intent.action.VIEW -d $quoted")
                     }
                 }
                 stepDeepLinkStatus = "✓ 已在真机触发跳转：$short"
@@ -1227,6 +1233,12 @@ import kotlinx.serialization.json.put
         }
     }
 
+// ─────────────────────────────────────────────────────────────────
+// 抓包 URL 判型常量（见 StudioState.isPageLikeUrl / isCustomDeepLinkScheme）。
+// 放在文件顶层：这些函数每条抓包记录都会调用一次，正则必须在类初始化时编译一次就够。
+// ─────────────────────────────────────────────────────────────────
+
+private val DEEP_LINK_SCHEME_FORMAT_RE = Regex("^[a-z][a-z0-9+.-]*$")
 private val SCHEME_PREFIX_RE = Regex("^[a-z][a-z0-9+.\\-]*://", RegexOption.IGNORE_CASE)
 private val DEEP_LINK_SCHEME_RE = Regex("^([a-z][a-z0-9+.\\-]{1,30})://", RegexOption.IGNORE_CASE)
 private val API_HOST_RE = Regex("^(api|gw|ajax|rest|graphql|static|img|cdn|log|monitor|collect|upload)\\.")

@@ -33,7 +33,9 @@ object LenientProject {
         val bridge: JsonElement? = null,
         @SerialName("createdAt") val createdAt: Long? = null,
         @SerialName("externalPatchPending") val externalPatchPending: Boolean? = null,
-        @SerialName("deviceScriptPath") val deviceScriptPath: String? = null
+        @SerialName("deviceScriptPath") val deviceScriptPath: String? = null,
+        @SerialName("agentMeta") val agentMeta: JsonElement? = null,
+        @SerialName("testSuite") val testSuite: JsonElement? = null
     )
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
@@ -133,7 +135,13 @@ object LenientProject {
             } ?: BridgeSettings(),
             createdAt = p.createdAt ?: 0L,
             externalPatchPending = p.externalPatchPending ?: false,
-            deviceScriptPath = p.deviceScriptPath ?: ""
+            deviceScriptPath = p.deviceScriptPath ?: "",
+            agentMeta = p.agentMeta?.let { el ->
+                runCatching { json.decodeFromJsonElement(AgentExportMeta.serializer(), el) }.getOrNull()
+            },
+            testSuite = p.testSuite?.let { el ->
+                runCatching { json.decodeFromJsonElement(ProjectTestSuite.serializer(), el) }.getOrNull()
+            }
         )
     }
 

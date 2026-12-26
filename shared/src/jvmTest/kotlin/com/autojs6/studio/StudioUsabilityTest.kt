@@ -24,6 +24,7 @@ import com.autojs6.studio.ui.blockIdAtGeneratedLine
 import com.autojs6.studio.ui.lineNumberOfBlockInGeneratedCode
 import com.autojs6.studio.ui.mappedCodeLines
 import com.autojs6.studio.ui.findRunId
+import com.autojs6.studio.ui.exitStepFullscreen
 import com.autojs6.studio.ui.openRecentProject
 import com.autojs6.studio.ui.palette.PalettePreferences
 import com.autojs6.studio.ui.startPractice

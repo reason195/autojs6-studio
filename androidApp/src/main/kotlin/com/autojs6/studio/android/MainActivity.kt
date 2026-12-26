@@ -55,10 +55,10 @@ class MainActivity : ComponentActivity() {
     private val openLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) { SafBridge.onOpenResult(null); return@registerForActivityResult }
+        if (uri == null) { SafBridge.onOpenResult(com.autojs6.studio.platform.OpenFileResult.Cancelled); return@registerForActivityResult }
         val appCtx = applicationContext
         vm.state.scope.launch(Dispatchers.IO) {
-            val text = runCatching {
+            val read = runCatching {
                 appCtx.contentResolver.openInputStream(uri)?.use { input ->
                     val out = ByteArrayOutputStream()
                     val buf = ByteArray(8192)
@@ -71,11 +71,15 @@ class MainActivity : ComponentActivity() {
                         out.write(buf, 0, n)
                     }
                     out.toString(Charsets.UTF_8.name())
-                }
-            }.getOrNull()
+                } ?: throw java.io.IOException("无法打开文件输入流")
+            }
             val name = SafBridge.displayName(appCtx, uri) ?: "project.json"
+            val result = read.fold(
+                onSuccess = { com.autojs6.studio.platform.OpenFileResult.Opened(name, it) },
+                onFailure = { com.autojs6.studio.platform.OpenFileResult.Failed(it.message ?: "读取文件失败") }
+            )
             withContext(Dispatchers.Main) {
-                SafBridge.onOpenResult(if (text != null) name to text else null)
+                SafBridge.onOpenResult(result)
             }
         }
     }
@@ -83,14 +87,19 @@ class MainActivity : ComponentActivity() {
     private val saveLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
-        if (uri == null) { SafBridge.onSaveResult(null); return@registerForActivityResult }
+        if (uri == null) { SafBridge.onSaveResult(com.autojs6.studio.platform.SaveFileResult.Cancelled); return@registerForActivityResult }
         // Writing happens off the main thread using applicationContext so rotation cannot drop it.
         val appCtx = applicationContext
         vm.state.scope.launch(Dispatchers.IO) {
             val wrote = SafBridge.writePendingTo(appCtx, uri)
-            val displayName = if (wrote) SafBridge.displayName(appCtx, uri) else null
+            val displayName = SafBridge.displayName(appCtx, uri)
+            val result = if (wrote) {
+                com.autojs6.studio.platform.SaveFileResult.Saved(displayName ?: "已保存文件")
+            } else {
+                com.autojs6.studio.platform.SaveFileResult.Failed("写入目标文件失败")
+            }
             withContext(Dispatchers.Main) {
-                SafBridge.onSaveResult(displayName)
+                SafBridge.onSaveResult(result)
             }
         }
     }
@@ -100,8 +109,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        // 进程可能在后台被直接杀掉、dispose 不会执行：离开前台时把防抖窗口里的编辑同步落盘。
-        vm.state.flushSave()
+        // 进程可能在后台被直接杀掉、dispose 不会执行：离开前台时把防抖窗口里的编辑落盘。
+        // 编码/写盘/等锁放到 IO 线程，避免大工程在 onStop 阻塞主线程导致 ANR。
+        vm.state.scope.launch(Dispatchers.IO) { vm.state.flushSave() }
         super.onStop()
     }
 

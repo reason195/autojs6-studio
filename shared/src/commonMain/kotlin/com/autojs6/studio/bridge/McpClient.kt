@@ -328,7 +328,7 @@ class McpClient(
             throw BridgeException(msg, "EMPTY_BODY")
         }
         return parseJsonOrThrow(text) ?: throw BridgeException(
-            "无法解析 MCP 响应（原文前 160 字符：${text.take(160)}）",
+            "无法解析 MCP 响应（原文前 160 字符：${redactErrorText(text, 160)}）",
             "BAD_RESPONSE"
         )
     }
@@ -644,11 +644,17 @@ class McpClient(
             })
         }
         // initialize 本身用 body 里的 protocolVersion 协商，不带 MCP-Protocol-Version 头
+        val startEpoch = state.epoch
+        val startUrl = state.url
         val res = post(payload, includeProtocolHeader = false) ?: throw BridgeException(
             "initialize 无响应：$label 没有返回可解析的内容（url=${redactUrl(initState.url)}，session=${if (initState.sessionId.isEmpty()) "-" else "***"}）。" +
                 "常见原因：MCP 服务的局域网访问未开启，或服务刚重启还没就绪。",
             "EMPTY_RESPONSE"
         )
+        // 握手期间 setUrl 切了设备：本次响应属于旧地址，不能把 ready/协议版本写到新连接上
+        if (state.epoch != startEpoch || state.url != startUrl) {
+            throw BridgeException("连接地址在初始化期间已变更，请重试", "STALE_INIT")
+        }
         val obj = res.requireObject("initialize")
         (obj["error"] as? JsonObject)?.let { err ->
             throw classifyRpcError(err, label)

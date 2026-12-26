@@ -19,6 +19,42 @@ import kotlinx.serialization.json.intOrNull
 
 // ---- 零代码大模型脚本生成与自动修复 ----
 
+/** 焦点提示不重复复制积木参数；完整工程上下文仍走现有脱敏与外发确认流程。 */
+internal fun aiBlockFocusPrompt(block: com.autojs6.studio.model.Block): String {
+    val label = com.autojs6.studio.catalog.Catalog.byType(block.type)?.let {
+        com.autojs6.studio.catalog.Catalog.cleanName(it)
+    } ?: block.type
+    return "请聚焦检查并改进当前工程中选中的积木：$label（类型 ${block.type}，ID ${block.id}）。" +
+        "只在确有必要时调整该步骤及直接相关的等待/选择器护栏；保留其他正常业务步骤、模块和工程设置。" +
+        "先说明问题与修改理由，结果必须通过现有积木白名单校验。"
+}
+
+/** 将画布当前选中的积木作为焦点带入 AI 修复工作台。 */
+fun StudioState.openAiAssistantForBlock(block: com.autojs6.studio.model.Block) {
+    aiWorkflowMode = AiGenMode.FIX_CURRENT
+    aiWorkflowPrompt = aiBlockFocusPrompt(block)
+    aiPaneSubTab = "ai"
+    showPane(Pane.AI)
+}
+
+/** 将当前诊断转为修复请求；上下文内容在真正生成时仍经过原有脱敏/云端确认门禁。 */
+internal fun aiIssueFocusPrompt(issue: com.autojs6.studio.diagnose.Issue): String = buildString {
+    append("请解释并处理这条静态/运行诊断。标题：${issue.title}。")
+    if (issue.ruleId.isNotBlank()) append("规则：${issue.ruleId}。")
+    if (issue.loc.isNotBlank()) append("位置：${issue.loc}。")
+    if (issue.blockId != null) append("关联积木 ID：${issue.blockId}。")
+    val reason = issue.plainReason.ifBlank { issue.hint }
+    if (reason.isNotBlank()) append("诊断详情：${reason.take(800)}。")
+    append("先用简洁中文说明原因；如需改动，只修相关步骤并保留其他业务流程，给出可审阅的安全积木修复方案。")
+}
+
+fun StudioState.openAiAssistantForIssue(issue: com.autojs6.studio.diagnose.Issue) {
+    aiWorkflowMode = AiGenMode.FIX_CURRENT
+    aiWorkflowPrompt = aiIssueFocusPrompt(issue)
+    aiPaneSubTab = "ai"
+    showPane(Pane.AI)
+}
+
 /**
  * 发起零代码 AI 流程规划：
  *  - 自动按需采集真机当前页面控件树（含 compass 路径），杜绝模型瞎编按钮名；
@@ -141,6 +177,8 @@ fun StudioState.requestAiWorkflowGenerate(
             if (mayUseCloudProvider()) {
                 val preview = llmClient.buildWorkflowUserPrompt(req)
                 pendingAiWorkflowRequest = req
+                pendingAiWorkflowConfig = llmConfig
+                pendingAiWorkflowProvider = llmProvider
                 pendingAiWorkflowPreview = buildString {
                     appendLine("模式：${mode.label} · 通道：${llmProvider.label}")
                     if (screenContextNote.isNotBlank()) appendLine(screenContextNote)
@@ -154,7 +192,9 @@ fun StudioState.requestAiWorkflowGenerate(
 
             pendingAiWorkflowRequest = null
             pendingAiWorkflowPreview = null
-            executeAiWorkflowGenerate(req)
+            pendingAiWorkflowConfig = null
+            pendingAiWorkflowProvider = null
+            executeAiWorkflowGenerate(req, llmConfig, llmProvider)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -166,11 +206,15 @@ fun StudioState.requestAiWorkflowGenerate(
 fun StudioState.confirmAiWorkflowCloudSend() {
     val req = pendingAiWorkflowRequest ?: return
     if (aiWorkflowBusy) return
+    val config = pendingAiWorkflowConfig ?: llmConfig
+    val provider = pendingAiWorkflowProvider ?: llmProvider
     pendingAiWorkflowRequest = null
+    pendingAiWorkflowConfig = null
+    pendingAiWorkflowProvider = null
     pendingAiWorkflowPreview = null
     launchAiWorkflow {
         try {
-            executeAiWorkflowGenerate(req)
+            executeAiWorkflowGenerate(req, config, provider)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -203,19 +247,25 @@ private fun StudioState.launchAiWorkflow(block: suspend kotlinx.coroutines.Corou
 
 fun StudioState.cancelAiWorkflowCloudSend() {
     pendingAiWorkflowRequest = null
+    pendingAiWorkflowConfig = null
+    pendingAiWorkflowProvider = null
     pendingAiWorkflowPreview = null
     aiWorkflowStatus = "已取消发送云端"
 }
 
-private suspend fun StudioState.executeAiWorkflowGenerate(req: AiWorkflowRequest) {
+private suspend fun StudioState.executeAiWorkflowGenerate(
+    req: AiWorkflowRequest,
+    config: com.autojs6.studio.ai.LlmConfig = llmConfig,
+    provider: com.autojs6.studio.ai.LlmProviderId = llmProvider
+) {
     aiWorkflowStatus = if (req.mode == AiGenMode.FIX_CURRENT) {
-        "正在由 ${llmProvider.label} 诊断当前工程报错并生成修复方案…"
+        "正在由 ${provider.label} 诊断当前工程报错并生成修复方案…"
     } else {
-        "正在由 ${llmProvider.label} 规划可视化积木流程…"
+        "正在由 ${provider.label} 规划可视化积木流程…"
     }
     val plan = try {
         withContext(Dispatchers.Default) {
-            llmClient.generateWorkflow(req, llmConfig)
+            llmClient.generateWorkflow(req.copy(provider = provider), config)
         }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
@@ -230,6 +280,16 @@ private suspend fun StudioState.executeAiWorkflowGenerate(req: AiWorkflowRequest
     aiWorkflowPlanMode = req.mode
     aiWorkflowPlanBaseline = com.autojs6.studio.model.LenientProject.encode(repo.current)
     aiWorkflowStatus = "✓ ${plan.routingNote}（共 ${plan.steps.size} 步，审阅后写入画布）"
+    aiWorkflowSessionEntryId = recordAiSession(
+        kind = "workflow_generate",
+        title = "AI 流程生成 · ${req.mode.label}",
+        provider = plan.providerUsed,
+        model = plan.modelUsed,
+        requestSummary = "${req.mode.label} · ${req.prompt.take(120)}",
+        references = listOf("mode:${req.mode.id}"),
+        status = "previewed",
+        verification = "蓝图解析与密钥扫描通过（${plan.steps.size} 步），尚未应用"
+    )
     toast(if (req.mode == AiGenMode.FIX_CURRENT) "AI 修复方案已生成（${plan.steps.size} 步）" else "AI 流程已生成：${plan.steps.size} 步")
 }
 
@@ -268,6 +328,26 @@ fun StudioState.applyAiWorkflowPlan(mode: AiGenMode) {
     repo.snapshot(snapLabel)
     repo.setProjectDirect(res.project)
     refreshAll()
+    val patchId = com.autojs6.studio.ai.AiSessionLog.newPatchIdForCount(res.addedCount)
+    if (aiWorkflowSessionEntryId != null) {
+        attachAiSessionPatch(
+            aiWorkflowSessionEntryId,
+            patchId,
+            "积木白名单/护栏/密钥扫描通过，已写入画布（可撤销），主流程 ${res.addedCount} 步"
+        )
+        aiWorkflowSessionEntryId = null
+    } else {
+        recordAiSession(
+            kind = "apply_plan",
+            title = snapLabel,
+            provider = plan.providerUsed,
+            model = plan.modelUsed,
+            requestSummary = "应用 ${plan.steps.size} 步方案（${mode.label}）",
+            references = listOf("mode:${mode.id}"),
+            status = "applied",
+            verification = "积木白名单/护栏/密钥扫描通过，已写入画布（可撤销），主流程 ${res.addedCount} 步"
+        )
+    }
     val warnSuffix = if (res.warnings.isNotEmpty()) "（提示：${res.warnings.first()}）" else ""
     aiWorkflowStatus = when (mode) {
         AiGenMode.FIX_CURRENT ->

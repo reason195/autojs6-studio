@@ -122,7 +122,8 @@ internal fun CanvasPanel(
     onRunBlock: ((String, RunBlockAction) -> Unit)? = null,
     /** v1.2.0 多选：非 null 表示处于多选模式，点积木是"勾选"。 */
     multiSelected: Set<String> = emptySet(),
-    onToggleMulti: ((String) -> Unit)? = null
+    onToggleMulti: ((String) -> Unit)? = null,
+    onAskAiAboutBlock: ((Block) -> Unit)? = null
 ) {
     val scope = repo.currentScope
     val module = repo.currentModule()
@@ -263,6 +264,7 @@ internal fun CanvasPanel(
                     onPick = onPick,
                     onCommit = onCommit,
                     drag = drag,
+                    onAskAiAboutBlock = onAskAiAboutBlock,
                     parentId = rootId,
                     slot = "body",
                     index = i,
@@ -304,6 +306,7 @@ private fun BlockCard(
     onPick: (String, String, PickKind) -> Unit,
     onCommit: () -> Unit,
     drag: PaletteDragState? = null,
+    onAskAiAboutBlock: ((Block) -> Unit)? = null,
     parentId: String = "root",
     slot: String = "body",
     index: Int = 0,
@@ -396,9 +399,7 @@ private fun BlockCard(
                 // 多选勾选框（只在多选模式出现）
                 if (onToggleMulti != null) {
                     Box(
-                        Modifier
-                            .size(16.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                        Modifier.size(16.dp).clip(RoundedCornerShape(4.dp))
                             .background(if (checked) P.accent else P.panelAlt)
                             .border(1.dp, if (checked) P.accent else P.border, RoundedCornerShape(4.dp)),
                         contentAlignment = Alignment.Center
@@ -587,7 +588,7 @@ private fun BlockCard(
                         DropLine(drag, block.id, slotDef.key, k)
                         BlockCard(
                             navigation, kid, repo, project, selectedId, onPick, onCommit, drag,
-                            block.id, slotDef.key, k,
+                            onAskAiAboutBlock, block.id, slotDef.key, k,
                             runBlockId, breakpoints, onToggleBreakpoint, onRunBlock,
                             multiSelected, onToggleMulti
                         )
@@ -607,7 +608,8 @@ private fun BlockCard(
                     onCommit = onCommit,
                     isBreakpoint = block.id in breakpoints,
                     onToggleBreakpoint = onToggleBreakpoint,
-                    onRunBlock = onRunBlock
+                    onRunBlock = onRunBlock,
+                    onAskAiAboutBlock = onAskAiAboutBlock
                 )
             }
         }
@@ -620,8 +622,7 @@ private fun DragDotsGlyph(color: Color) {
     Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
         repeat(3) {
             Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
-                Box(Modifier.size(2.5.dp).clip(CircleShape).background(color))
-                Box(Modifier.size(2.5.dp).clip(CircleShape).background(color))
+                repeat(2) { Box(Modifier.size(2.5.dp).clip(CircleShape).background(color)) }
             }
         }
     }

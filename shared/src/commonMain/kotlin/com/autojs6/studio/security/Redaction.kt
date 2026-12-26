@@ -178,6 +178,13 @@ object Redaction {
     }
 
     /**
+     * 先脱敏、后截断：避免密钥恰好跨越截断边界时只剩前缀而漏过正则。
+     * 所有要外发/展示的自由文本都应走这里，而不是先 `take()` 再脱敏。
+     */
+    fun redactAndTruncate(input: String, maxLength: Int): String =
+        redactTextPatterns(input, maxStringLength = maxLength).text
+
+    /**
      * @param allowTruncate 为 false 时不对输入做任何长度截断：用于「只脱敏、不丢失内容」的场景
      *  （例如 studio_get_project 返回完整工程给 AI）。正则脱敏本身仍是单遍线性扫描。
      */

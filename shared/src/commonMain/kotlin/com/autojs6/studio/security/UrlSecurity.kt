@@ -166,6 +166,21 @@ object UrlSecurity {
         return literalAddress(h)?.let(::isLocalOrPrivateAddress) ?: false
     }
 
+    /**
+     * 端点 URL 的主机是否严格属于本机/私网（localhost、私网 IP、链路本地/ULA）。
+     * 域名（非 localhost）一律视为非本地：DNS 解析在同步判断里不可用，宁可保守走外发确认。
+     */
+    fun isLocalEndpoint(rawUrl: String): Boolean {
+        val (p, _) = parse(rawUrl)
+        if (p == null) return false
+        if (p.host == "localhost" || p.host.endsWith(".localhost")) return true
+        val lit = literalAddress(p.host) ?: return false
+        return isLocalOrPrivateAddress(lit)
+    }
+
+    /** 提取端点主机名（用于外发摘要/会话记录展示实际目标）；解析失败返回空串。 */
+    fun hostOf(rawUrl: String): String = parse(rawUrl).first?.host.orEmpty()
+
     // ------------------------------------------------------------------ URL
 
     private fun normalizeHost(h: String) = h.trim().trim('[', ']').trimEnd('.').lowercase()

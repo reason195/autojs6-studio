@@ -197,6 +197,7 @@ import kotlinx.serialization.json.put
                 (obj["llmProvider"] as? JsonPrimitive)?.contentOrNull?.let { pid ->
                     LlmProviderId.entries.firstOrNull { it.id == pid || it.name == pid }?.let { llmProvider = it }
                 }
+                (obj["sessionLogEnabled"] as? JsonPrimitive)?.booleanOrNull?.let { aiSessionLogEnabled = it }
                 (obj["proxyPinToken"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
                     legacyProxyToken = it
                     migratedLegacySecrets = true
@@ -269,6 +270,7 @@ import kotlinx.serialization.json.put
             put("proxyPinUrl", proxyPinUrl)
             put("proxyPinDomainFilter", proxyPinDomainFilter)
             put("llmProvider", llmProvider.id)
+            put("sessionLogEnabled", aiSessionLogEnabled)
             put("llmConfig", buildJsonObject {
                 put("geminiModel", llmConfig.geminiModel)
                 put("openAiBaseUrl", llmConfig.openAiBaseUrl)

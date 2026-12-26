@@ -27,6 +27,7 @@ import com.autojs6.studio.ui.fetchMcpPrompt
 import com.autojs6.studio.ui.loadDeviceSamples
 import com.autojs6.studio.ui.loadMcpPrompts
 import com.autojs6.studio.ui.openOfficialSampleDetail
+import com.autojs6.studio.ui.openTemplates
 
 /**
  * AutoJs6 MCP v1.4.0 扩展资源与提示词卡片（`autojs6://samples/` + `prompts/list`）。

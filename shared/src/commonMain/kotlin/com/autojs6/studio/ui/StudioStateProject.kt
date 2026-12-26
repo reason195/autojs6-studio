@@ -1,5 +1,7 @@
 package com.autojs6.studio.ui
 
+import com.autojs6.studio.ai.providerMayUseCloud
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.autojs6.studio.ai.LlmProviderId
@@ -26,8 +28,11 @@ import kotlinx.serialization.json.contentOrNull
                 return@launch
             }
             val name = (repo.current.name.ifBlank { "autojs6" }) + ".js"
-            val saved = platform.saveTextAs(name, code, "text/javascript")
-            toast(if (saved != null) "已导出 JS" else "已取消导出")
+            when (val saved = platform.saveTextAsResult(name, code, "text/javascript")) {
+                is com.autojs6.studio.platform.SaveFileResult.Saved -> toast("已导出 JS")
+                is com.autojs6.studio.platform.SaveFileResult.Failed -> toast("导出失败：${saved.message}")
+                com.autojs6.studio.platform.SaveFileResult.Cancelled -> toast("已取消导出")
+            }
         }
     }
 
@@ -116,10 +121,8 @@ import kotlinx.serialization.json.contentOrNull
         }
     }
 
-    internal fun StudioState.mayUseCloudProvider(): Boolean = when (llmProvider) {
-        LlmProviderId.GEMINI -> llmConfig.geminiApiKey.isNotBlank()
-        LlmProviderId.OPENAI_COMPATIBLE -> llmConfig.openAiApiKey.isNotBlank() && llmConfig.openAiBaseUrl.isNotBlank()
-        LlmProviderId.AUTO -> llmConfig.geminiApiKey.isNotBlank() ||
-            (llmConfig.openAiApiKey.isNotBlank() && llmConfig.openAiBaseUrl.isNotBlank())
-        else -> false
-    }
+    /**
+     * 是否必须先走脱敏外发预览确认：按实际端点主机判断（本地 Provider 填了公网/远程地址同样需要确认）。
+     */
+    internal fun StudioState.mayUseCloudProvider(): Boolean =
+        llmConfig.providerMayUseCloud(llmProvider)

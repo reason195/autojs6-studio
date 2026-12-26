@@ -33,7 +33,7 @@ Windows / macOS / Linux 桌面端用 Compose Desktop，Android 用 Jetpack Compo
 # ⚠ debug APK 用仓库里公开的 tools/debug.keystore 签名，任何人都能伪造升级包；
 #   只用于本机调试，不要分发或覆盖正式版安装，正式发布必须使用正式签名的 release 包。
 
-# 核心逻辑单测（约 544 项）
+# 核心逻辑单测（约 576 项）
 ./gradlew :shared:jvmTest
 
 # 仓库自检（不需要 JDK：颜色写死、单文件超预算、注释占位符、文档漂移、函数体里现编正则）
@@ -75,6 +75,14 @@ API 33）ping 455–771ms，两台 `script_run` 都是 `finished` 且控制台�
 CI（`.github/workflows/ci.yml`）在 Windows runner 上跑同一套命令：单测 → Android APK →
 MSI → 免安装包，产物以 `windows-x64` 附件上传；jpackage 失败时会把 `desktop/build/compose/logs`
 一并存下来（它只会报一个 `exit 311`，日志才是线索）。
+
+同一份 workflow 还有两个 job：`linux` 跑单测 + 桌面可分发目录，并顺带跑
+`:androidApp:lintDebug`（只有 error 级别挡构建，报告在失败时作为 `android-lint-report` 附件上传）；
+`android-instrumented` 在 API 30 / 35 两个模拟器上并行跑 `androidTest` —— 悬浮条服务的启动/停止、
+运行中撤销悬浮窗权限、`addView` 失败收口这三条真机上难以稳定复现，只能靠它（失败时上传
+`androidTest-reports-<api>`）。跑测试的脚本是 `tools/ci-androidtest.sh`，接了模拟器/真机就能本地跑：
+它会在 Gradle 成功但「0 个用例」时判失败（避免用例被跳过却显示绿的假绿），并兼容 dash
+（`android-emulator-runner` 的 `script` 是逐行交给 `/usr/bin/sh` 的，`rc=$?` 跨行拿不到）。
 
 **发版就一个动作**：把 `gradle.properties` 的版本号改好、在 `docs/release-notes.md` 里加一节
 `## v<版本>`、提交后推 tag（`git tag v<版本> && git push origin v<版本>`）。CI 会构建三件产物、
@@ -309,7 +317,7 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
 
 **已在本次改版中实测：**
 
-- `./gradlew :shared:jvmTest` 约 544 项通过（代码生成、语法守卫、id 唯一性、树操作/撤销、模块作用域、
+- `./gradlew :shared:jvmTest` 约 576 项通过（代码生成、语法守卫、id 唯一性、树操作/撤销、模块作用域、
   Rhino 语法解析与 JS 导入、死循环超时与手动停止控制、SSE 分帧与分块 UTF-8 解码、导入脚本的
   语句顺序与嵌套、AI 控机高危动作拦截与审批、凭据导出保护、拾取器候选/评分/兜底链/区域层级、
   录制解析与坐标归一化、坏项目文件备份与保存失败上报、转义一致性）。
@@ -340,6 +348,7 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
 - 真机工具页对 `shell_exec`、`files_write`、`app_kill` 等高危 MCP 工具，以及含高危工具模块的流程，一键执行前会弹确认；AI 控机遇到支付、删除、授权、验证码等操作强制人工审批。
 - 含令牌的远端地址（非本机/局域网）必须使用 HTTPS；导出含令牌的 MCP/ProxyPin 配置前会二次确认，导出项目会拦截疑似明文凭据；Android 备份/数据迁移明确排除令牌与工具模块文件。
 - AI 系统提示词把控件文本、抓包内容和日志一律当作不可信数据；遇到 429/5xx 最多退避重试 2 次。
+- 令牌与模型 API Key 存在哪、哪些属于有意为之的取舍、漏洞该往哪报：见 [SECURITY.md](SECURITY.md)。
 
 ### 旧模拟器说明（已移除，仅存档）
 
@@ -359,3 +368,17 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
   是「录制期不通信」：开始录制 → 在手机上操作 → 在手机上停止脚本 → 回页面「读取并生成」。
 
 录制不可用时，⌖ 拾取器、导入文件、adb 直取都能用；详见 `legacy-web/README.md`。
+
+## 许可
+
+本仓库以 [Mozilla Public License 2.0](LICENSE) 发布，与 MSI 安装包里的 `copyright` 字段
+（`desktop/build.gradle.kts` 的 `nativeDistributions.copyright`）保持一致；`tools/audit.py`
+会核对这两处不漂移。
+
+修改后分发时请保留 `LICENSE` 与源文件头的声明。`legacy-web/`（旧的纯前端版本）同样适用。
+
+## 安全报告
+
+一条 MCP 令牌就能在手机上跑脚本、读写文件，所以**发现安全问题不要开公开 issue**。
+请按 [SECURITY.md](SECURITY.md) 走 GitHub 的私密报告入口；那里同时列出了本机哪些文件存着凭据，
+以及哪些行为属于有意的设计取舍（局域网明文 HTTP、公开的 debug 签名密钥、本机假设备服务器）。
