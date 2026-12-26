@@ -11,7 +11,8 @@ object Samples {
         root = Project.rootBlock(),
         modules = emptyList(),
         bridge = BridgeSettings(
-            url = AppConfig.devices.firstOrNull()?.url ?: "",
+            // 新项目不绑定任何硬编码设备地址；预置设备只作为下拉候选。
+            url = "",
             devices = AppConfig.devices
         ),
         createdAt = nowMillis()

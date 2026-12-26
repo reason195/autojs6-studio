@@ -7,6 +7,7 @@ import com.autojs6.studio.ai.AgentScriptRunResult
 import com.autojs6.studio.ai.AiDeviceAgentEngine
 import com.autojs6.studio.bridge.BridgeException
 import com.autojs6.studio.bridge.SelectorDialectTranslator
+import com.autojs6.studio.bridge.runScriptStructured
 import com.autojs6.studio.bridge.uiDumpCompact
 import com.autojs6.studio.bridge.uiSetText
 import com.autojs6.studio.catalog.Js
@@ -216,14 +217,14 @@ private class McpAgentDeviceDriver(
 
     override suspend fun inputText(node: LayoutNode?, text: String): String {
         state.applyBridgeConfig()
-        // MCP ui_set_text 必须提供 selector 或 nodeRef，且无需焦点/键盘即可直接设文本
-        val selector = when {
-            node != null && !node.isVisualOnly -> {
-                val exact = SelectorDialectTranslator.exactNodeSelector(node)
-                if (exact.isNotEmpty()) exact else buildJsonObject { put("className", "EditText") }
-            }
-            else -> buildJsonObject { put("className", "EditText") }
-        }
+        // MCP ui_set_text 必须提供 selector 或 nodeRef，且无需焦点/键盘即可直接设文本。
+        // 以前找不到节点时盲选 className=EditText，多输入框页面会把文字填进错误字段；
+        // 现在没有可靠的目标选择器就直接报错，由上层记录失败并停止/重试。
+        val selector = node
+            ?.takeIf { !it.isVisualOnly }
+            ?.let { SelectorDialectTranslator.exactNodeSelector(it) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("无法定位输入框：当前节点没有可用的选择器")
         val res = withContext(Dispatchers.Default) {
             state.bridge.uiSetText(text = text, selector = selector, timeoutMs = 10_000)
         }
@@ -273,9 +274,13 @@ private class McpAgentDeviceDriver(
         observeAfterMs: Long
     ): AgentScriptRunResult {
         state.applyBridgeConfig()
-        val runOut = withContext(Dispatchers.Default) {
-            state.bridge.runScript(jsSource, scriptName)
+        val outcome = withContext(Dispatchers.Default) {
+            state.bridge.runScriptStructured(jsSource, scriptName)
         }
+        state.aiAgentScriptExecutionId = outcome.executionId
+        // runScriptStructured 在服务端返回纯文本时会放进 rawText（consoleEntries 为空），
+        // logSummary 兜底 rawText，不会把试跑输出吞成空串。
+        val runOut = outcome.logSummary
         delay(observeAfterMs.coerceIn(1_500L, 15_000L))
         val tail = withContext(Dispatchers.Default) {
             runSuspendCatching { state.bridge.consoleTail(40) }.getOrDefault("")
@@ -285,9 +290,10 @@ private class McpAgentDeviceDriver(
             if (runOut.isNotBlank()) appendLine(runOut.trim())
             if (tail.isNotBlank()) append(tail.trim())
         }.trim()
-        val err = AiDeviceAgentEngine.extractFirstErrorFromLog(combinedLog)
+        val err = outcome.exceptionMessage?.takeIf { it.isNotBlank() }
+            ?: AiDeviceAgentEngine.extractFirstErrorFromLog(combinedLog)
         return AgentScriptRunResult(
-            ok = err.isBlank(),
+            ok = err.isBlank() && !outcome.isError,
             consoleLog = combinedLog,
             errorSummary = err,
             observationAfter = obs
@@ -295,10 +301,12 @@ private class McpAgentDeviceDriver(
     }
 
     override suspend fun stopAllScripts() {
+        val id = state.aiAgentScriptExecutionId ?: return
         runSuspendCatching {
             state.applyBridgeConfig()
-            withContext(Dispatchers.Default) { state.bridge.stopAllScripts() }
+            withContext(Dispatchers.Default) { state.bridge.scriptStop(id) }
         }
+        state.aiAgentScriptExecutionId = null
     }
 
     private fun resolveClickableNodeCenter(node: LayoutNode, allNodes: List<LayoutNode>): Pair<Int, Int> {
@@ -418,13 +426,17 @@ fun StudioState.stopAiDeviceAgent() {
     aiAgentToken++
     aiAgentRunning = false
     aiAgentStatus = "已紧急停止 AI 控机"
-    scope.launch {
-        runSuspendCatching {
-            applyBridgeConfig()
-            withContext(Dispatchers.Default) { bridge.stopAllScripts() }
+    val scriptId = aiAgentScriptExecutionId
+    aiAgentScriptExecutionId = null
+    if (scriptId != null) {
+        scope.launch {
+            runSuspendCatching {
+                applyBridgeConfig()
+                withContext(Dispatchers.Default) { bridge.scriptStop(scriptId) }
+            }
         }
     }
-    toast("已停止 AI 控机与真机脚本")
+    toast(if (scriptId != null) "已停止 AI 控机与本次试跑脚本" else "已停止 AI 控机")
 }
 
 /** 将当前已探索成功的控机轨迹立刻固化为离线积木蓝图（零 Token 可重复运行）。 */
@@ -442,6 +454,7 @@ fun StudioState.compileAiAgentTracesNow() {
         modelUsed = llmConfig.geminiModel.ifBlank { llmConfig.openAiModel }
     )
     aiWorkflowPlan = plan
+    aiWorkflowPlanBaseline = com.autojs6.studio.model.LenientProject.encode(repo.current)
     aiWorkflowStatus = "✓ 已将 ${aiAgentTraces.count { it.ok }} 步实测轨迹固化为 ${plan.steps.size} 步离线安全脚本"
     toast("已固化为离线脚本，点下方一键写入画布")
 }
@@ -486,6 +499,7 @@ private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
             aiAgentLastTargetApp = outcome.targetAppName
             if (outcome.compiledPlan != null) {
                 aiWorkflowPlan = outcome.compiledPlan
+                aiWorkflowPlanBaseline = com.autojs6.studio.model.LenientProject.encode(repo.current)
                 aiWorkflowStatus = "✓ ${outcome.compiledPlan.routingNote}（共 ${outcome.compiledPlan.steps.size} 步，可一键写入画布离线运行）"
             }
             aiAgentStatus = if (outcome.completed) "✓ ${outcome.summary}" else outcome.summary
@@ -535,6 +549,7 @@ private fun StudioState.startAiAutoVerifyRepairInternal() {
             aiAgentRepairLogs = outcome.roundLogs
             if (outcome.lastPlan != null) {
                 aiWorkflowPlan = outcome.lastPlan
+                aiWorkflowPlanBaseline = com.autojs6.studio.model.LenientProject.encode(repo.current)
             }
             val changed = outcome.finalProject != initialProject
             val userEdited = repo.current != initialProject

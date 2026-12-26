@@ -243,7 +243,6 @@ class ProjectRepo(private val storage: ProjectStorage) {
         }
         // 迟到的旧快照（例如切项目前排队的防抖写入）不得覆盖已落盘的更新内容。
         if (seq <= writtenSeq) return@withSaveLock true
-        writtenSeq = seq
         try {
             val encoded = LenientProject.encode(snap)
             // Edits call save() and StudioState.commit() saves again: skip identical writes.
@@ -251,6 +250,8 @@ class ProjectRepo(private val storage: ProjectStorage) {
                 storage.saveRaw(encoded)
                 lastSavedJson = encoded
             }
+            // 只有真正落盘成功才推进已写序号；失败时保留旧序号，后续保存/重试仍会写盘。
+            writtenSeq = seq
             lastSaveError = null
             true
         } catch (e: Exception) {
@@ -410,6 +411,10 @@ class ProjectRepo(private val storage: ProjectStorage) {
     }
 
     fun setName(name: String) {
+        // 输入框逐字调用：同一次重命名只记一个撤销点，避免撤销要按 n 次。
+        val field = "" to "\u0000name"
+        if (field != lastEditedField) snapshot("重命名项目")
+        lastEditedField = field
         _projectState = current.copy(name = name)
         persist()
     }
@@ -511,7 +516,9 @@ class ProjectRepo(private val storage: ProjectStorage) {
             updateScopeBody(TreeOps.insert(removed, loc.parentId, loc.slot, j, loc.block, scopeRootId()))
         }
         _selectedState = id
-        if (saveNow) save()
+        // 拖动排序会以 saveNow=false 批量移动，但宿主开了 deferSave：仍要通过 persist() 标脏，
+        // 否则只改内存不触发防抖保存，拖动结束后 onCommit() 也可能因没有额外编辑而漏存。
+        if (saveNow) save() else persist()
         return true
     }
 
@@ -698,6 +705,14 @@ class ProjectRepo(private val storage: ProjectStorage) {
     }
 
     fun updateModule(id: String, name: String? = null, args: String? = null, desc: String? = null) {
+        val which = when {
+            name != null -> "name"
+            args != null -> "args"
+            else -> "desc"
+        }
+        val field = id to which
+        if (field != lastEditedField) snapshot("修改模块")
+        lastEditedField = field
         _projectState = current.copy(
             modules = current.modules.map {
                 if (it.id == id) it.copy(

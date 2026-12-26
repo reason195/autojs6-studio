@@ -47,7 +47,7 @@ class ProxyPinBridge(
     private var configuredAllowLocal: Boolean = true
 
     fun configure(rawUrl: String, token: String = "", allowLocal: Boolean = true) {
-        val check = UrlSecurity.validateEndpointUrl(rawUrl, allowLocal = allowLocal)
+        val check = UrlSecurity.validateEndpointUrl(rawUrl, allowLocal = allowLocal, requireHttpsForPublic = token.isNotBlank())
         if (!check.valid || check.normalizedUrl == null) {
             throw BridgeException(check.reason ?: "ProxyPin MCP 地址无效", "INVALID_URL")
         }
@@ -67,7 +67,11 @@ class ProxyPinBridge(
     /** G-1：在发出任何 HTTP 请求前执行 DNS 解析后 SSRF 校验。 */
     private suspend fun ensureResolvedSafe() {
         val target = configuredUrl.ifBlank { mcp.currentUrl }
-        val check = UrlSecurity.validateEndpointUrlResolved(target, allowLocal = configuredAllowLocal)
+        val check = UrlSecurity.validateEndpointUrlResolved(
+            target,
+            allowLocal = configuredAllowLocal,
+            requireHttpsForPublic = configuredToken.isNotBlank()
+        )
         if (!check.valid || check.normalizedUrl == null) {
             throw BridgeException(check.reason ?: "ProxyPin MCP 地址被安全策略拦截", "INVALID_URL")
         }

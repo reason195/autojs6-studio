@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -246,7 +247,8 @@ private fun StudioAppContent(state: StudioState) {
                             Column(
                                 Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 380.dp, max = 560.dp)
+                                    .imePadding()
+                                    .heightIn(min = 260.dp, max = 560.dp)
                             ) {
                                 Row(
                                     Modifier
@@ -263,9 +265,15 @@ private fun StudioAppContent(state: StudioState) {
                                     )
                                     SmallButton("完成") { mobilePaletteSheetOpen = false }
                                 }
+                                Text(
+                                    "上下滑动浏览全部分类，点积木即可加入画布",
+                                    fontSize = 11.sp,
+                                    color = Palette.textDim,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                                )
                                 PaletteColumn(
                                     state = state,
-                                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = 44.dp),
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
                                     wideLayout = false,
                                     onBlockAdded = { state.toast("已添加积木到画布") }
                                 )
@@ -300,37 +308,10 @@ private fun StudioAppContent(state: StudioState) {
     if (state.stepErrorDialog.isNotBlank()) StepErrorDialog(state)
     if (state.deviceScriptsDialogOpen) com.autojs6.studio.ui.panes.DeviceScriptsDialog(state)
     state.pendingRiskyTool?.let { (tool, _) -> RiskyToolConfirm(state, tool) }
+    state.pendingRiskyToolModule?.let { pending -> RiskyToolModuleConfirm(state, pending) }
+    state.pendingExportConfig?.let { pending -> ExportTokenConfirm(state, pending) }
 
     DragGhost(state)
-}
-
-/** 高危 MCP 工具的全局确认：快捷按钮 / 工具卡片 / 手填表单共用同一道闸。 */
-@Composable
-private fun RiskyToolConfirm(state: StudioState, tool: String) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { state.cancelPendingRiskyTool() },
-        containerColor = Palette.card,
-        title = { Text("确认执行高危工具？", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
-        text = {
-            Text(
-                when (tool) {
-                    "script_stop_all" -> "这会立即停止手机上所有正在运行的 AutoJs6 脚本，正在跑的自动化任务会中断。确定继续吗？"
-                    else -> "「$tool」可能会修改手机上的文件、结束进程或执行命令，确定要运行吗？"
-                },
-                fontSize = 12.5.sp,
-                color = Palette.text,
-                lineHeight = 19.sp
-            )
-        },
-        confirmButton = {
-            com.autojs6.studio.ui.panes.SmallButton("仍然执行", com.autojs6.studio.ui.panes.ButtonVariant.Danger) {
-                state.confirmPendingRiskyTool()
-            }
-        },
-        dismissButton = {
-            com.autojs6.studio.ui.panes.SmallButton("取消") { state.cancelPendingRiskyTool() }
-        }
-    )
 }
 
 /** 拖拽积木时的轻量跟随标签。 */

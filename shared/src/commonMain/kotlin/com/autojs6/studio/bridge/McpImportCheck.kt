@@ -13,7 +13,7 @@ object McpImportCheck {
 
     /** 返回 null 表示可以导入；否则返回应提示用户的原因。 */
     fun reject(url: String, token: String): String? {
-        val check = UrlSecurity.validateEndpointUrl(url, allowLocal = true)
+        val check = UrlSecurity.validateEndpointUrl(url, allowLocal = true, requireHttpsForPublic = token.isNotBlank())
         if (!check.valid || check.normalizedUrl == null) {
             return "地址被拒：${check.reason ?: "URL 无效"}"
         }

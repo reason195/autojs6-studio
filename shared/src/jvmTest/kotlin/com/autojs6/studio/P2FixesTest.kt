@@ -295,7 +295,7 @@ class P2FixesTest {
         val fn = CodeGen.blockCode(
             newBlock("funcDef", mapOf("name" to ParamValue.Text("f() {} evil(); function g"))), proj
         )
-        assertContains(fn, "// 非法标识符已跳过")
+        assertContains(fn, "// 非法或冲突的护栏名，已跳过")
         assertFalse(fn.contains('\n'), fn)
 
         val code = CodeGen.code(proj)
@@ -409,7 +409,10 @@ class P2FixesTest {
         assertEquals("back();", CodeGen.blockCode(newBlock("pressKey", mapOf("key" to ParamValue.Text("back"))), empty))
         assertEquals("home();", CodeGen.blockCode(newBlock("pressKey", mapOf("key" to ParamValue.Text("home"))), empty))
         assertEquals("recents();", CodeGen.blockCode(newBlock("pressKey", mapOf("key" to ParamValue.Text("recents"))), empty))
-        assertEquals("KeyCode(\"KEYCODE_MENU\");", CodeGen.blockCode(newBlock("pressKey", mapOf("key" to ParamValue.Text("menu"))), empty))
+        assertEquals(
+            "// 需要 Root 或 Shizuku 权限，无权限时按键可能无效\nKeyCode(\"KEYCODE_MENU\");",
+            CodeGen.blockCode(newBlock("pressKey", mapOf("key" to ParamValue.Text("menu"))), empty)
+        )
 
         // launchPackage 导入时不再平白多出 sleep(1500)
         val imp = ScriptImporter.import("app.launchPackage(\"com.jd.jrapp\");", "imp")

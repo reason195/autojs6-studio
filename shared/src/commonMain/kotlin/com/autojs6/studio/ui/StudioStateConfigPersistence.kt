@@ -62,6 +62,7 @@ import kotlinx.serialization.json.put
     }
 
     fun StudioState.updateBridgeUrl(url: String) {
+        if (!guardRunTargetChange(url, "修改设备地址")) return
         val prevAuthority = urlAuthority(bridgeUrl)
         val nextAuthority = urlAuthority(url)
         val prevToken = bridgeToken
@@ -351,6 +352,10 @@ import kotlinx.serialization.json.put
     /** 删除一条已保存的设备；若删的是当前地址，切回第一台/默认地址。 */
     fun StudioState.deleteSavedDevice(url: String) {
         if (url.isBlank()) return
+        if (running && runTargetUrl.isNotBlank() && normUrl(url) == normUrl(runTargetUrl)) {
+            toast("该设备正在运行真机脚本，请先停止或等待完成后再删除")
+            return
+        }
         repo.removeDevice(url)
         // 被删设备的令牌也要一并抹掉；若 ProxyPin 仍引用同一 URL，则保留共用认证表中的令牌。
         val sharedWithProxyPin = repo.current.bridge.proxyPinDevices.any { normUrl(it.url) == normUrl(url) }

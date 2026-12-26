@@ -11,4 +11,8 @@
     <exclude domain="file" path="a6studio.tokens.ai.v1.bak" />
     <exclude domain="file" path="a6studio.ai.v1" />
     <exclude domain="file" path="a6studio.ai.v1.bak" />
+    <exclude domain="file" path="tokens.presets.local.json" />
+    <exclude domain="file" path="tokens.presets.local.json.bak" />
+    <exclude domain="file" path="a6studio.toolmodules.v1" />
+    <exclude domain="file" path="a6studio.toolmodules.v1.bak" />
 </full-backup-content>

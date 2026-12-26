@@ -228,6 +228,7 @@ private suspend fun StudioState.executeAiWorkflowGenerate(req: AiWorkflowRequest
     }
     aiWorkflowPlan = plan
     aiWorkflowPlanMode = req.mode
+    aiWorkflowPlanBaseline = com.autojs6.studio.model.LenientProject.encode(repo.current)
     aiWorkflowStatus = "✓ ${plan.routingNote}（共 ${plan.steps.size} 步，审阅后写入画布）"
     toast(if (req.mode == AiGenMode.FIX_CURRENT) "AI 修复方案已生成（${plan.steps.size} 步）" else "AI 流程已生成：${plan.steps.size} 步")
 }
@@ -241,6 +242,13 @@ fun StudioState.applyAiWorkflowPlan(replaceCurrent: Boolean) {
 /** 按明确模式（全新替换 / 末尾追加 / 修复当前工程并保留模块）将 AI 蓝图写入画布。 */
 fun StudioState.applyAiWorkflowPlan(mode: AiGenMode) {
     val plan = aiWorkflowPlan ?: return
+    // 方案是针对生成那一刻的工程算的；若期间用户改过画布，直接套用可能覆盖或错接步骤。
+    val baseline = aiWorkflowPlanBaseline
+    if (baseline != null && baseline != com.autojs6.studio.model.LenientProject.encode(repo.current)) {
+        aiWorkflowStatus = "⚠ 工程在方案生成后已被修改，为避免覆盖新改动，请重新生成方案后再应用"
+        toast("工程已变化，请重新生成 AI 方案")
+        return
+    }
     val res = AiWorkflowBuilder.compileToProject(
         plan = plan,
         baseProject = repo.current,

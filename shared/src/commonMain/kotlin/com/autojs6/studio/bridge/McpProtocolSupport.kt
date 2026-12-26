@@ -213,6 +213,23 @@ data class ScriptRunOutcome(
     val isError: Boolean get() = status == "error"
     val isRunning: Boolean get() = status == "running"
     val isFinished: Boolean get() = status == "finished"
+
+    /**
+     * 供日志展示/AI 排错使用的运行摘要：优先合并控制台条目并附上异常消息；
+     * 当服务端返回纯文本时 consoleEntries 为空，回退到 rawText，绝不把输出吞成空串。
+     */
+    val logSummary: String get() {
+        val entriesLog = consoleEntries.joinToString("\n") { it.message }
+        val exc = exceptionMessage?.takeIf { it.isNotBlank() }
+        return buildString {
+            if (entriesLog.isNotBlank()) append(entriesLog)
+            if (exc != null) {
+                if (isNotEmpty()) append('\n')
+                append(exc)
+            }
+            if (isEmpty() && rawText.isNotBlank()) append(rawText)
+        }
+    }
 }
 
 /** 单条真机控制台日志（对齐 `console_tail` 与 `script_run.console`）。 */

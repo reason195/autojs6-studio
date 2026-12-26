@@ -429,6 +429,89 @@ def check_doc_test_count(report: Report) -> None:
             )
 
 
+SCREENSHOT_ENV_RE = re.compile(r"A6STUDIO_SCREENSHOT_(PANE|ACTION)=([A-Za-z0-9_|]+)")
+README_FKEY_RE = re.compile(r"\bF(\d{1,2})\b")
+DOLLAR_REF_RE = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _when_case_labels(text: str, marker: str) -> set[str]:
+    """提取 marker 所在 when 分支里的字符串标签（用于核对文档写的截图环境变量取值）。"""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if marker in line), None)
+    if start is None:
+        return set()
+    i = start
+    while i < len(lines) and "when (" not in lines[i]:
+        i += 1
+    if i >= len(lines):
+        return set()
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    labels: set[str] = set()
+    i += 1
+    while i < len(lines):
+        line = lines[i]
+        if line.strip() == "}" and len(line) - len(line.lstrip()) == indent:
+            break
+        m = re.match(r'\s*"([A-Za-z0-9_-]+)"\s*->', line)
+        if m:
+            labels.add(m.group(1))
+        i += 1
+    return labels
+
+
+def doc_code_ref_warnings(readme_text: str, main_text: str, shortcuts_text: str, source_text: str) -> list[tuple[str, int]]:
+    """README 里写的截图环境变量 / 快捷键 / 伪 API 必须能在源码里找到。"""
+    warnings: list[tuple[str, int]] = []
+    main_labels = {
+        "PANE": _when_case_labels(main_text, 'when (System.getenv("A6STUDIO_SCREENSHOT_PANE")'),
+        "ACTION": _when_case_labels(main_text, "when (action)"),
+    }
+    for m in SCREENSHOT_ENV_RE.finditer(readme_text):
+        kind = m.group(1)
+        values = m.group(2).split("|")
+        actual = main_labels[kind]
+        if actual:
+            missing = [v for v in values if v not in actual]
+            if missing:
+                warnings.append((
+                    f"README 的 A6STUDIO_SCREENSHOT_{kind} 写了代码不支持的值 {', '.join(missing)}"
+                    f"（支持：{'|'.join(sorted(actual))}）",
+                    m.start(),
+                ))
+    fkeys_code = set(re.findall(r"Key\.F(\d+)", shortcuts_text))
+    if fkeys_code:
+        for m in README_FKEY_RE.finditer(readme_text):
+            if m.group(1) not in fkeys_code:
+                existing = ", ".join("F" + k for k in sorted(fkeys_code, key=int))
+                warnings.append((
+                    f"README 提到 F{m.group(1)} 快捷键，但 Shortcuts.kt 没有绑定（现有：{existing}）",
+                    m.start(),
+                ))
+    if source_text:
+        for m in DOLLAR_REF_RE.finditer(readme_text):
+            ref = m.group(0)
+            if ref not in source_text:
+                warnings.append((f"README 引用 {ref}，但源码里找不到同名标识符", m.start()))
+    stale_index = readme_text.find("测试页")
+    if stale_index >= 0:
+        warnings.append(("README 仍提到已不存在的「测试页」（当前 Pane 只有代码/运行/诊断/真机/AI·抓包/帮助）", stale_index))
+    return warnings
+
+
+def check_doc_code_refs(report: Report) -> None:
+    readme = ROOT / "README.md"
+    main = ROOT / "desktop" / "src" / "jvmMain" / "kotlin" / "com" / "autojs6" / "studio" / "desktop" / "Main.kt"
+    shortcuts = ROOT / "shared" / "src" / "commonMain" / "kotlin" / "com" / "autojs6" / "studio" / "ui" / "Shortcuts.kt"
+    if not (readme.exists() and main.exists() and shortcuts.exists()):
+        return
+    source_text = "\n".join(read_text(p) for p in kotlin_files() if not is_test_file(p))
+    text = read_text(readme)
+    for message, index in doc_code_ref_warnings(
+        text, read_text(main), read_text(shortcuts), source_text
+    ):
+        report.warn("doc-drift", message, f"README.md:{line_of(text, index)}")
+
+
 def version_code(version: str) -> int:
     """与 shared 的 VersionCode.of 同口径：major * 10000 + minor * 100 + patch。
 
@@ -566,6 +649,7 @@ CHECKS = [
     check_file_size,
     check_inline_regex,
     check_doc_test_count,
+    check_doc_code_refs,
     check_version_single_source,
     check_studio_package_single_source,
 ]
@@ -598,7 +682,19 @@ def print_report(report: Report) -> None:
           f"{len(report.findings) - len(report.errors) - len(report.warnings)} info")
 
 
+def _force_utf8_stdio() -> None:
+    """Windows 默认 GBK 控制台打印 ✗ / 中文时会 UnicodeEncodeError；统一改成 UTF-8 并容错。"""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError, OSError):
+                pass
+
+
 def main(argv: list[str]) -> int:
+    _force_utf8_stdio()
     parser = argparse.ArgumentParser(description="AutoJs6 Studio 仓库自检（无需 JDK）")
     parser.add_argument("--strict", action="store_true", help="warning 也当失败")
     parser.add_argument("--json", action="store_true", help="输出 JSON")

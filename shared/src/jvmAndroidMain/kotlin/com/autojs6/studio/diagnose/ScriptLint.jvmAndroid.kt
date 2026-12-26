@@ -18,6 +18,8 @@ import org.mozilla.javascript.ast.ForLoop
 import org.mozilla.javascript.ast.FunctionCall
 import org.mozilla.javascript.ast.FunctionNode
 import org.mozilla.javascript.ast.KeywordLiteral
+import org.mozilla.javascript.ast.LabeledStatement
+import org.mozilla.javascript.ast.Loop
 import org.mozilla.javascript.ast.Name
 import org.mozilla.javascript.ast.NumberLiteral
 import org.mozilla.javascript.ast.ParenthesizedExpression
@@ -130,14 +132,50 @@ internal actual fun lintScriptOrNull(source: String): List<LintFinding>? {
         is ParenthesizedExpression -> alwaysTrue(e.expression)
         else -> false
     }
-    fun hasExit(body: AstNode?): Boolean {
+    // 标签名 -> 标签所标记语句的区间。注意 outer: inner: while(...) 的多个 Label 共享同一个 statement，
+    // 取 statement 的区间比取 LabeledStatement 自身的区间更精确（不会把外层循环尾部算进内层标签）。
+    val labelRanges = mutableMapOf<String, MutableList<Pair<Int, Int>>>()
+    root.visit { x ->
+        if (x is LabeledStatement) {
+            val st = x.statement
+            if (st != null) {
+                val r = st.position to (st.position + st.length)
+                x.labels.forEach { l -> labelRanges.getOrPut(l.name) { mutableListOf() }.add(r) }
+            }
+        }
+        true
+    }
+    fun hasExit(body: AstNode?, loopStart: Int, loopEnd: Int): Boolean {
         if (body == null) return false
+        // 嵌套循环里的无标签 break 只结束内层循环；continue 只跳过本次迭代，永远不算循环出口；
+        // 带标签的 break outer 只要能跳到包住当前循环的标签语句，就能结束当前循环；
+        // return / throw / exit() 无论嵌多深都能结束外层循环，仍然算出口。
+        val nestedLoops = mutableListOf<Pair<Int, Int>>()
+        fun collectLoops(n: AstNode) {
+            n.visit { x ->
+                if (x !== body && x is Loop) {
+                    nestedLoops += x.position to (x.position + x.length)
+                }
+                true
+            }
+        }
+        collectLoops(body)
+        fun inNested(pos: Int) = nestedLoops.any { (b, e) -> pos in b until e }
         var found = false
         body.visit { n ->
             if (found) return@visit false
             when (n) {
                 is FunctionNode -> false
-                is BreakStatement, is ReturnStatement, is ThrowStatement -> { found = true; false }
+                is ReturnStatement, is ThrowStatement -> { found = true; false }
+                is BreakStatement -> {
+                    val lbl = n.breakLabel?.identifier
+                    val exits = if (lbl.isNullOrEmpty()) {
+                        !inNested(n.position)
+                    } else {
+                        labelRanges[lbl].orEmpty().any { (s, e) -> s <= loopStart && e >= loopEnd }
+                    }
+                    if (exits) { found = true; false } else true
+                }
                 is FunctionCall -> {
                     val t = n.target
                     if ((t is Name && t.identifier == "exit") ||
@@ -152,9 +190,9 @@ internal actual fun lintScriptOrNull(source: String): List<LintFinding>? {
     }
     root.visit { n ->
         val endless = when (n) {
-            is WhileLoop -> alwaysTrue(n.condition) && !hasExit(n.body)
-            is DoLoop -> alwaysTrue(n.condition) && !hasExit(n.body)
-            is ForLoop -> alwaysTrue(n.condition) && !hasExit(n.body)
+            is WhileLoop -> alwaysTrue(n.condition) && !hasExit(n.body, n.position, n.position + n.length)
+            is DoLoop -> alwaysTrue(n.condition) && !hasExit(n.body, n.position, n.position + n.length)
+            is ForLoop -> alwaysTrue(n.condition) && !hasExit(n.body, n.position, n.position + n.length)
             else -> false
         }
         if (endless) out += LintFinding(

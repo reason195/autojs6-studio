@@ -53,7 +53,7 @@ internal object DiagnoseRules681 {
                 }
                 if (b.type in V681_NATIVE_BLOCK_TYPES && deviceInfo != null) {
                     val vc = deviceInfo.versionCode.toIntOrNull()
-                    if (vc != null && vc in 1 until 5298) {
+                    if (vc != null && vc in 1 until 7732) {
                         add(
                             Issue(
                                 level = Level.WARN,

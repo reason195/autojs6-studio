@@ -68,6 +68,7 @@ import kotlinx.serialization.json.put
 
     fun StudioState.switchDevice(url: String) {
         if (url.isBlank()) return
+        if (!guardRunTargetChange(url, "切换设备")) return
         bridgeUrl = url
         repo.updateBridgeUrl(url)
         bridge.setUrl(url)
@@ -80,13 +81,19 @@ import kotlinx.serialization.json.put
     /** 测试 ProxyPin MCP 连通性：tools/list 探活（任何 MCP 服务都响应，不依赖具体工具名）。 */
     fun StudioState.testProxyPinConnection() {
         if (proxyPinUrl.isBlank()) { toast("先填 ProxyPin MCP 地址"); return }
-        scope.launch {
-            proxyPinTestStatus = "测试中…"
-            proxyPinTestLevel = "run"
-            proxyPinConn = "run"
+        val targetUrl = proxyPinUrl
+        val targetToken = proxyPinToken
+        proxyPinTestJob?.cancel()
+        proxyPinTestStatus = "测试中…"
+        proxyPinTestLevel = "run"
+        proxyPinConn = "run"
+        proxyPinTestJob = scope.launch {
+            val me = coroutineContext[kotlinx.coroutines.Job]
+            fun current() = proxyPinTestJob === me && proxyPinUrl == targetUrl && proxyPinToken == targetToken
             try {
-                proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true)
+                proxyPin.configure(targetUrl, targetToken, allowLocal = true)
                 val tools = proxyPin.listTools(timeoutMs = 15_000)
+                if (!current()) return@launch
                 val names = ((tools as? JsonObject)?.get("tools") as? JsonArray)
                     ?.mapNotNull { (it as? JsonObject)?.get("name")?.let { n -> (n as? JsonPrimitive)?.contentOrNull } }
                     .orEmpty()
@@ -106,9 +113,18 @@ import kotlinx.serialization.json.put
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!current()) return@launch
                 proxyPinTestStatus = "连接失败：${e.message}"
                 proxyPinTestLevel = "err"
                 proxyPinConn = "err"
+            } finally {
+                if (proxyPinTestJob === me) {
+                    proxyPinTestJob = null
+                    if (proxyPinTestLevel == "run") {
+                        proxyPinTestLevel = "idle"
+                        proxyPinConn = "idle"
+                    }
+                }
             }
         }
     }
@@ -151,12 +167,16 @@ import kotlinx.serialization.json.put
         persistTokens()
         if (auto.isNotEmpty()) {
             val first = auto.first()
-            bridgeUrl = first.url
-            repo.updateBridgeUrl(first.url)
-            bridge.setUrl(first.url)
-            bridgeToken = first.token.ifBlank { bridge.authMap()[normUrl(first.url)]?.removePrefix("Bearer ").orEmpty() }
-            persistBridgeConfig()
-            applyBridgeConfig()
+            if (guardRunTargetChange(first.url, "切换设备")) {
+                bridgeUrl = first.url
+                repo.updateBridgeUrl(first.url)
+                bridge.setUrl(first.url)
+                bridgeToken = first.token.ifBlank { bridge.authMap()[normUrl(first.url)]?.removePrefix("Bearer ").orEmpty() }
+                persistBridgeConfig()
+                applyBridgeConfig()
+            } else {
+                toast("已导入 ${auto.size} 台设备，但当前真机脚本仍在运行，暂不切换设备")
+            }
         }
         // ---- ProxyPin 设备（全部存入设备列表，激活第一台） ----
         var proxyApplied = 0
@@ -303,16 +323,28 @@ import kotlinx.serialization.json.put
 
     /** Copies the saved devices back out as an mcpServers JSON (tokens included only if known). */
     fun StudioState.exportMcpConfig() {
+        val devices = repo.current.bridge.devices
         val servers = buildJsonObject {
-            repo.current.bridge.devices.forEach { d ->
+            devices.forEach { d ->
                 put(d.name.ifBlank { d.url }, buildJsonObject {
                     put("url", d.url)
                     bridge.authMap()[normUrl(d.url)]?.let { auth -> put("headers", buildJsonObject { put("Authorization", auth) }) }
                 })
             }
         }
-        platform.copyToClipboard(buildJsonObject { put("mcpServers", servers) }.toString())
-        toast("已复制 ${repo.current.bridge.devices.size} 台设备的 MCP 配置（含令牌，注意别发给别人）")
+        val tokenCount = devices.count { bridge.authMap()[normUrl(it.url)] != null }
+        val json = buildJsonObject { put("mcpServers", servers) }.toString()
+        if (tokenCount > 0) {
+            pendingExportConfig = PendingExportConfig(
+                json = json,
+                deviceCount = devices.size,
+                tokenCount = tokenCount,
+                sourceLabel = "AutoJs6 设备"
+            )
+            return
+        }
+        platform.copyToClipboard(json)
+        toast("已复制 ${devices.size} 台设备的 MCP 配置")
     }
 
     /** 复制 ProxyPin 已保存设备的 mcpServers 配置；令牌按 URL 从统一令牌表取，非当前设备也能导出。 */
@@ -337,7 +369,36 @@ import kotlinx.serialization.json.put
                 })
             }
         }
-        platform.copyToClipboard(buildJsonObject { put("mcpServers", servers) }.toString())
         val withToken = authByUrl.values.count { it.isNotBlank() }
-        toast("已复制 ${devices.size} 台 ProxyPin 设备的配置（$withToken 台含令牌，注意别发给别人）")
+        val json = buildJsonObject { put("mcpServers", servers) }.toString()
+        if (withToken > 0) {
+            pendingExportConfig = PendingExportConfig(
+                json = json,
+                deviceCount = devices.size,
+                tokenCount = withToken,
+                sourceLabel = "ProxyPin 设备"
+            )
+            return
+        }
+        platform.copyToClipboard(json)
+        toast("已复制 ${devices.size} 台 ProxyPin 设备的配置")
     }
+
+    fun StudioState.confirmPendingExportConfig() {
+        val pending = pendingExportConfig ?: return
+        pendingExportConfig = null
+        platform.copyToClipboard(pending.json)
+        toast("已复制 ${pending.deviceCount} 台${pending.sourceLabel}的配置（${pending.tokenCount} 台含令牌，注意别发给别人）")
+    }
+
+    fun StudioState.cancelPendingExportConfig() {
+        pendingExportConfig = null
+    }
+
+/** 待确认的配置导出：JSON 内含明文令牌，只在用户明确确认后才写入剪贴板。 */
+data class PendingExportConfig(
+    val json: String,
+    val deviceCount: Int,
+    val tokenCount: Int,
+    val sourceLabel: String
+)

@@ -154,7 +154,7 @@ object Diagnose {
         }
 
 
-        /** 与 AutoJs6 内置名字同名（生成的 `text(…)` 会调到用户的值上）；这类积木生成时会被跳过。 */
+        /** 与 AutoJs6 内置名字同名（生成的 `text(…)` 会调到用户的值上）；生成时仍会保留，但会遮蔽同名 API。 */
         fun warnShadow(ident: String, kind: String, item: Item? = null) =
             AutoJs6Globals.reservedKind(ident)?.let { add(AutoJs6Globals.levelFor(ident), "$kind $ident $it", AutoJs6Globals.hintFor(ident), item, ruleId = "shadow_builtin") }
 
@@ -162,9 +162,9 @@ object Diagnose {
             add(
                 Level.INFO,
                 "主程序还是空的",
-                "点积木栏里的积木加入画布，或从「模板库」载入真机流程",
+                "点积木栏里的积木加入画布，或从「快速开始 / 浏览官方示例」载入真机流程",
                 ruleId = "empty_main",
-                plainReason = "画布里还没有任何动作积木，点一下积木栏或载入模板就能开始。"
+                plainReason = "画布里还没有任何动作积木，点左侧积木加入画布，或载入一个官方示例就能开始。"
             )
         }
 
@@ -582,8 +582,14 @@ object Diagnose {
             val cleaned = com.autojs6.studio.catalog.Js.moduleName(name)
             if (name.isEmpty()) add(Level.ERROR, "模块名为空", "模块名用于生成函数名，不能为空")
             else {
+                // CodeGen 用 Js.uniqueModuleNames 给后来者自动追加 _2/_3 消歧（函数声明与 moduleCall 共用同一张表），
+                // 不会再互相覆盖，这里最多提示一次可辨识性建议，不报阻断性 ERROR。
                 val prev = seenClean.put(cleaned, name)
-                if (prev != null) add(Level.ERROR, "模块名冲突：$prev / $name", "两者清洗后都变成 $cleaned，会生成同名函数互相覆盖")
+                if (prev != null) add(
+                    Level.INFO,
+                    "模块名相近：$prev / $name",
+                    "两者清洗后都是 $cleaned，生成代码会自动改为 ${cleaned}_2 区分，不影响运行"
+                )
             }
             if (m.args.isNotBlank() && !isJsIdentifierList(m.args)) {
                 add(Level.ERROR, "模块「$name」参数列表不合法：${m.args}", "参数应为逗号分隔的合法 JS 变量名，例如 title, count")

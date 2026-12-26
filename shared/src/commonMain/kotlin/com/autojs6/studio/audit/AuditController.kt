@@ -23,6 +23,10 @@ data class AuditRow(
     val name: String,
     val by: String,
     val value: String,
+    /** 实际发给桥接查询的值；Kit 的 regex 需要按 Kit 运行时的「部分匹配、忽略大小写」语义包装。 */
+    val queryValue: String = value,
+    /** Kit 正则模式（textMatches/descMatches 由 match="regex" 映射而来）：不提供覆盖语义的精确候选自动修复。 */
+    val isKitRegex: Boolean = false,
     val expr: String,
     var status: AuditStatus = AuditStatus.IDLE,
     var count: Int? = null,
@@ -63,13 +67,33 @@ class AuditController(
     fun selText(by: String, value: String): String =
         (fn[by] ?: "text") + "(" + PickerLogic.quote(value) + ")"
 
+    /**
+     * Kit 运行时用 `new RegExp(value, 'i').test(text)`：子串匹配、忽略大小写。
+     * 桥接的 *Matches 是整串匹配且区分大小写，所以体检时必须把 pattern 包成同样语义，
+     * 否则会对同一个选择器给出和真机相反的结论。报告里仍展示用户填写的原始 value。
+     */
+    private fun kitRegexQuery(pattern: String): String {
+        val t = pattern.trim()
+        if (t.isEmpty()) return ".*"
+        val hasStart = t.startsWith("^")
+        val hasEnd = t.endsWith("$")
+        val body = "(?:$t)"
+        return "(?i)" + when {
+            hasStart && hasEnd -> body
+            hasStart -> "$body.*"
+            hasEnd -> ".*$body"
+            else -> ".*$body.*"
+        }
+    }
+
     fun collect(project: Project): List<AuditRow> {
         val out = mutableListOf<AuditRow>()
         fun add(b: Block, scope: String) {
             val p = b.params
             val rawBy = p["by"]?.asText() ?: ""
             val match = p["match"]?.asText() ?: ""
-            val by = if (b.type in setOf("kitWaitFor", "kitClick")) {
+            val isKit = b.type in setOf("kitWaitFor", "kitClick")
+            val by = if (isKit) {
                 if (rawBy !in setOf("text", "desc")) return
                 when (match) {
                     "contains" -> "${rawBy}Contains"
@@ -80,6 +104,7 @@ class AuditController(
             val value = p["value"]?.asText() ?: ""
             if (by !in bySet || value.isBlank()) return
             val expr = p["expr"]?.asText()?.takeIf { it.isNotBlank() } ?: ""
+            val queryValue = if (isKit && match == "regex") kitRegexQuery(value) else value
             val def = Catalog.byType(b.type)
             out += AuditRow(
                 blockId = b.id,
@@ -87,6 +112,8 @@ class AuditController(
                 name = def?.let { Catalog.cleanName(it) } ?: b.type,
                 by = by,
                 value = value,
+                queryValue = queryValue,
+                isKitRegex = isKit && match == "regex",
                 expr = expr,
                 status = if (expr.isNotEmpty()) AuditStatus.EXPR else AuditStatus.IDLE,
                 note = if (expr.isNotEmpty()) "已填表达式，代码走 expr，by/value 不再使用" else ""
@@ -131,7 +158,7 @@ class AuditController(
 
     private suspend fun auditOne(row: AuditRow): AuditRow {
         if (row.expr.isNotEmpty()) return row.copy(status = AuditStatus.EXPR)
-        val selectors = SelectorDialectTranslator.toBridgeSelectors(row.by, row.value)
+        val selectors = SelectorDialectTranslator.toBridgeSelectors(row.by, row.queryValue)
         val selector = selectors.first()
         return try {
             val (hitCount, hitNodes) = if (selectors.size == 1) {
@@ -179,7 +206,12 @@ class AuditController(
                     } catch (_: Exception) {
                         // explainSelector 仅补充排查信息，失败时保留基础提示
                     }
-                    row.copy(status = AuditStatus.MISSING, count = 0, note = note, fix = nearFix)
+                    row.copy(
+                        status = AuditStatus.MISSING,
+                        count = 0,
+                        note = note + if (row.isKitRegex && nearFix != null) "（正则不自动替换为精确匹配，请调整正则或改用「包含」模式）" else "",
+                        fix = if (row.isKitRegex) null else nearFix
+                    )
                 }
                 1 -> {
                     val node = hitNodes.firstOrNull()?.let { PickerLogic.normalize(it) }
@@ -190,7 +222,9 @@ class AuditController(
                     var note = "命中 $hitCount 个，点击会落到第一个"
                     val first = hitNodes.firstOrNull()?.let { PickerLogic.normalize(it) }
                     var fix: Pair<String, String>? = null
-                    if (first != null) {
+                    if (row.isKitRegex) {
+                        note += "；正则不自动改成精确选择器，请在画布中调整正则或把匹配方式改为「包含」"
+                    } else if (first != null) {
                         val alternatives = PickerLogic.buildCandidates(first)
                             .filterNot { it.by == row.by && it.value == row.value }
                         for (c in alternatives) {

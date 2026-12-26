@@ -3,6 +3,7 @@ package com.autojs6.studio.ui
 import com.autojs6.studio.bridge.BRIDGE_SAFE_CHUNK_BYTES
 import com.autojs6.studio.bridge.BridgeException
 import com.autojs6.studio.bridge.ConsoleTailEntry
+import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.consoleTailPage
 import com.autojs6.studio.bridge.estimateJsonStringBytes
 import com.autojs6.studio.bridge.runScriptStructured
@@ -16,6 +17,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
     // ---- run (真机运行) ------------------------------------------------------
+    /**
+     * 运行期间是否允许把当前设备/地址改成 [newUrl]。
+     * 返回 false 时已经给出提示；调用方直接 return，不要改动 bridgeUrl / 共享 bridge。
+     */
+    internal fun StudioState.guardRunTargetChange(newUrl: String, action: String = "切换设备"): Boolean {
+        if (!running || runTargetUrl.isBlank()) return true
+        if (normUrl(newUrl) == normUrl(runTargetUrl)) return true
+        val now = nowMillis()
+        if (now - runTargetLockToastAt > 1500L) {
+            runTargetLockToastAt = now
+            toast("真机脚本正在运行，请先停止或等待完成后再$action")
+        }
+        return false
+    }
+
     fun StudioState.run() {
         if (running) return
         showPane(Pane.RUN)
@@ -30,20 +46,21 @@ import kotlinx.coroutines.launch
         runOnDevice()
     }
 
-    /** 停止真机上正在运行的脚本：优先按 executionId 精准停止，无 ID 时再回退停止全部脚本。 */
+    /** 停止真机上正在运行的脚本：只针对本次运行绑定的目标设备，不随当前界面切换而改道。 */
     fun StudioState.stopRun() {
-        if (bridgeUrl.isBlank()) return
+        val targetUrl = runTargetUrl.ifBlank { bridgeUrl }
+        if (targetUrl.isBlank()) return
         val token = runToken
         val execId = activeExecutionId
+        val targetClient = runClient ?: bridge
         scope.launch {
             try {
-                applyBridgeConfig()
                 if (execId != null) {
-                    runSuspendCatching { bridge.scriptStop(execId) }
-                        .onFailure { bridge.stopAllScripts() }
+                    runSuspendCatching { targetClient.scriptStop(execId) }
+                        .onFailure { runSuspendCatching { targetClient.stopAllScripts() } }
                     appendDevice("sys", "已请求手机停止当前脚本（#$execId）")
                 } else {
-                    bridge.stopAllScripts()
+                    targetClient.stopAllScripts()
                     appendDevice("sys", "已请求手机停止所有脚本")
                 }
                 runJob?.cancel()
@@ -130,6 +147,21 @@ import kotlinx.coroutines.launch
         runStatus = if (chunked) "分片下发中…" else "正在下发…"
         runStatusLevel = "run"
         applyBridgeConfig()
+        // 运行绑定：把本次运行的地址与令牌快照到独立客户端，后续轮询日志、查询/停止脚本
+        // 全程只用这个客户端；用户在运行中切换设备或修改地址不会把请求/停止误发到新设备。
+        val targetUrl = bridgeUrl.trim()
+        val targetKey = normUrl(targetUrl)
+        val targetAuth = bridge.authMap()[targetKey]
+            ?: bridge.currentAuthHeader()?.takeIf { normUrl(bridge.currentUrl) == targetKey }
+        val boundClient = McpClient(http, label = "AutoJs6 运行").also { c ->
+            c.setUrl(targetUrl)
+            if (!targetAuth.isNullOrBlank()) {
+                runCatching { c.setAuthFor(targetUrl, targetAuth) }
+            }
+        }
+        runTargetUrl = targetUrl
+        runAuthHeader = targetAuth
+        runClient = boundClient
         runJob = scope.launch {
             var finalStatus = "finished"
             var finalError: String? = null
@@ -143,7 +175,7 @@ import kotlinx.coroutines.launch
                 val name = (projectSnapshot.name.ifBlank { "a6studio" }) + "_" + nowMillis()
 
                 // 使用 MCP Server 官方 console_tail sinceId 游标做零重复增量拉取。
-                var sinceId: Long? = runSuspendCatching { bridge.consoleTailPage(lines = 1).latestId }.getOrNull()
+                var sinceId: Long? = runSuspendCatching { boundClient.consoleTailPage(lines = 1).latestId }.getOrNull()
                 val emittedIds = HashSet<Long>()
                 fun emitEntries(entries: List<ConsoleTailEntry>) {
                     entries.forEach { entry ->
@@ -152,7 +184,7 @@ import kotlinx.coroutines.launch
                     }
                 }
                 suspend fun pullTail() {
-                    val page = runSuspendCatching { bridge.consoleTailPage(lines = 120, sinceId = sinceId) }.getOrNull() ?: return
+                    val page = runSuspendCatching { boundClient.consoleTailPage(lines = 120, sinceId = sinceId) }.getOrNull() ?: return
                     if (page.entries.isNotEmpty()) emitEntries(page.entries)
                     page.nextSinceId?.let { next ->
                         val cur = sinceId
@@ -168,7 +200,7 @@ import kotlinx.coroutines.launch
                     }
                 }
                 val outcome = try {
-                    bridge.runScriptStructured(script, name)
+                    boundClient.runScriptStructured(script, name)
                 } finally {
                     poller.cancelAndJoin()
                 }
@@ -206,7 +238,7 @@ import kotlinx.coroutines.launch
                         while (true) {
                             delay(2_000)
                             pullTail()
-                            val active = runSuspendCatching { bridge.scriptList() }.getOrNull() ?: break
+                            val active = runSuspendCatching { boundClient.scriptList() }.getOrNull() ?: break
                             if (active.none { it.executionId == execId }) break
                         }
                         pullTail()

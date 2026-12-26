@@ -495,11 +495,13 @@ private class JsAstImporter(
 
     private fun convertForInLoop(loop: ForInLoop): Block? {
         if (!loop.isForOf) return null
-        val iterName = when (val it = loop.iterator) {
-            is VariableDeclaration -> (it.variables.singleOrNull()?.target as? Name)?.identifier
-            is Name -> it.identifier
-            else -> null
-        } ?: return null
+        // 只转换块级 `for (let x of list)`：积木生成的是 `for (let item of list)`，会新建
+        // 循环变量。裸 `for (x of list)` 和 `for (var x of list)` 会把值写进外层/函数作用域
+        // 变量（循环结束后仍可访问），`const` 则有不能重新赋值的保护；直接转成 forOf 会悄悄
+        // 改变这些语义，因此一律保留原样 rawJs。
+        val decl = loop.iterator as? VariableDeclaration ?: return null
+        if (decl.type != Token.LET) return null
+        val iterName = (decl.variables.singleOrNull()?.target as? Name)?.identifier ?: return null
         if (!Diagnose.isJsIdentifier(iterName)) return null
         val listExpr = rawExpr(loop.iteratedObject).takeIf { it.isNotBlank() } ?: return null
         val bodyBlocks = convertStatements(statementsOf(loop.body), inNestedScope = true)

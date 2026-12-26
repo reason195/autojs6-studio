@@ -419,10 +419,10 @@ fun TemplateOverlay(state: StudioState) {
                                             }
                                             Text(sample.uri.removePrefix("autojs6://samples/"), fontSize = 10.sp, color = Palette.textDim)
                                         }
-                                        SmallButton("详情", enabled = !at.deviceSamplesLoading) {
+                                        SmallButton("详情", enabled = !at.sampleDetailLoading) {
                                             state.openOfficialSampleDetail(sample)
                                         }
-                                        SmallButton("导入画布", primary = true, enabled = !at.deviceSamplesLoading) {
+                                        SmallButton("导入画布", primary = true, enabled = !at.sampleImporting) {
                                             state.importDeviceSample(sample)
                                             state.closeTemplates()
                                         }
@@ -508,13 +508,13 @@ private fun OfficialSampleDetailPane(state: StudioState, connected: Boolean) {
                 state.platformRef.copyToClipboard(source)
                 state.toast("已复制官方示例源码")
             }
-            SmallButton("导入画布", primary = true, enabled = source.isNotBlank() && !at.deviceSamplesLoading) {
+            SmallButton("导入画布", primary = true, enabled = source.isNotBlank() && !at.sampleImporting) {
                 state.importDeviceSample(sample)
                 state.closeTemplates()
             }
             SmallButton(
                 if (running) "正在运行…" else "导入并运行",
-                enabled = source.isNotBlank() && connected && !at.deviceSamplesLoading && at.sampleRunningUri == null
+                enabled = source.isNotBlank() && connected && !at.sampleImporting && at.sampleRunningUri == null
             ) {
                 state.importDeviceSample(sample, runAfterImport = true)
             }

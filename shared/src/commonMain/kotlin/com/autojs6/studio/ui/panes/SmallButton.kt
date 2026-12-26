@@ -74,7 +74,8 @@ fun SmallButton(
     val borderColor = if (variant == ButtonVariant.Danger) P.err.copy(alpha = 0.5f) else P.border
     Box(
         Modifier
-            .heightIn(min = 32.dp)
+            // 手机端可点击控件至少保留 44dp 触控高度，避免 32dp 小按钮在真机上频繁点偏。
+            .heightIn(min = 44.dp)
             .clip(shape)
             .background(bg)
             .then(

@@ -202,10 +202,10 @@ object PickerLogic {
 
     /**
      * Fallback chain `A.exists() ? A : B…` so a label change still has a second chance.
-     * Only verified candidates (count >= 0) take part, up to three links.
+     * Only candidates that actually hit something (count > 0) take part, up to three links.
      */
     fun chainExpr(candidates: List<Candidate>): String? {
-        val verified = candidates.filter { it.count != null && it.count!! >= 0 }
+        val verified = candidates.filter { it.count != null && it.count!! > 0 }
         val seen = mutableSetOf<String>()
         val exprs = mutableListOf<String>()
         for (c in verified) {

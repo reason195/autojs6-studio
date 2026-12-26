@@ -136,7 +136,7 @@ internal fun DeviceRegisteredScriptsSection(state: StudioState) {
                             else -> P.info
                         }
                         Chip(script.risk, riskColor)
-                        SmallButton("运行", primary = true, enabled = !at.registeredScriptsLoading) {
+                        SmallButton(if (at.registeredScriptRunning) "运行中…" else "运行", primary = true, enabled = !at.registeredScriptRunning) {
                             state.requestRunRegisteredScript(script, argsDraft)
                         }
                     }

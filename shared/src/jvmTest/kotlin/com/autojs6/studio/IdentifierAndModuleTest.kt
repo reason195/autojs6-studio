@@ -94,11 +94,19 @@ class IdentifierAndModuleTest {
     }
 
     @Test
-    fun `module name collision by cleaned identifier is reported`() {
+    fun `module name collision by cleaned identifier is deduped by codegen and only info`() {
         val a = StudioModule(id = "m1", name = "foo bar")
         val b = StudioModule(id = "m2", name = "foo-bar")
-        val p = projectWith(newBlock("toast", mapOf("text" to ParamValue.Text("hi"))), modules = listOf(a, b))
+        val call = newBlock("moduleCall", mapOf("module" to ParamValue.Text("m2")))
+        val p = projectWith(call, modules = listOf(a, b))
+        // CodeGen 用 uniqueModuleNames 自动改成 mod_foo_bar / mod_foo_bar_2，不会互相覆盖，
+        // 因此不能再报阻断性 ERROR，只给 INFO 提示；生成的调用也指向 _2 函数。
         val issues = Diagnose.scan(p)
-        assertTrue(issues.any { it.level == Level.ERROR && it.title.contains("模块名冲突") }, issues.toString())
+        assertFalse(issues.any { it.level == Level.ERROR && it.title.contains("模块名") }, issues.toString())
+        assertTrue(issues.any { it.title.contains("模块名相近") }, issues.toString())
+        val code = CodeGen.code(p)
+        assertContains(code, "function mod_foo_bar(")
+        assertContains(code, "function mod_foo_bar_2(")
+        assertContains(code, "mod_foo_bar_2();")
     }
 }

@@ -2,8 +2,22 @@ package com.autojs6.studio.ui
 
 import com.autojs6.studio.model.Block
 
-/** C4：会改写手机状态的 MCP 工具，一键直发前需要轻确认。 */
-private val RISKY_TOOL_RE = Regex("""(shell|exec|files?_(write|delete|remove|move|rename)|app_(kill|uninstall|clear)|script_(run|stop)|install|reboot|kill)""", RegexOption.IGNORE_CASE)
+/**
+ * C4：会改写手机状态的 MCP 工具，一键直发前需要轻确认。
+ *
+ * 覆盖范围：
+ * - shell / 执行命令、安装卸载、重启/杀进程；
+ * - 文件写入/删除/移动/新建目录；
+ * - 运行或停止脚本；
+ * - ProxyPin 的规则/断点/映射/主机/脚本等写操作（create/update/remove/add/toggle/set…）；
+ * - camelCase 形式（writeFile / deleteFile / runScript / killApp 等），防止换名绕过。
+ */
+private val RISKY_TOOL_RE = Regex(
+    """(^|_)(shell|exec|install|uninstall|reboot|kill|delete|remove|write|mkdir|rename|move|run|stop|clear|replay|send|toggle|create|update|add|set|enable|disable|start)($|_)|""" +
+        """files?_(write|delete|remove|move|rename|mkdir)|app_(kill|uninstall|clear)|script_(run|stop)|""" +
+        """writeFile|deleteFile|removeFile|moveFile|renameFile|mkdir|exec|shell|runScript|stopScript|killApp|installApp|uninstallApp|clearApp|reboot""",
+    RegexOption.IGNORE_CASE
+)
 
 fun isRiskyDeviceTool(name: String): Boolean = RISKY_TOOL_RE.containsMatchIn(name)
 

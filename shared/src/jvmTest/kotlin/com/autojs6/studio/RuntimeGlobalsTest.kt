@@ -31,8 +31,9 @@ class RuntimeGlobalsTest {
 
     @Test
     fun variableNamedLikeGlobalApiIsFlaggedAndSkipped() {
+        // 普通内置 API 同名不再由 CodeGen 拦截（避免误伤合理复用），改为生成后由 Diagnose 给出 WARN 提醒。
         val js = CodeGen.code(projectWith(newBlock("varSet", mapOf("name" to ParamValue.Text("text"), "expr" to ParamValue.Text("1")))))
-        assertTrue(js.contains("与内置 API 同名，已跳过"), js)
+        assertTrue(js.contains("let text = 1;"), js)
         val issues = Diagnose.scan(projectWith(newBlock("varSet", mapOf("name" to ParamValue.Text("text"), "expr" to ParamValue.Text("1")))))
         val hit = issues.single { it.ruleId == "shadow_builtin" }
         assertEquals(com.autojs6.studio.diagnose.Level.WARN, hit.level, "普通名字冲突只是提醒，不是错误")

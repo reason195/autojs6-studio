@@ -412,7 +412,7 @@ object Catalog {
                 sel(
                     "key", "按键", "back", listOf(
                         SelectOption("back", "返回"), SelectOption("home", "Home"),
-                        SelectOption("recents", "任务键"), SelectOption("menu", "菜单"),
+                        SelectOption("recents", "任务键"), SelectOption("menu", "菜单（需 Root/Shizuku）"),
                         SelectOption("notifications", "通知栏")
                     )
                 )
@@ -422,7 +422,8 @@ object Catalog {
                 "back" -> if (c.usesKit) "\$kit.back();" else "back();"
                 "home" -> "home();"
                 "recents" -> "recents();"
-                "menu" -> "KeyCode(\"KEYCODE_MENU\");"
+                // 官方离线文档：KeyCode 依赖 Shizuku 或 Root Shell 发送按键事件
+                "menu" -> "// 需要 Root 或 Shizuku 权限，无权限时按键可能无效\nKeyCode(\"KEYCODE_MENU\");"
                 "notifications" -> "notifications();"
                 else -> if (c.usesKit) "\$kit.back();" else "back();"
             }

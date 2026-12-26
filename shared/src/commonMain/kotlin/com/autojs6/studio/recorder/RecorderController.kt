@@ -336,6 +336,7 @@ setInterval(function () {}, 1000);
                 it.copy(
                     status = RecorderStatus.DONE,
                     events = events,
+                    inserted = 0,
                     consecutiveTimeouts = 0,
                     note = if (events.isEmpty()) "手机上的 $OUT_PATH 里还没有内容（这次录制没有写出事件，或工作目录不对）。"
                     else "已读到 ${events.size} 行事件，点「生成积木」把它们变成积木。"
@@ -484,7 +485,8 @@ setInterval(function () {}, 1000);
                 "long_click" -> {
                     val sel = pickSelector(e)
                     if (sel != null) newBlock("longClickNode", mapOf("by" to ParamValue.Text(sel.first), "value" to ParamValue.Text(sel.second)))
-                    else newBlock("coordClick", mapOf("x" to ParamValue.Num(e.x.toDouble()), "y" to ParamValue.Num(e.y.toDouble())))
+                    // 没有唯一选择器时不能用 coordClick 冒充长按：那是单击，语义完全不同。
+                    else newBlock("rawJs", mapOf("code" to ParamValue.Text("longClick(${e.x}, ${e.y});")))
                 }
                 "input" -> {
                     val sel = pickSelector(e)
@@ -492,8 +494,20 @@ setInterval(function () {}, 1000);
                         "setTextNode",
                         mapOf("by" to ParamValue.Text(sel.first), "value" to ParamValue.Text(sel.second), "text" to ParamValue.Text(e.text))
                     ) else newBlock(
-                        "setTextNode",
-                        mapOf("by" to ParamValue.Text("className"), "value" to ParamValue.Text("android.widget.EditText"), "text" to ParamValue.Text(e.text))
+                        // 官方文档：不带下标的 input(text) / setText(text) 都会作用到屏幕上「所有输入框」，
+                        // 绝不能作为无选择器兜底。先点击录制坐标让原输入框获得焦点，再只对刚获得焦点的
+                        // EditText 调用 setText（e.text 来自无障碍 ev.text 拼接，是整框文本而非增量）。
+                        "rawJs",
+                        mapOf(
+                            "code" to ParamValue.Text(
+                                "click(${e.x}, ${e.y});\n" +
+                                    "sleep(200);\n" +
+                                    "var _et = focused(true).findOne(800);\n" +
+                                    "if (_et && String(_et.className()).indexOf('EditText') >= 0) {\n" +
+                                    "    _et.setText(${com.autojs6.studio.picker.PickerLogic.quote(e.text)});\n" +
+                                    "}"
+                            )
+                        )
                     )
                 }
                 "scroll" -> {

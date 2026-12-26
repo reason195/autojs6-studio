@@ -106,15 +106,12 @@ object CodeGen {
         val identKeys = Diagnose.identifierParams[block.type].orEmpty()
         for (key in identKeys) {
             val raw = ctx.str(block, key).trim()
-            // 与 AutoJs6 内置 API 同名的变量会遮蔽它（`let text = 1` 之后 `text("确定")` 调到数字）；
-            // 护栏名 `Kit` / `$kit` 更糟：重复声明或 TDZ 让整段脚本不执行。两者都拒绝生成并留下说明，
-            // 否则"报了问题还照旧产出坏脚本"——体检通过与否都不影响用户点运行。
-            if (raw.isNotEmpty() && (!Diagnose.isJsIdentifier(raw) ||
-                    com.autojs6.studio.diagnose.AutoJs6Globals.reservedKind(raw) != null)
-            ) {
-                val builtin = Diagnose.isJsIdentifier(raw) && raw !in setOf("Kit", "\$kit")
-                val why = if (builtin) "与内置 API 同名，已跳过" else "非法标识符已跳过"
-                return "// $why: ${Js.commentSafe("${block.type}.$key = $raw")}"
+            // 非法标识符直接跳过（语法错误会让整段脚本不执行）。
+            // 护栏名 `Kit` / `$kit` 也必须拒绝：重复声明或 TDZ 让整段脚本不执行。
+            // 普通内置 API 同名（如 `let text = ...`）只由体检给出 WARN 提示，不再静默丢弃积木——
+            // 用户写的就是这段逻辑，是否改名由用户决定；静默跳过会和体检说的「这类积木生成时会被跳过」互相矛盾。
+            if (raw.isNotEmpty() && (!Diagnose.isJsIdentifier(raw) || raw == "Kit" || raw == "\$kit")) {
+                return "// 非法或冲突的护栏名，已跳过: ${Js.commentSafe("${block.type}.$key = $raw")}"
             }
         }
         return try {

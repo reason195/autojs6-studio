@@ -24,7 +24,8 @@ internal fun StudioState.anyModalOpen(): Boolean =
     overlay != Overlay.NONE || showTemplatePicker || showGuide ||
         showNewProjectConfirm || stepPreviewOpen || stepReplaceConfirmOpen ||
         stepDiscardConfirmOpen || stepErrorDialog.isNotBlank() ||
-        deviceScriptsDialogOpen || pendingRiskyTool != null || LibraryUi.open
+        deviceScriptsDialogOpen || pendingRiskyTool != null || pendingRiskyToolModule != null ||
+        pendingExportConfig != null || LibraryUi.open
 
 /**
  * Keyboard shortcuts matching the web build: F5 run on device, F7 diagnose, F8 audit,
@@ -62,6 +63,8 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
                     if (hasModal) {
                         // 从最上层往下关一层：一个 Esc 只关一个弹层，不要把整摞弹窗一起清掉。
                         when {
+                            state.pendingExportConfig != null -> state.cancelPendingExportConfig()
+                            state.pendingRiskyToolModule != null -> state.cancelPendingRiskyToolModule()
                             state.pendingRiskyTool != null -> state.cancelPendingRiskyTool()
                             state.stepErrorDialog.isNotBlank() -> state.stepperDismissError()
                             state.stepPreviewOpen -> state.stepperCancelPreview()

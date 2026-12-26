@@ -50,9 +50,15 @@ class AndroidPlatform(private val ctx: Context) : Platform {
         true
     }.getOrDefault(false)
 
-    /** 能驱动真机（MCP 令牌）或调用付费模型（AI key）的文件。 */
+    /**
+     * 能驱动真机（MCP 令牌 / 本机预置令牌）或调用付费模型（AI key）的文件。
+     * 工具模块配置里也可能带默认令牌或端点，同样不保留 `.bak`。
+     */
     private fun isSecret(name: String) =
-        name.startsWith("a6studio.tokens") || name.startsWith("a6studio.ai.")
+        name.startsWith("a6studio.tokens") ||
+            name.startsWith("a6studio.ai.") ||
+            name.startsWith("tokens.presets.local") ||
+            name.startsWith("a6studio.toolmodules")
 
     override suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String? =
         suspendCancellableCoroutine { cont ->

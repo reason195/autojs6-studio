@@ -3,28 +3,21 @@ package com.autojs6.studio.config
 import com.autojs6.studio.model.DeviceEntry
 
 /**
- * Frequently used device addresses, shipped as defaults so the device dropdown is populated on
- * first run. **Tokens are deliberately not in this file**: this repository is public, and a token
- * committed here is a token leaked to everyone (git history keeps it even after deletion).
- * Preset tokens live in the user's private config dir instead — see [PresetTokens.PATH].
- *
- * 预置四台真机地址（用户自己的设备，开箱即用）：
- *  - AutoJs6（MCP 自动化桥）一加 12 / 魅族 17 Pro，端口 9637
- *  - ProxyPin（抓包流量）一加 12 / 魅族 17 Pro，端口 9127
- * 令牌放本机 [PresetTokens.PATH]；内网 192.168.x 地址，仅在持局域网访问权的设备上有意义。
+ * Default endpoint settings. **Neither addresses nor tokens of a developer's LAN devices are
+ * hardcoded in this public repository.** Preset devices and their tokens are read from the user's
+ * own private [PresetTokens.PATH] file on this machine; saved devices live in project/user config.
  */
 object AppConfig {
-    /** AutoJs6 真机桥设备（真机页「连接」→ AutoJs6 MCP 下拉）。 */
-    val devices: List<DeviceEntry> = listOf(
-        DeviceEntry("http://192.168.1.6:9637/mcp", "AutoJs6-Oneplus-12"),
-        DeviceEntry("http://192.168.1.17:9637/mcp", "AutoJs6-Meizu-17-Pro")
-    )
+    /** 预留预置位（默认空表，不再内置作者内网 IP）；预置设备来自本机私有 [PresetTokens.PATH]。 */
+    val devices: List<DeviceEntry> = emptyList()
 
-    /** ProxyPin 抓包设备（真机页「连接」→ ProxyPin MCP 下拉）。 */
-    val proxyPinDevices: List<DeviceEntry> = listOf(
-        DeviceEntry("http://192.168.1.6:9127/mcp", "ProxyPin-OnePlus-12"),
-        DeviceEntry("http://192.168.1.17:9127/mcp", "ProxyPin-Meizu-17-Pro")
-    )
+    /** 预留预置位（默认空表）；ProxyPin 预置设备同样来自本机私有 [PresetTokens.PATH]。 */
+    val proxyPinDevices: List<DeviceEntry> = emptyList()
 
-    val defaultUrl: String get() = devices.firstOrNull()?.url ?: ""
+    /**
+     * 首次启动的默认桥接地址：故意留空，不自动连接任何内置 IP。
+     * 预置设备只作为下拉候选（由用户主动选择后才连接），避免把内网地址写死进默认配置，
+     * 也避免首次打开就拿一个不属于当前网络的地址反复探活。
+     */
+    const val defaultUrl: String = ""
 }

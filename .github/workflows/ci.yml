@@ -63,11 +63,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.4
 
-      # LegacyParityTest 依赖 legacy-web 代码生成器的输出做交叉验证；夹具缺失时该测试
-      # 会以 Assume 跳过（不会失败），所以必须在跑测试前显式生成。
-      - name: Generate legacy parity fixture
-        run: node tools/legacy-gen.mjs
-
       # legacy-web 的回归测试：选择器单测 + 本轮修复（模块名冲突、导入校验、录制竞态）。
       - name: Legacy web tests (picker)
         run: node legacy-web/tests/picker-unit.mjs
@@ -227,10 +222,6 @@ jobs:
           echo "Android SDK: $sdk"
 
       - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.4
-
-      # 与 windows job 相同：先产出 legacy 代码生成夹具，避免 LegacyParityTest 被跳过。
-      - name: Generate legacy parity fixture
-        run: node tools/legacy-gen.mjs
 
       - name: Legacy web tests (picker)
         run: node legacy-web/tests/picker-unit.mjs

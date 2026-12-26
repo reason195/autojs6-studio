@@ -181,7 +181,7 @@ internal fun shouldDockNodeCardAtTop(sel: LayoutNode, screenHeight: Int): Boolea
 }
 
 /**
- * 结合节点边界与停靠方向计算弹窗最大高度占比，确保弹窗边缘与选中节点保持留白，不遮住目标绿框/蓝框。
+ * 结合节点边界与停靠方向计算弹窗最大高度占比，确保弹窗边缘与选中节点保持留白，不遮住目标布局框/高亮框。
  */
 internal fun computeNodeCardMaxHeightFraction(sel: LayoutNode, screenHeight: Int, dockTop: Boolean): Float {
     val h = screenHeight.coerceAtLeast(1).toFloat()
@@ -351,9 +351,9 @@ fun LayoutBoundsInspector(
                         val sel = selected
                         if (sel == null) {
                             StudioCard {
-                                Text("点击左侧任意绿框选中控件", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                                Text("点击左侧任意布局框选中控件", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = P.text)
                                 Text(
-                                    "当前共 ${drawnNodes.size} 个布局框。\n点击后可点选多种推荐锚点（如子锚点 ↑pN / 抗改版自动找可点父层 / 兄弟锚点），支持「父节点 ↑」逐级上爬与「隐藏遮挡层」穿透遮挡。",
+                                    "当前共 ${drawnNodes.size} 个布局框（绿=可定位/可点击，橙/青=视觉识别，金=搜索命中）。\n点击后可点选多种推荐锚点（如子锚点 ↑pN / 抗改版自动找可点父层 / 兄弟锚点），支持「父节点 ↑」逐级上爬与「隐藏遮挡层」穿透遮挡。",
                                     fontSize = 11.5.sp,
                                     color = P.textDim,
                                     lineHeight = 18.sp
@@ -425,7 +425,7 @@ fun LayoutBoundsInspector(
                                 color = com.autojs6.studio.ui.OverlayColors.chipBg
                             ) {
                                 Text(
-                                    "共 ${drawnNodes.size} 个绿框 · 点任意一格选中",
+                                    "共 ${drawnNodes.size} 个布局框 · 点任意一格选中",
                                     fontSize = 11.sp,
                                     color = Color.White,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -461,8 +461,8 @@ fun LayoutBoundsInspector(
                         }
                     } else {
                         val dockTop = manualDockTop ?: shouldDockNodeCardAtTop(sel, dh)
-                        val maxFrac = computeNodeCardMaxHeightFraction(sel, dh, dockTop).coerceAtLeast(0.44f)
-                        val maxCardH = (this@BoxWithConstraints.maxHeight * maxFrac).coerceAtLeast(220.dp)
+                        val maxFrac = computeNodeCardMaxHeightFraction(sel, dh, dockTop)
+                        val maxCardH = (this@BoxWithConstraints.maxHeight * maxFrac).coerceAtMost(this@BoxWithConstraints.maxHeight * 0.46f)
                         Box(
                             Modifier
                                 .align(if (dockTop) Alignment.TopCenter else Alignment.BottomCenter)
@@ -708,7 +708,7 @@ private fun SelectedNodeCard(
                 if (onToggleDockPosition != null) {
                     Box(
                         Modifier
-                            .size(26.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(P.panelAlt)
                             .clickable(onClick = onToggleDockPosition),
@@ -724,13 +724,13 @@ private fun SelectedNodeCard(
                 }
                 Box(
                     Modifier
-                        .size(26.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(P.panelAlt)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = "收起", tint = P.textDim, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Filled.Close, contentDescription = "收起", tint = P.textDim, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -761,7 +761,7 @@ private fun SelectedNodeCard(
                 if (onToggleDockPosition != null) {
                     Box(
                         Modifier
-                            .size(24.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
                             .background(P.panelAlt)
                             .clickable(onClick = onToggleDockPosition),
@@ -777,7 +777,7 @@ private fun SelectedNodeCard(
                 }
                 Box(
                     Modifier
-                        .size(24.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(P.panelAlt)
                         .clickable(onClick = onDismiss),

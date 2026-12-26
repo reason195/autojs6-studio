@@ -107,7 +107,8 @@ class PickerController(
                     if (valid && seen.add(key)) merged += n
                 }
             }
-            val nodes = merged.toList()
+            // 补充节点追加在末尾，合并后统一重算 parentIndex，否则补充节点永远没有父级链。
+            val nodes = PickerLogic.linkParentsByDepth(merged)
             val (w, h) = PickerLogic.deviceSize(nodes)
             val window = data["window"] as? JsonObject
             val pkg = window?.get("packageName")?.toString()?.trim('"').orEmpty()

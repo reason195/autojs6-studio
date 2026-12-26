@@ -30,23 +30,15 @@ Windows / macOS / Linux 桌面端用 Compose Desktop，Android 用 Jetpack Compo
 ./gradlew :androidApp:assembleDebug
 # 产物：androidApp/build/outputs/apk/debug/androidApp-debug.apk
 # debug 与 release 使用同一 applicationId（com.autojs6.studio），不区分、共享同一份私有数据。
+# ⚠ debug APK 用仓库里公开的 tools/debug.keystore 签名，任何人都能伪造升级包；
+#   只用于本机调试，不要分发或覆盖正式版安装，正式发布必须使用正式签名的 release 包。
 
-# 核心逻辑单测（约 460 项）
+# 核心逻辑单测（约 480 项）
 ./gradlew :shared:jvmTest
 
 # 仓库自检（不需要 JDK：颜色写死、单文件超预算、注释占位符、文档漂移、函数体里现编正则）
-python3 tools/audit.py
+python tools/audit.py   # Linux/macOS 可用 python3 tools/audit.py
 ```
-
-其中 `LegacyParityTest` 会把 Kotlin 代码生成器的输出与旧 Web 生成器逐行对比。先生成夹具
-（`legacy-web/js/codegen.js` 原样运行）：
-
-```bash
-node tools/legacy-gen.mjs     # 写出 build/crosscheck/legacy*.js
-./gradlew :shared:jvmTest
-```
-
-没有夹具时该用例会打印 `SKIP` 并直接返回，其余用例照常执行。
 
 **在 ARM Linux / 手机（proot Ubuntu）上构建**：Google 不发 arm64 的 `aapt2`，`sdkmanager`
 装下来的那个一执行就是 `Exec format error`，而 Ubuntu 自带的 `aapt2 2.19` 又读不了 API 35 的
@@ -85,7 +77,7 @@ MSI → 免安装包，产物以 `windows-x64` 附件上传；jpackage 失败时
 一并存下来（它只会报一个 `exit 311`，日志才是线索）。
 
 **发版就一个动作**：把 `gradle.properties` 的版本号改好、在 `docs/release-notes.md` 里加一节
-`## v<版本>`、提交后推 tag（`git tag v1.0.1 && git push origin v1.0.1`）。CI 会构建三件产物、
+`## v<版本>`、提交后推 tag（`git tag v<版本> && git push origin v<版本>`）。CI 会构建三件产物、
 算 SHA-256、创建或更新同名 Release，并把该版本小节的说明写进正文——发布说明里的哈希永远等于
 上传的文件。本地复现同一套产物：
 
@@ -108,8 +100,9 @@ sdk.dir=C\:\\Users\\<你>\\AppData\\Local\\Android\\Sdk
 
 ```bash
 A6STUDIO_SCREENSHOT=/tmp/shot.png ./gradlew :desktop:run
-# 可加 A6STUDIO_SCREENSHOT_PANE=run|test|diag|device|help
-#   与 A6STUDIO_SCREENSHOT_ACTION=run|tests|audit|recorder
+# 可加 A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help
+#   与 A6STUDIO_SCREENSHOT_ACTION=guide|templates|library|audit|recorder|run|step
+#   主题：A6STUDIO_SCREENSHOT_THEME=dark|light
 # 窄屏（手机）布局：A6STUDIO_WIDTH=760 A6STUDIO_HEIGHT=900
 ```
 
@@ -120,13 +113,13 @@ shared/                      一套代码，两端复用
   src/commonMain/            平台无关：模型、积木目录、代码生成、诊断、桥接、拾取/体检/录制、Compose UI
     model/                   Project / Block / TreeOps / 示例项目 / 持久化接口
     catalog/                 60+ 积木定义 + AutoJs6 代码模板 + 代码生成器
-    runtime/                 运行时类型 + RunEngine 接口 + 模拟设备状态机
+    runtime/                 运行时类型、RunEngine 接口与内置护栏（Aj6KitRuntime）脚本源码
     diagnose/                静态规则 + 运行日志回放
     bridge/                  MCP over HTTP 客户端（Ktor）
     picker/                  控件拾取：候选合成、唯一性校验、兜底表达式、区域下钻
     audit/                   选择器体检（逐条校验 + 可一键修好）
     recorder/                真机录制（设备侧监听脚本 + 事件转积木）
-    ui/                      Compose UI：三栏布局、画布、七个页签、六个弹层
+    ui/                      Compose UI：三栏布局、画布、六个页签（代码/运行/诊断/真机/AI·抓包/帮助）、分步搭建与弹层
   src/jvmAndroidMain/        Rhino 引擎（桌面与 Android 共用）
   src/jvmMain/               桌面：项目存储 + 图片解码
   src/androidMain/           Android：项目存储 + 图片解码
@@ -155,8 +148,8 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
 ---
 ## 界面
 
-三栏：左侧积木库、中间画布、右侧七个页签（代码 / 运行 / 测试 / 诊断 / 真机 / 抓包 / 帮助）。
-窄屏（手机）自动切换成「编辑（画布 + 积木）/ 面板 / 引导生成」三个视图。
+三栏：左侧积木库、中间画布、右侧六个页签（运行 / 代码 / 真机 / 诊断 / AI·抓包 / 帮助）。
+窄屏（手机）改为底部导航 `画布 / 工作台 / 真机 / 分步搭建` + 「⋯」，其中「工作台」内切换除「真机」外的五个页签（真机走底部独立入口）。
 
 **没有顶栏**。全局入口都在底栏：
 
@@ -174,7 +167,7 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
    点一下才展开。
 3. **运行**：通过 MCP 把生成的脚本发给已连接的 AutoJs6 真机执行，运行中实时增量回读日志。
    从手机拉取或推送过的脚本会记住路径，代码页顶栏「↑ 同步到 xxx.js」一键写回。
-4. **测试**：每个用例是一段可执行断言，可用 `$setScreen` / `$state` / `$run` / `$log` / `assert`。
+4. **AI·抓包**：子页「AI 生成脚本」用一句话与真机控件树生成可运行积木脚本；子页「ProxyPin 抓包」查看深链抓取的请求/响应、历史会话与接口搜索，并可一键把接口生成脚本。
 5. **诊断**：积木级静态规则（空定位、无 `auto.waitFor()`、无收工判定等）+ 脚本级 AST 静态线索（带代码行号，点代码行可反选积木）
    + 真机运行日志回放。
 6. **拾取**：参数旁 `⌖` 连真机取控件，按 `id → id 正则 → text → desc → textContains` 合成候选，
@@ -188,8 +181,8 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
 
 ## 快捷键
 
-`F5` 运行 · `Shift+F5` 停止 · `F6` 测试 · `F7` 诊断 · `F8` 体检 · `F9` 录制
-`Ctrl+S` 保存 · `Ctrl+Z` 撤销 · `Ctrl+E` 导出 JS · `Esc` 关闭面板/取消选中
+`F5` 运行 · `Shift+F5` 停止 · `F7` 诊断 · `F8` 体检 · `F9` 录制
+`Ctrl+S` 保存 · `Ctrl+Z` 撤销 · `Ctrl+E` 导出 JS · `Ctrl+K` 搜索积木 · `Esc` 关闭面板/取消选中
 `Delete` 删除选中积木
 
 ## 积木覆盖的 AutoJs6 能力
@@ -308,17 +301,16 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
 
 **已在本次改版中实测：**
 
-- `./gradlew :shared:jvmTest` 约 460 项通过（代码生成、语法守卫、旧版逐行对齐、id 唯一性、树操作/撤销、模块作用域、
-  Rhino 后台运行完整示例、死循环超时与手动停止控制、三个内置测试用例、SSE 分帧与分块 UTF-8 解码、导入脚本的
-  语句顺序与嵌套、模拟器 Java 互操作拦截、拾取器候选/评分/兜底链/区域层级、录制解析与坐标归一化、坏项目文件
-  备份与保存失败上报、转义一致性）。
-- `./gradlew :androidApp:assembleDebug` 产出 11.8 MB debug APK。
+- `./gradlew :shared:jvmTest` 约 480 项通过（代码生成、语法守卫、id 唯一性、树操作/撤销、模块作用域、
+  Rhino 语法解析与 JS 导入、死循环超时与手动停止控制、SSE 分帧与分块 UTF-8 解码、导入脚本的
+  语句顺序与嵌套、AI 控机高危动作拦截与审批、凭据导出保护、拾取器候选/评分/兜底链/区域层级、
+  录制解析与坐标归一化、坏项目文件备份与保存失败上报、转义一致性）。
+- `./gradlew :androidApp:assembleDebug` 产出 debug APK。
 - **Linux 也能构建**：CI 的 `linux` job（ubuntu-latest）跑通编译、单测与 `:desktop:createDistributable`，
   产物里的 `bin/AutoJs6 Studio` 是 22 KB 的可执行启动器。macOS 仍未验证、也未出安装包。
-- `./gradlew :desktop:run` 启动成功，逐页截图核对过：代码页（含语法高亮般的基础着色与选中行高亮）、
-  运行页（模拟手机跑完整流程，日志显示 3 个任务完成、空弹窗、收工）、测试页（3 个用例可见可编辑）、
-  诊断页、真机页、帮助页、体检弹层、录制弹层、以及 760px 窄屏的手机布局。
-- 快速开始页 + 5 步指南 + 模板库（18 个模板）已在桌面端与一加 CPH2581 / 魅族 17 Pro 上核对。
+- `./gradlew :desktop:run` 启动成功，逐页截图核对过：代码页（语法高亮与选中行高亮）、运行页、
+  诊断页、真机页、AI·抓包页、帮助页、官方示例/体检/录制/分步搭建界面，以及 760px 窄屏的手机布局。
+- 快速开始页 + 5 步指南 + 官方示例离线缓存/详情预览已在桌面端与一加 CPH2581 / 魅族 17 Pro 上核对。
 - 去顶栏 / 双连接灯 / 运行与撤销归位后的布局，用桌面端离屏渲染（`A6STUDIO_SCREENSHOT`）出
   1280×860 与 760×900 两张图逐项核对，并装到魅族 17 Pro 上实机启动确认。
 - 真机 MCP 核心链路已在魅族 17 Pro（Android 13 / AutoJs6 6.8.0）实测跑通：Ping 366–540ms、
@@ -329,18 +321,16 @@ A6_MCP_URL=http://<手机IP>:9637/mcp A6_MCP_TOKEN=<令牌>   ./gradlew :shared:
 - 拾取器（截图叠热区与框选下钻）、体检一键修好、录制「读取并生成」的端到端真机交互，目前主要通过 `legacy-web/tests/mock-mcp.mjs` 夹具与纯逻辑单测覆盖。
 - macOS / Linux 安装包构建（需对应系统环境）、Android release 签名。
 
-**已知差异（相比 legacy-web）：**
+**与旧 Web 版的差异：**
 
-- 画布暂未实现「从积木库拖拽建新积木」，改为点击追加 + 长按卡片拖动排序（桌面和手机手势都可用）。
-- 模拟器的 API 覆盖是行为近似，不是完整 AutoJs6 引擎；真机差异（H5 渲染时机、无障碍树刷新、
-  厂商弹窗）只能在真机上验证。
-- 示例项目全部用表达式定位京东页面，因此「体检」对示例项目显示 0 个可体检项——这是预期行为，
-  自己拖入 `clickNode` 这类用 `by/value` 的积木后才有体检对象。
+- 桌面宽屏支持从积木库直接拖拽积木到画布（插入/嵌套），也保留点击追加与长按卡片拖动排序；手机端以点击追加 + 长按排序为主。
+- 旧版内置模拟运行已移除，脚本一律在真机上执行；电脑端只用 Rhino 做导入与静态体检（不支持 `class` / `async` 等真机独有的 Rhino 2.0 语法）。
 
 ## 安全边界
 
 - 电脑端**从不执行**导入或生成的脚本（只做 Rhino 语法解析），导入来历不明的 `.js` 不会在电脑上执行代码。
-- 真机工具页对 `shell_exec`、`files_write`、`app_kill` 等高危 MCP 工具，一键执行前会弹确认。
+- 真机工具页对 `shell_exec`、`files_write`、`app_kill` 等高危 MCP 工具，以及含高危工具模块的流程，一键执行前会弹确认；AI 控机遇到支付、删除、授权、验证码等操作强制人工审批。
+- 含令牌的远端地址（非本机/局域网）必须使用 HTTPS；导出含令牌的 MCP/ProxyPin 配置前会二次确认，导出项目会拦截疑似明文凭据；Android 备份/数据迁移明确排除令牌与工具模块文件。
 - AI 系统提示词把控件文本、抓包内容和日志一律当作不可信数据；遇到 429/5xx 最多退避重试 2 次。
 
 ### 旧模拟器说明（已移除，仅存档）

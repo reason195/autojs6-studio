@@ -66,7 +66,7 @@ class OptimizationReviewTest {
             val p = projectWith(newBlock("varSet", mapOf("name" to ParamValue.Text(reserved), "expr" to ParamValue.Text("1"))))
             val code = CodeGen.code(p)
             assertFalse(code.contains("let $reserved ="), "$reserved 不该被生成成 let 声明：\n$code")
-            assertTrue(code.contains("非法标识符已跳过"), "应留下跳过说明：\n$code")
+            assertTrue(code.contains("非法或冲突的护栏名，已跳过"), "应留下跳过说明：\n$code")
         }
     }
 

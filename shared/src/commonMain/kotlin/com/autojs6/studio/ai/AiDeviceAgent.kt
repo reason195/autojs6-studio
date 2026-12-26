@@ -1,5 +1,6 @@
 package com.autojs6.studio.ai
 
+import com.autojs6.studio.bridge.parseCompactUiDump
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.config.StudioAppIds
 import com.autojs6.studio.model.Project
@@ -190,55 +191,6 @@ interface AgentDeviceDriver {
     suspend fun waitMs(ms: Long)
     suspend fun runScriptAndInspect(jsSource: String, scriptName: String, observeAfterMs: Long): AgentScriptRunResult
     suspend fun stopAllScripts()
-}
-
-/**
- * 独立于大模型的高危动作硬拦截护栏：
- * 任何支付、下单、转账、删除、注销、授权、验证码等高风险操作必须经用户明确点击「允许」才放行。
- */
-object HighRiskActionGuard {
-    private val HIGH_RISK_KEYWORDS = listOf(
-        "立即支付", "确认支付", "去付款", "确认付款", "付款", "支付",
-        "立即下单", "提交订单", "确认购买", "立即购买", "去结算", "结算",
-        "转账", "提现", "充值", "发红包", "打赏",
-        "永久删除", "彻底删除", "删除账号", "注销账号", "清空全部", "解除绑定", "解绑",
-        "确认授权", "同意授权", "获取验证码", "发送验证码", "验证码",
-        "卸载", "恢复出厂", "格式化"
-    )
-
-    fun detectRiskReason(decision: AgentDecision, targetNode: LayoutNode?): String? {
-        if (decision.riskReason.isNotBlank()) return decision.riskReason.trim()
-        // 打开链接不看“文案关键词”：屏幕文本可被注入。非 http(s) scheme（intent/file/content…）
-        // 一律人工确认，避免页面文字诱导 AI 无确认拉起任意组件。
-        if (decision.action == AgentActionType.OPEN_URL) {
-            val scheme = decision.url.trim().substringBefore(':', "").lowercase()
-            if (scheme != "http" && scheme != "https") {
-                return "要打开非 http(s) 链接（${scheme.ifBlank { "空 scheme" }}），可能触发系统组件或本地文件，需人工确认"
-            }
-        }
-        if (decision.action !in setOf(
-                AgentActionType.CLICK_NODE,
-                AgentActionType.CLICK_XY,
-                AgentActionType.INPUT_TEXT,
-                AgentActionType.OPEN_URL
-            )
-        ) {
-            return null
-        }
-        val combined = buildString {
-            append(decision.label).append(' ')
-            append(decision.value).append(' ')
-            append(decision.text).append(' ')
-            append(decision.url).append(' ')
-            if (targetNode != null) {
-                append(targetNode.text).append(' ')
-                append(targetNode.desc).append(' ')
-                append(targetNode.id)
-            }
-        }
-        val hit = HIGH_RISK_KEYWORDS.firstOrNull { kw -> combined.contains(kw, ignoreCase = true) }
-        return hit?.let { "动作涉及敏感操作「$it」，需人工确认后才允许执行" }
-    }
 }
 
 /**
@@ -543,8 +495,9 @@ object AiDeviceAgentEngine {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // 若开启多模态看图后遇到纯文本模型报 400/不支持图片，自动降级为纯控件树重试一次
-                if (visionActive) {
+                // 只在错误明确指向「图片/多模态不被支持」时降级重试；网络超时、鉴权失败等
+                // 直接抛出，避免白白再等一次同样的超时。
+                if (visionActive && isVisionUnsupportedError(e)) {
                     visionActive = false
                     onProgress("当前模型不支持图片输入，已自动切换为纯控件树模式重试…", traces.toList())
                     decideStep(
@@ -601,8 +554,9 @@ object AiDeviceAgentEngine {
             val pickedNode = decision.nodeIndex?.let { idx -> indexed.getOrNull(idx) }
             val (resolvedBy, resolvedValue, resolvedCompass) = resolveBestSelector(pickedNode, obs.nodes, decision)
 
-            // 高危动作硬护栏：命中支付/下单/删除/授权等必须暂停等待用户确认
-            val riskReason = HighRiskActionGuard.detectRiskReason(decision, pickedNode)
+            // 高危动作硬护栏：命中支付/下单/删除/授权等必须暂停等待用户确认；
+            // 同时结合 nodeRef / by-value / 坐标命中的真实节点，避免绕过 nodeIndex。
+            val riskReason = HighRiskActionGuard.detectRiskReason(decision, pickedNode, obs)
             var approved = false
             if (riskReason != null) {
                 val targetPreview = buildString {
@@ -869,14 +823,22 @@ object AiDeviceAgentEngine {
         )
     }
 
+    /** 仅当错误文案明确表示模型/接口不接受图片输入时，才值得降级为纯文本重试。 */
+    internal fun isVisionUnsupportedError(e: Throwable): Boolean {
+        val msg = (e.message ?: "").lowercase()
+        val mentionsImage = msg.contains("image") || msg.contains("vision") ||
+            msg.contains("multimodal") || msg.contains("图片") || msg.contains("多模态")
+        val unsupported = msg.contains("400") || msg.contains("unsupported") ||
+            msg.contains("not support") || msg.contains("does not support") ||
+            msg.contains("not allowed") || msg.contains("invalid") ||
+            msg.contains("不支持") || msg.contains("无法识别")
+        return mentionsImage && unsupported
+    }
+
     internal fun extractFirstErrorFromLog(log: String): String {
-        val keywords = listOf("error", "exception", "fail", "timeout", "未找到", "超时", "失败", "报错", "异常", "typeerror", "referenceerror")
-        return log.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { line ->
-                line.isNotEmpty() && keywords.any { kw -> line.contains(kw, ignoreCase = true) }
-            }
-            .orEmpty()
+        val lines = log.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !LOG_ERROR_BENIGN_RE.containsMatchIn(it) }
+        val candidates = lines.filter { LOG_ERROR_EXPLICIT_RE.containsMatchIn(it) || LOG_ERROR_KEYWORD_RE.containsMatchIn(it) }
+        return candidates.firstOrNull { LOG_ERROR_EXPLICIT_RE.containsMatchIn(it) } ?: candidates.firstOrNull().orEmpty()
     }
 
     private fun resolveBestSelector(

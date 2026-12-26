@@ -56,15 +56,39 @@ class McpClient(
     private val mutex = Mutex()
     private val seqMutex = Mutex()
 
-    @Volatile private var url: String = ""
-    @Volatile private var sessionId: String = ""
-    @Volatile private var ready: Boolean = false
-    /** Incremented on every successful initialize / reset; used to detect a concurrent re-handshake. */
-    @Volatile private var epoch: Long = 0
+    /**
+     * 一次请求所需的全部会话状态。
+     *
+     * 以前 url / authHeader / sessionId / epoch / protocolVersion 是 5 个独立 @Volatile 字段：
+     * 请求先读 url，随后在 DNS 解析（挂起点）期间用户切换设备，恢复后继续读 authHeader 和
+     * sessionId 就会把新设备的令牌发给旧地址。改成单个不可变对象并用 **一次 @Volatile 写**
+     * 整体发布，任何挂起点前后都只需捕获同一份快照。
+     */
+    private data class SessionState(
+        val url: String = "",
+        val sessionId: String = "",
+        val ready: Boolean = false,
+        val epoch: Long = 0,
+        val authHeader: String? = null,
+        val protocolVersion: String = DEFAULT_PROTOCOL_VERSION
+    )
+
+    @Volatile private var state = SessionState()
+    // 保护 state 与 authByUrl 的「读-改-写」原子性：UI 线程 setUrl/setAuth 与 Dispatchers.Default
+    // 上的响应回调并发执行时，无锁 read-modify-write 会互相覆盖 epoch/sessionId。
+    // 只在纯内存短操作里持有该监视器，绝不在 synchronized 块内挂起或做网络请求。
+    private val stateLock = Any()
     private var seq = 0
-    @Volatile private var authHeader: String? = null
 
     private suspend fun nextSeq(): Int = seqMutex.withLock { ++seq }
+
+    private fun updateState(transform: (SessionState) -> SessionState): SessionState =
+        synchronized(stateLock) {
+            val prev = state
+            val next = transform(prev)
+            if (next != prev) state = next
+            next
+        }
 
     /**
      * 每个地址对应的 Authorization 头。UI 线程写（[setAuthFor]/[setAuthMap]），请求协程在
@@ -74,10 +98,10 @@ class McpClient(
      */
     @Volatile private var authByUrl: Map<String, String> = emptyMap()
 
-    @Volatile var protocolVersion: String = DEFAULT_PROTOCOL_VERSION
+    val protocolVersion: String get() = state.protocolVersion
 
-    val currentUrl: String get() = url
-    val isReady: Boolean get() = ready
+    val currentUrl: String get() = state.url
+    val isReady: Boolean get() = state.ready
 
     /**
      * Canonical address form used as the auth-map key. `setUrl` and `setAuthFor` must agree on
@@ -87,26 +111,31 @@ class McpClient(
     private fun normalizeUrl(addr: String): String = addr.trim().trimEnd('/')
 
     /** Effective Authorization header for the current address (null when none). */
-    fun currentAuthHeader(): String? = authHeader
+    fun currentAuthHeader(): String? = state.authHeader
 
     /** Same header as a map, for tests and diagnostics. */
-    fun headersSnapshot(): Map<String, String> = authHeader?.let { mapOf("Authorization" to it) } ?: emptyMap()
+    fun headersSnapshot(): Map<String, String> = state.authHeader?.let { mapOf("Authorization" to it) } ?: emptyMap()
 
     fun setUrl(newUrl: String) {
         val u = normalizeUrl(newUrl)
         // M10: applyBridgeConfig() calls this before every device action. Resetting an
         // unchanged address dropped the live session mid-run (a 70s device run + opening the
         // picker = a second handshake that invalidated the first).
-        if (u == url && ready) return
-        url = u
-        ready = false
-        sessionId = ""
-        // M-RACE: 旧地址的在途响应不得把 session 写回新地址。epoch 必须在这里前移，
-        // 否则 readResponse 里 `epochAtSend == epoch` 仍成立，保护形同虚设。
-        epoch++
-        // 换服务端要重新协商：上一台协商出的版本不能直接当成这一台的能力
-        protocolVersion = DEFAULT_PROTOCOL_VERSION
-        authHeader = authByUrl[url]
+        synchronized(stateLock) {
+            val prev = state
+            if (u == prev.url && prev.ready) return
+            state = prev.copy(
+                url = u,
+                ready = false,
+                sessionId = "",
+                // M-RACE: 旧地址的在途响应不得把 session 写回新地址。epoch 必须在这里前移，
+                // 否则 readResponse 里 `epochAtSend == epoch` 仍成立，保护形同虚设。
+                epoch = prev.epoch + 1,
+                // 换服务端要重新协商：上一台协商出的版本不能直接当成这一台的能力
+                protocolVersion = DEFAULT_PROTOCOL_VERSION,
+                authHeader = authByUrl[u]
+            )
+        }
     }
 
     companion object {
@@ -145,34 +174,41 @@ class McpClient(
      */
     fun setAuth(token: String) {
         val newHeader = buildAuthorizationHeader(token)
-        if (newHeader == authHeader && ready) return
-        if (url.isNotEmpty()) {
-            authByUrl = if (newHeader == null) authByUrl - url else authByUrl + (url to newHeader)
+        synchronized(stateLock) {
+            val prev = state
+            if (newHeader == prev.authHeader && prev.ready) return
+            if (prev.url.isNotEmpty()) {
+                authByUrl = if (newHeader == null) authByUrl - prev.url else authByUrl + (prev.url to newHeader)
+            }
+            state = prev.copy(
+                authHeader = newHeader,
+                ready = false,
+                sessionId = "",
+                epoch = prev.epoch + 1
+            )
         }
-        authHeader = newHeader
-        ready = false
-        sessionId = ""
-        epoch++
     }
 
     fun setAuthFor(addr: String, token: String) {
         val key = normalizeUrl(addr)
         if (key.isEmpty()) return
         val headerVal = buildAuthorizationHeader(token)
-        authByUrl = if (headerVal == null) authByUrl - key else authByUrl + (key to headerVal)
-        if (url == key) {
-            // 令牌换了，旧会话可能绑定旧令牌：必须重新 initialize，不能继续用旧 mcp-session-id
-            val changed = authHeader != headerVal
-            authHeader = headerVal
-            if (changed) {
-                ready = false
-                sessionId = ""
-                epoch++
+        synchronized(stateLock) {
+            authByUrl = if (headerVal == null) authByUrl - key else authByUrl + (key to headerVal)
+            val prev = state
+            if (prev.url == key) {
+                // 令牌换了，旧会话可能绑定旧令牌：必须重新 initialize，不能继续用旧 mcp-session-id
+                val changed = prev.authHeader != headerVal
+                state = if (changed) {
+                    prev.copy(authHeader = headerVal, ready = false, sessionId = "", epoch = prev.epoch + 1)
+                } else {
+                    prev.copy(authHeader = headerVal)
+                }
             }
         }
     }
 
-    fun authMap(): Map<String, String> = authByUrl.toMap()
+    fun authMap(): Map<String, String> = synchronized(stateLock) { authByUrl.toMap() }
 
     fun setAuthMap(map: Map<String, String>) {
         // Keys may come from storage written by an older build (with a trailing slash); fold
@@ -187,21 +223,27 @@ class McpClient(
             val normalized = runCatching { buildAuthorizationHeader(v) }.getOrNull()
             if (normalized != null) rebuilt[key] = normalized
         }
-        authByUrl = rebuilt
-        val next = authByUrl[url]
-        if (next != authHeader) {
-            ready = false
-            sessionId = ""
-            epoch++
+        synchronized(stateLock) {
+            authByUrl = rebuilt
+            val prev = state
+            val next = authByUrl[prev.url]
+            state = if (next != prev.authHeader) {
+                prev.copy(authHeader = next, ready = false, sessionId = "", epoch = prev.epoch + 1)
+            } else {
+                prev.copy(authHeader = next)
+            }
         }
-        authHeader = next
     }
 
     fun resetPendingState() {
-        ready = false
-        sessionId = ""
-        epoch++
-        protocolVersion = DEFAULT_PROTOCOL_VERSION
+        updateState { prev ->
+            prev.copy(
+                ready = false,
+                sessionId = "",
+                epoch = prev.epoch + 1,
+                protocolVersion = DEFAULT_PROTOCOL_VERSION
+            )
+        }
     }
 
     private suspend fun post(
@@ -210,17 +252,26 @@ class McpClient(
         timeoutMs: Long = 15_000,
         includeProtocolHeader: Boolean = true
     ): JsonElement? {
-        val target = url.ifBlank { throw BridgeException("未填写桥接地址", "NO_URL") }
+        // 在任何挂起（DNS 解析）之前一次性捕获不可变会话快照：后续全程只用 snap，
+        // 即使 DNS 期间用户切换设备/改令牌，也不会把新设备 Token 发给旧地址。
+        val snap = state
+        val target = snap.url.ifBlank { throw BridgeException("未填写桥接地址", "NO_URL") }
         // Devices live on the LAN, so local addresses stay allowed; cloud metadata endpoints and
         // hostnames that resolve to them do not. IP literals skip DNS, so this is cheap per call.
-        val check = com.autojs6.studio.security.UrlSecurity.validateEndpointUrlResolved(target, allowLocal = true)
+        // 带 Authorization 令牌访问公网地址时必须走 https，避免 Bearer 令牌在明文链路上泄露；
+        // 局域网/本机地址仍允许 http（手机端 MCP Server 默认就是 http://192.168.x.x）。
+        val check = com.autojs6.studio.security.UrlSecurity.validateEndpointUrlResolved(
+            target,
+            allowLocal = true,
+            requireHttpsForPublic = snap.authHeader != null
+        )
         if (!check.valid) throw BridgeException(check.reason ?: "桥接地址无效", "INVALID_URL")
         val headers = buildMap {
             put("Accept", "application/json, text/event-stream")
             put("Content-Type", "application/json")
-            if (includeProtocolHeader) put("MCP-Protocol-Version", protocolVersion)
-            authHeader?.let { put("Authorization", it) }
-            if (sessionId.isNotEmpty()) put("mcp-session-id", sessionId)
+            if (includeProtocolHeader) put("MCP-Protocol-Version", snap.protocolVersion)
+            snap.authHeader?.let { put("Authorization", it) }
+            if (snap.sessionId.isNotEmpty()) put("mcp-session-id", snap.sessionId)
             // x-a6-* keys are local hints for this method, not headers for the device.
             putAll(extraHeaders.filterKeys { !it.startsWith("x-a6-") })
         }
@@ -234,10 +285,9 @@ class McpClient(
         // Session handling, status checks and body reading all happen inside execute { }:
         // the streamed body is only readable there.
         val raw: Pair<Int, String> = try {
-            // M-RACE: snapshot the epoch *before* sending. If setUrl() fires while this request
-            // is in flight, epoch increments and the response from the old address must not
-            // overwrite the new device's session id.
-            val epochAtSend = epoch
+            // M-RACE: 使用发送前捕获的 snap.epoch（而不是发送时再读全局值）判断响应是否
+            // 仍属于同一会话，避免并发切设备时旧响应写回新会话。
+            val epochAtSend = snap.epoch
             http.preparePost(target) {
                 contentType(ContentType.Application.Json)
                 headers.forEach { (k, v) -> header(k, v) }
@@ -288,17 +338,22 @@ class McpClient(
      * 服务端常返回 202/204 空响应体，因此不走 `post()` 的非空 JSON 校验，且保留 `CancellationException`。
      */
     private suspend fun postNotification(payload: JsonObject, timeoutMs: Long = 5_000) {
-        val target = url.ifBlank { return }
-        val check = com.autojs6.studio.security.UrlSecurity.validateEndpointUrlResolved(target, allowLocal = true)
+        val snap = state
+        val target = snap.url.ifBlank { return }
+        val check = com.autojs6.studio.security.UrlSecurity.validateEndpointUrlResolved(
+            target,
+            allowLocal = true,
+            requireHttpsForPublic = snap.authHeader != null
+        )
         if (!check.valid) return
         val headers = buildMap {
             put("Accept", "application/json, text/event-stream")
             put("Content-Type", "application/json")
-            put("MCP-Protocol-Version", protocolVersion)
-            authHeader?.let { put("Authorization", it) }
-            if (sessionId.isNotEmpty()) put("mcp-session-id", sessionId)
+            put("MCP-Protocol-Version", snap.protocolVersion)
+            snap.authHeader?.let { put("Authorization", it) }
+            if (snap.sessionId.isNotEmpty()) put("mcp-session-id", snap.sessionId)
         }
-        val epochAtSend = epoch
+        val epochAtSend = snap.epoch
         try {
             http.preparePost(target) {
                 contentType(ContentType.Application.Json)
@@ -312,8 +367,10 @@ class McpClient(
             }.execute { response ->
                 // 通知失败（如 401）不能覆盖当前会话；只有成功响应才采纳新的 session。
                 // 同时校验 epoch：切换设备后旧通知的响应不能覆盖新设备的 session id。
-                if (response.status.value in 200..299 && epochAtSend == epoch) {
-                    response.headers["mcp-session-id"]?.let { sessionId = it }
+                if (response.status.value in 200..299 && epochAtSend == state.epoch) {
+                    response.headers["mcp-session-id"]?.let { newId ->
+                        updateState { if (it.epoch == epochAtSend) it.copy(sessionId = newId) else it }
+                    }
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -340,9 +397,10 @@ class McpClient(
         // 401 is a token problem, not a network one: say so instead of "no response".
         if (response.status.value == 401) {
             // 仅当 epoch 匹配时才清理会话，避免切设备后的在途 401 误清新设备会话
-            if (epochAtSend < 0L || epochAtSend == epoch) {
-                ready = false
-                sessionId = ""
+            if (epochAtSend < 0L || epochAtSend == state.epoch) {
+                updateState { prev ->
+                    if (epochAtSend < 0L || prev.epoch == epochAtSend) prev.copy(ready = false, sessionId = "") else prev
+                }
             }
             val msg = if (label == "手机 AutoJs6") {
                 "手机拒绝了令牌（401）。请在手机的 AutoJs6 → 插件 → MCP Server → 设置里复制当前的" +
@@ -364,8 +422,10 @@ class McpClient(
         // 同时校验 epoch：若请求在途期间 setUrl() 已经切换到新设备（epoch 递增），
         // 旧设备的响应头里的 session id 绝不能覆盖新设备的会话。
         response.headers["mcp-session-id"]?.let { newSessionId ->
-            if (epochAtSend < 0L || epochAtSend == epoch) {
-                sessionId = newSessionId
+            if (epochAtSend < 0L || epochAtSend == state.epoch) {
+                updateState { prev ->
+                    if (epochAtSend < 0L || prev.epoch == epochAtSend) prev.copy(sessionId = newSessionId) else prev
+                }
             }
             // epoch 不匹配时静默丢弃：旧设备的响应已经过时，不更新也不抛错（请求本身已完成）
         }
@@ -511,18 +571,22 @@ class McpClient(
     internal suspend fun rpc(method: String, params: JsonObject?, timeoutMs: Long = 15_000): JsonElement {
         // 在发送前记录会话代数：若请求拿到 404 时另一个并发请求已完成重握手，epoch 会前移，
         // 此时不要再握手一次（第二次 initialize 会使第一次的 session 失效）。
-        val sentEpoch = epoch
+        val sentEpoch = state.epoch
         return try {
             rpcOnce(method, params, timeoutMs)
         } catch (e: BridgeException) {
             if (e.code != "SESSION_EXPIRED") throw e
             mutex.withLock {
-                if (epoch == sentEpoch) {
-                    ready = false
-                    sessionId = ""
-                    // 先作废旧会话代数，再重新握手；否则同一会话的其它在途响应
-                    // 仍可能在 initialize 前后把过期 session 写回来。
-                    epoch++
+                val invalidated = synchronized(stateLock) {
+                    if (state.epoch == sentEpoch) {
+                        val prev = state
+                        state = prev.copy(ready = false, sessionId = "", epoch = prev.epoch + 1)
+                        true
+                    } else false
+                }
+                if (invalidated) {
+                    // 先作废旧会话代数，再重新握手（在 stateLock 外执行，避免持锁跨挂起）；
+                    // 否则同一会话的其它在途响应仍可能在 initialize 前后把过期 session 写回来。
                     initializeLocked()
                 }
             }
@@ -538,7 +602,7 @@ class McpClient(
             put("method", method)
             put("params", params ?: buildJsonObject { })
         }
-        val marker = if (sessionId.isNotEmpty()) mapOf("x-a6-had-session" to "1") else emptyMap()
+        val marker = if (state.sessionId.isNotEmpty()) mapOf("x-a6-had-session" to "1") else emptyMap()
         val response = post(payload, extraHeaders = marker, timeoutMs = timeoutMs)
             ?: throw BridgeException("空响应", "EMPTY_RESPONSE")
         val obj = response as? JsonObject
@@ -562,12 +626,16 @@ class McpClient(
 
     /** Body of [initialize]; the caller must hold [mutex]. */
     private suspend fun initializeLocked(): JsonElement {
+        // 握手开始前捕获会话快照与 epoch：若握手期间地址/令牌被切换，旧握手结果绝不能再
+        // 把新会话标成 ready 或写回旧协议版本。
+        val initState = state
+        val initEpoch = initState.epoch
         val payload = buildJsonObject {
             put("jsonrpc", "2.0")
             put("id", nextSeq())
             put("method", "initialize")
             put("params", buildJsonObject {
-                put("protocolVersion", protocolVersion)
+                put("protocolVersion", initState.protocolVersion)
                 put("capabilities", buildJsonObject { })
                 put("clientInfo", buildJsonObject {
                     put("name", "AutoJs6 Studio")
@@ -577,7 +645,7 @@ class McpClient(
         }
         // initialize 本身用 body 里的 protocolVersion 协商，不带 MCP-Protocol-Version 头
         val res = post(payload, includeProtocolHeader = false) ?: throw BridgeException(
-            "initialize 无响应：$label 没有返回可解析的内容（url=${redactUrl(url)}，session=${if (sessionId.isEmpty()) "-" else "***"}）。" +
+            "initialize 无响应：$label 没有返回可解析的内容（url=${redactUrl(initState.url)}，session=${if (initState.sessionId.isEmpty()) "-" else "***"}）。" +
                 "常见原因：MCP 服务的局域网访问未开启，或服务刚重启还没就绪。",
             "EMPTY_RESPONSE"
         )
@@ -588,16 +656,22 @@ class McpClient(
         val result = obj["result"]
         // 服务端可能降级/升级到它支持的版本；只有形如 YYYY-MM-DD 的值才可信
         val negotiated = ((result as? JsonObject)?.get("protocolVersion") as? JsonPrimitive)?.contentOrNull
+        if (state.epoch != initEpoch) {
+            throw BridgeException("连接在握手期间发生变化，请重试", "SESSION_CHANGED")
+        }
         if (!negotiated.isNullOrBlank() && PROTOCOL_VERSION_RE.matches(negotiated)) {
-            protocolVersion = negotiated
+            updateState { if (it.epoch == initEpoch) it.copy(protocolVersion = negotiated) else it }
         }
         postNotification(buildJsonObject {
             put("jsonrpc", "2.0")
             put("method", "notifications/initialized")
             put("params", buildJsonObject { })
         })
-        ready = true
-        epoch++ // 标记一次成功握手，供 404 并发重试去重
+        if (state.epoch != initEpoch) {
+            throw BridgeException("连接在握手期间发生变化，请重试", "SESSION_CHANGED")
+        }
+        // 标记一次成功握手，供 404 并发重试去重
+        updateState { if (it.epoch == initEpoch) it.copy(ready = true, epoch = it.epoch + 1) else it }
         // `post` returns the whole JSON-RPC envelope ({"id":…,"result":…}), so unwrap `result`.
         return result ?: JsonPrimitive("")
     }
@@ -608,8 +682,8 @@ class McpClient(
      * was rejected by the device. Re-check inside the lock so the handshake happens once.
      */
     internal suspend fun ensureReady() {
-        if (ready) return
-        mutex.withLock { if (!ready) initializeLocked() }
+        if (state.ready) return
+        mutex.withLock { if (!state.ready) initializeLocked() }
     }
 
     suspend fun callTool(name: String, args: JsonObject = buildJsonObject { }, timeoutMs: Long = 15_000): McpToolResult {

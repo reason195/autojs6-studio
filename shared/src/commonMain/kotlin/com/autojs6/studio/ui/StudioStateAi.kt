@@ -88,6 +88,11 @@ import kotlinx.coroutines.withContext
             val json = prettyJson.encodeToString(
                 com.autojs6.studio.model.Project.serializer(), repo.current
             )
+            val leaked = com.autojs6.studio.security.Redaction.assertNoPlaintextSecrets(json)
+            if (leaked.isNotEmpty()) {
+                toast("导出已拦截：工程内容包含疑似明文凭据（${leaked.joinToString("、")}）")
+                return@launch
+            }
             val name = (repo.current.name.ifBlank { "autojs6" }) + ".a6proj.json"
             val saved = platform.saveTextAs(name, json, "application/json")
             toast(if (saved != null) "已导出项目" else "已取消导出")
@@ -180,7 +185,7 @@ import kotlinx.coroutines.withContext
         val projUrl = repo.current.bridge.url
         if (bridgeUrl.isNotBlank() && (projUrl.isBlank() || projUrl == defaultUrl)) {
             repo.updateBridgeUrl(bridgeUrl)
-        } else if (projUrl.isNotBlank() && projUrl != bridgeUrl) {
+        } else if (projUrl.isNotBlank() && projUrl != bridgeUrl && guardRunTargetChange(projUrl, "切换项目设备")) {
             bridgeUrl = projUrl
             bridge.setUrl(bridgeUrl)
             bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()

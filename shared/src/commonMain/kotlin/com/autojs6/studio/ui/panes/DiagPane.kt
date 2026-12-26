@@ -90,6 +90,8 @@ import com.autojs6.studio.ui.fields.SearchField
 fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
     val issues = state.issues
     val summary = remember(issues) { Diagnose.summarize(issues) }
+    val project = state.repo.current
+    val emptyProject = project.root.children["body"].isNullOrEmpty() && project.modules.isEmpty()
     var onlyFixable by remember { mutableStateOf(false) }
     val shownIssues = remember(issues, onlyFixable) {
         if (onlyFixable) issues.filter { it.canAutoFix } else issues
@@ -106,14 +108,25 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.weight(1f))
             Badge(
-                if (summary.errors > 0) "${summary.errors} 错误 · ${summary.warns} 建议"
-                else if (summary.warns > 0) "${summary.warns} 建议"
-                else "健康",
-                if (summary.errors > 0) BadgeKind.ERR else if (summary.warns > 0) BadgeKind.WARN else BadgeKind.OK
+                when {
+                    emptyProject -> "待添加积木"
+                    summary.errors > 0 -> "${summary.errors} 错误 · ${summary.warns} 建议"
+                    summary.warns > 0 -> "${summary.warns} 建议"
+                    summary.infos > 0 -> "${summary.infos} 条提示"
+                    else -> "健康"
+                },
+                when {
+                    emptyProject -> BadgeKind.IDLE
+                    summary.errors > 0 -> BadgeKind.ERR
+                    summary.warns > 0 -> BadgeKind.WARN
+                    summary.infos > 0 -> BadgeKind.IDLE
+                    else -> BadgeKind.OK
+                }
             )
         }
         DiagHealthSummaryCard(
             summary = summary,
+            emptyProject = emptyProject,
             onlyFixable = onlyFixable,
             onToggleFilter = { onlyFixable = it },
             onFixAll = { state.applyAllDiagAutoFixes() },
@@ -127,10 +140,11 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
             if (issues.isEmpty()) {
                 item {
                     EmptyStateCard(
-                        title = "检查通过，暂未发现问题",
-                        subtitle = "静态检查未发现隐患。修改积木或运行后可随时回来复查。"
+                        title = if (emptyProject) "画布还是空的" else "暂未发现问题",
+                        subtitle = if (emptyProject) "先在积木栏添加积木，或从「快速开始 / 浏览官方示例」载入流程后再诊断。"
+                        else "静态检查未发现隐患。修改积木或运行后可随时回来复查。"
                     ) {
-                        SmallButton("切到运行页", primary = true) { state.showPane(Pane.RUN) }
+                        SmallButton(if (emptyProject) "去运行页" else "切到运行页", primary = true) { state.showPane(Pane.RUN) }
                     }
                 }
             } else if (shownIssues.isEmpty()) {
@@ -173,11 +187,14 @@ internal fun DiagHealthSummaryCard(
     onlyFixable: Boolean,
     onToggleFilter: (Boolean) -> Unit,
     onFixAll: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    emptyProject: Boolean = false
 ) {
     val accentColor = when {
+        emptyProject -> P.textDim
         summary.errors > 0 -> P.err
         summary.warns > 0 -> P.warn
+        summary.infos > 0 -> P.accent
         else -> P.ok
     }
     Column(
@@ -196,15 +213,21 @@ internal fun DiagHealthSummaryCard(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    if (summary.healthy) "✓ 通过 · 脚本状态良好" else "健康检查：${summary.headline}",
+                    when {
+                        emptyProject -> "尚未开始搭建"
+                        summary.errors > 0 || summary.warns > 0 -> "健康检查：${summary.headline}"
+                        summary.infos > 0 -> "✓ 无错误 · ${summary.infos} 项提示"
+                        else -> "✓ 通过 · 脚本状态良好"
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = P.text
                 )
                 Text(
                     when {
+                        emptyProject -> "画布和模块都是空的。添加积木或载入官方示例后再做体检。"
                         summary.fixable > 0 -> "共 ${summary.fixable} 项支持一键自动修好，修复前会自动保留撤销记录。"
-                        summary.total > 0 -> "点击下方问题卡片的「定位积木 →」可直接跳到画布修改。"
+                        summary.total > 0 -> "点击下方提示/问题卡片的「定位积木 →」可直接跳到画布查看或修改。"
                         else -> "未检测到阻断错误或隐患，可以放心运行。"
                     },
                     fontSize = 11.sp,

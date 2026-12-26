@@ -8,6 +8,8 @@ import com.autojs6.studio.security.RedactionStats
 import com.autojs6.studio.security.UrlSecurity
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -82,6 +84,15 @@ class DualMcpGateway(
     val proxypinClient: McpClient = McpClient(http, label = "ProxyPin")
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val httpClient = http
+
+    /**
+     * 按「服务端 + 端点 + 令牌」缓存独立客户端，避免并发调用不同端点时对同一个
+     * [McpClient] 来回 setUrl 造成地址/令牌/会话错配。注入的客户端在首次匹配时复用，
+     * 以保留调用方已建立的握手会话。
+     */
+    private val clientPoolMutex = Mutex()
+    private val clientPool = mutableMapOf<String, McpClient>()
 
     companion object {
         /**
@@ -105,10 +116,14 @@ class DualMcpGateway(
             "HOST_ERROR",
             "NO_IMAGE",
             "UNAUTHORIZED" -> McpErrorKind.TOOL_EXECUTION_ERROR
+            "TOOL_DISABLED",
+            "A11Y_SERVICE_NOT_RUNNING",
+            "ACTION_FAILED" -> McpErrorKind.TOOL_EXECUTION_ERROR
             "NETWORK",
             "CLEARTEXT_BLOCKED",
             "NO_URL",
             "SESSION_EXPIRED",
+            "SESSION_CHANGED",
             "BAD_ENDPOINT",
             "HTTP_ERROR" -> McpErrorKind.TRANSPORT_ERROR
             else -> McpErrorKind.TRANSPORT_ERROR
@@ -171,9 +186,29 @@ class DualMcpGateway(
         }
     }
 
+    private suspend fun selectClient(
+        opts: CallMcpGatewayOptions,
+        targetUrl: String,
+        desiredAuthHeader: String?
+    ): McpClient {
+        val injected = if (opts.serverId == McpServerId.AUTOJS6) autojsClient else proxypinClient
+        // 用完整令牌 header 作为 key（而不是 hashCode），避免哈希碰撞时两台不同令牌的设备共用 client。
+        val key = opts.serverId.id + "|" + targetUrl + "|" + (desiredAuthHeader ?: "")
+        return clientPoolMutex.withLock {
+            clientPool[key] ?: run {
+                val reusable = (injected.currentUrl.isBlank() || injected.currentUrl == targetUrl) &&
+                    clientPool.values.none { it === injected }
+                val client = if (reusable) injected else McpClient(httpClient, label = injected.label)
+                clientPool[key] = client
+                client
+            }
+        }
+    }
+
     suspend fun call(opts: CallMcpGatewayOptions): McpGatewayResponse {
         val startedAt = nowMillis()
-        val timeoutMs = opts.timeoutMs.coerceIn(300L, 30_000L)
+        // 长耗时工具（如大脚本运行）允许传递最长 5 分钟超时，不再硬截断到 30 秒。
+        val timeoutMs = opts.timeoutMs.coerceIn(300L, 300_000L)
 
         // 先校验 Token 控制字符
         val desiredAuthHeader = try {
@@ -190,8 +225,8 @@ class DualMcpGateway(
             )
         }
 
-        val client = if (opts.serverId == McpServerId.AUTOJS6) autojsClient else proxypinClient
-        val targetUrl = opts.endpointUrl.ifBlank { client.currentUrl }
+        val defaultClient = if (opts.serverId == McpServerId.AUTOJS6) autojsClient else proxypinClient
+        val targetUrl = opts.endpointUrl.ifBlank { defaultClient.currentUrl }
 
         // G-1：HTTP JSON-RPC 模式强制调用 DNS 解析后 SSRF 校验
         val urlCheck = UrlSecurity.validateEndpointUrlResolved(targetUrl, allowLocal = opts.allowLocal)
@@ -207,6 +242,8 @@ class DualMcpGateway(
             )
         }
 
+        // 每次调用使用按端点隔离的客户端，避免并发调用互相改地址/令牌。
+        val client = selectClient(opts, urlCheck.normalizedUrl, desiredAuthHeader)
         // G-2：仅当地址或非空令牌真正发生变化时才更新 client，绝不重置正在运行中的已有会话
         if (urlCheck.normalizedUrl != client.currentUrl) {
             client.setUrl(urlCheck.normalizedUrl)

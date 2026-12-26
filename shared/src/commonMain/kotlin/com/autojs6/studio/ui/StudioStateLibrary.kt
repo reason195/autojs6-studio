@@ -32,11 +32,13 @@ private fun StudioState.afterLibraryOp(err: String?, ok: String, projectChanged:
  */
 internal fun StudioState.cancelProjectScopedWork() {
     if (aiAgentRunning || aiAgentJob != null) stopAiDeviceAgent()
+    cancelAgentToolsJobs()
     aiWorkflowJob?.cancel()
     aiWorkflowJob = null
     aiWorkflowBusy = false
     aiWorkflowStatus = ""
     aiWorkflowPlan = null
+    aiWorkflowPlanBaseline = null
     aiLastFixErrorLog = ""
     pendingAiWorkflowPreview = null
     pendingAiWorkflowRequest = null

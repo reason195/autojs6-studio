@@ -37,7 +37,7 @@ object ProxyPinImport {
      * 所以坏令牌（如含 CR/LF）绝不会留在输入框里。
      */
     fun checkBeforeWrite(url: String, token: String): String? {
-        val check = UrlSecurity.validateEndpointUrl(url, allowLocal = true)
+        val check = UrlSecurity.validateEndpointUrl(url, allowLocal = true, requireHttpsForPublic = token.isNotBlank())
         if (!check.valid || check.normalizedUrl == null) {
             return "ProxyPin 地址被拒：${check.reason ?: "URL 无效"}"
         }

@@ -182,5 +182,48 @@ class BuildGuardTest(unittest.TestCase):
         self.assertEqual(audit.studio_package_literal_lines(src), [3, 4])
 
 
+class DocCodeRefsTest(unittest.TestCase):
+    MAIN = """
+        when (action) {
+            "guide" -> state.openQuickStart()
+            "run" -> state.showPane(Pane.RUN)
+        }
+        when (System.getenv("A6STUDIO_SCREENSHOT_PANE")?.trim()?.lowercase()) {
+            "code" -> state.showPane(Pane.CODE)
+            "diag" -> state.showPane(Pane.DIAG)
+        }
+    """
+    SHORTCUTS = """
+        ev.key == Key.F5 -> { state.run(); true }
+        ev.key == Key.F7 -> { state.showPane(Pane.DIAG); true }
+        ev.key == Key.F8 -> { state.openAudit(); true }
+        ev.key == Key.F9 -> { state.openRecorder(); true }
+    """
+
+    def test_valid_refs_pass(self):
+        readme = "A6STUDIO_SCREENSHOT_PANE=code|diag\nA6STUDIO_SCREENSHOT_ACTION=guide|run\nF5 F7 Ctrl+Z\n"
+        self.assertEqual(audit.doc_code_ref_warnings(readme, self.MAIN, self.SHORTCUTS, "val x = 1"), [])
+
+    def test_unknown_screenshot_values_and_fkey_flagged(self):
+        readme = "A6STUDIO_SCREENSHOT_PANE=test|code\nA6STUDIO_SCREENSHOT_ACTION=tests\nF6\n"
+        msgs = [m for m, _ in audit.doc_code_ref_warnings(readme, self.MAIN, self.SHORTCUTS, "val x = 1")]
+        self.assertTrue(any("PANE" in m and "test" in m for m in msgs), msgs)
+        self.assertTrue(any("ACTION" in m and "tests" in m for m in msgs), msgs)
+        self.assertTrue(any("F6" in m for m in msgs), msgs)
+
+    def test_unknown_dollar_ref_flagged(self):
+        readme = "用 `$setScreen` 写用例\n"
+        msgs = [m for m, _ in audit.doc_code_ref_warnings(readme, self.MAIN, self.SHORTCUTS, "val x = 1")]
+        self.assertTrue(any("$setScreen" in m for m in msgs), msgs)
+        stub = "见测试页\n"
+        msgs = [m for m, _ in audit.doc_code_ref_warnings(stub, self.MAIN, self.SHORTCUTS, "val x = 1")]
+        self.assertTrue(any("测试页" in m for m in msgs), msgs)
+
+    def test_repo_readme_refs_match_code(self):
+        report = audit.Report()
+        audit.check_doc_code_refs(report)
+        self.assertEqual([f.message for f in report.findings], [])
+
+
 if __name__ == "__main__":
     unittest.main()

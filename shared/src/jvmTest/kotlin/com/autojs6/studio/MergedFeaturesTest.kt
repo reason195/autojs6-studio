@@ -422,7 +422,8 @@ class MergedFeaturesTest {
             newBlock("varSet", mapOf("name" to ParamValue.Text("a; eval(1); var b"), "expr" to ParamValue.Text("1"))),
             proj
         )
-        assertTrue(badIdentCode.trim().startsWith("// 非法标识符已跳过"), "CodeGen 应将非法标识符降级为注释: $badIdentCode")
+        assertTrue(badIdentCode.trim().startsWith("// 非法或冲突的护栏名，已跳过"), "CodeGen 应将非法标识符降级为注释: $badIdentCode")
+        assertFalse(badIdentCode.contains("eval(1); var b\n"), "非法标识符不能作为可执行代码落盘: $badIdentCode")
     }
 
     @Test

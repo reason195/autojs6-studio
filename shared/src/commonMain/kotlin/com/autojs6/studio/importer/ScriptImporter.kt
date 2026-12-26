@@ -451,55 +451,27 @@ object ScriptImporter {
      * Returns the line unchanged when it holds at most one statement.
      */
     private fun splitTopLevelStatements(line: String): List<String> {
+        // 先按 JS 词法把注释、字符串、正则替换成等长空格，再在骨架里找顶层 `;`。
+        // 之前只认引号、不认注释和正则：`a(); // b; c` 会被切成 `a();` 和注释碎片，
+        // `/;` 正则里的分号也会误切；而且注释中的括号还会把 depth 改乱。
+        val masked = com.autojs6.studio.diagnose.JsSourceMask.maskPreservingLength(line)
         val parts = mutableListOf<String>()
-        val cur = StringBuilder()
+        var start = 0
         var depth = 0
-        var quote: Char? = null
-        var escaped = false
-
-        for (ch in line) {
-            if (escaped) {
-                cur.append(ch)
-                escaped = false
-                continue
-            }
-            val q = quote
-            if (q != null) {
-                cur.append(ch)
-                if (ch == BS[0]) escaped = true
-                else if (ch == q) quote = null
-                continue
-            }
-            when (ch) {
-                '"', SYM_SQUOTE, SYM_BACKTICK -> {
-                    quote = ch
-                    cur.append(ch)
+        for (idx in masked.indices) {
+            when (masked[idx]) {
+                '(', '{', '[' -> depth++
+                ')', '}', ']' -> depth = maxOf(0, depth - 1)
+                ';' -> if (depth == 0) {
+                    // M14: keep the semicolon. Dropping it made raw chunks rely on automatic
+                    // semicolon insertion, which joins lines like `a = b` / `(f)()` into
+                    // `a = b(f)()`. The mapping rules accept an optional trailing `;`.
+                    parts += line.substring(start, idx + 1)
+                    start = idx + 1
                 }
-                '(' , '{', '[' -> {
-                    depth++
-                    cur.append(ch)
-                }
-                ')', '}', ']' -> {
-                    // 正则字面量里的 `)`/`}` 不参与配对；夹到 0 至少不会变负，
-                    // 否则后面整段语句都会因为 depth != 0 而无法按 `;` 切分。
-                    depth = maxOf(0, depth - 1)
-                    cur.append(ch)
-                }
-                ';' -> {
-                    if (depth == 0) {
-                        // M14: keep the semicolon. Dropping it made raw chunks rely on automatic
-                        // semicolon insertion, which joins lines like `a = b` / `(f)()` into
-                        // `a = b(f)()`. The mapping rules accept an optional trailing `;`.
-                        parts += cur.append(';').toString()
-                        cur.clear()
-                    } else {
-                        cur.append(ch)
-                    }
-                }
-                else -> cur.append(ch)
             }
         }
-        if (cur.isNotBlank()) parts += cur.toString()
+        if (line.substring(start).isNotBlank()) parts += line.substring(start)
 
         val meaningful = parts.map { it.trim() }.filter { it.isNotEmpty() }
         return if (meaningful.size <= 1) listOf(line) else meaningful

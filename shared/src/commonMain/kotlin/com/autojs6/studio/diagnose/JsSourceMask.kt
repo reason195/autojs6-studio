@@ -92,6 +92,83 @@ internal object JsSourceMask {
         return sb.toString()
     }
 
+    /**
+     * 与 [strip] 相同的词法规则，但输出与输入**等长**：被替换的注释、字符串、正则都变成
+     * 等长空格（保留换行）。方便调用方按同一套下标去切分原始源码（例如按顶层 `;` 分句），
+     * 注释或正则里的分号不会再把语句切断。
+     */
+    fun maskPreservingLength(code: String): String {
+        val sb = StringBuilder(code.length)
+        var i = 0
+        var prev = ' '
+        val n = code.length
+        fun blanks(from: Int, to: Int) {
+            for (k in from until to) sb.append(if (code[k] == '\n') '\n' else ' ')
+        }
+        while (i < n) {
+            val ch = code[i]
+            val next = if (i + 1 < n) code[i + 1] else ' '
+            when {
+                ch == '/' && next == '/' -> {
+                    val start = i
+                    i += 2
+                    while (i < n && code[i] != '\n') i++
+                    blanks(start, i)
+                }
+                ch == '/' && next == '*' -> {
+                    val start = i
+                    i += 2
+                    while (i + 1 < n && !(code[i] == '*' && code[i + 1] == '/')) i++
+                    i = (i + 2).coerceAtMost(n)
+                    blanks(start, i)
+                }
+                ch == '/' && !isRegexStart(code, i, prev) -> {
+                    sb.append('/')
+                    i++
+                }
+                ch == '/' -> {
+                    val start = i
+                    i++
+                    var inClass = false
+                    while (i < n && (inClass || code[i] != '/')) {
+                        val c = code[i]
+                        if (c == '\\' && i + 1 < n) i++
+                        else if (c == '\n') break
+                        else if (c == '[') inClass = true
+                        else if (c == ']') inClass = false
+                        i++
+                    }
+                    if (i < n && code[i] == '/') i++
+                    while (i < n && code[i].isLetter()) i++
+                    blanks(start, i)
+                    prev = ')'
+                }
+                ch == '"' || ch == '\'' || ch == '`' -> {
+                    val q = ch
+                    val start = i
+                    i++
+                    while (i < n && code[i] != q) {
+                        if (code[i] == '\\' && i + 1 < n) {
+                            i += 2
+                        } else {
+                            if (code[i] == '\n' && q != '`') break
+                            i++
+                        }
+                    }
+                    if (i < n && code[i] == q) i++
+                    blanks(start, i)
+                    prev = q
+                }
+                else -> {
+                    sb.append(ch)
+                    if (!ch.isWhitespace()) prev = ch
+                    i++
+                }
+            }
+        }
+        return sb.toString()
+    }
+
     /** [index] 处的 `/` 是否为正则起点。 */
     private fun isRegexStart(code: String, index: Int, prev: Char): Boolean {
         if (prev.isLetterOrDigit() || prev == '_' || prev == '$') {

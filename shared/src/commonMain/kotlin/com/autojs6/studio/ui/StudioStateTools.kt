@@ -97,8 +97,30 @@ fun StudioState.deleteToolModule(id: String) {
 private fun parseToolArgs(json: String): JsonObject =
     runCatching { Json.parseToJsonElement(json.ifBlank { "{}" }) as? JsonObject }.getOrNull() ?: JsonObject(emptyMap())
 
-/** 运行单个工具模块：按模块记录的服务器（AutoJs6 / ProxyPin）路由调用。 */
+/** 待确认的高危工具模块调用：[single] 为 true 表示运行单个模块，否则运行整个流程。 */
+data class PendingRiskyToolModule(val modules: List<ToolModule>, val single: Boolean)
+
+/** 运行单个工具模块：高危工具先进入确认队列，确认后再执行。 */
 fun StudioState.runToolModule(m: ToolModule) {
+    if (deviceToolRunning) return
+    if (isRiskyDeviceTool(m.tool)) {
+        pendingRiskyToolModule = PendingRiskyToolModule(listOf(m), single = true)
+        return
+    }
+    executeToolModule(m)
+}
+
+/** 用户在确认框点「仍然执行」：放行刚才拦下的高危模块/流程。 */
+fun StudioState.confirmPendingRiskyToolModule() {
+    val pending = pendingRiskyToolModule ?: return
+    pendingRiskyToolModule = null
+    if (pending.single) pending.modules.firstOrNull()?.let { executeToolModule(it) }
+    else executeToolFlow(pending.modules)
+}
+
+fun StudioState.cancelPendingRiskyToolModule() { pendingRiskyToolModule = null }
+
+private fun StudioState.executeToolModule(m: ToolModule) {
     if (deviceToolRunning) return
     deviceToolRunning = true
     scope.launch {
@@ -132,11 +154,20 @@ fun StudioState.runToolModule(m: ToolModule) {
     }
 }
 
-/** 依次运行全部工具模块（简单流程）。结果按顺序累积到 [toolFlowResult]。 */
+/** 依次运行全部工具模块（简单流程）。流程含高危工具时先汇总确认一次。 */
 fun StudioState.runAllToolModules() {
     if (toolFlowRunning) return
     val modules = toolModules
     if (modules.isEmpty()) { toast("还没有工具模块，先把工具+参数保存为模块"); return }
+    if (modules.any { isRiskyDeviceTool(it.tool) }) {
+        pendingRiskyToolModule = PendingRiskyToolModule(modules, single = false)
+        return
+    }
+    executeToolFlow(modules)
+}
+
+private fun StudioState.executeToolFlow(modules: List<ToolModule>) {
+    if (toolFlowRunning) return
     toolFlowRunning = true
     scope.launch {
         toolFlowResult = ""

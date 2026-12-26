@@ -171,7 +171,7 @@ private class DesktopPlatform(
  * 用内存工程 + [HeadlessPlatform]，绝不读写用户的 `~/.a6studio`。可选环境变量：
  *  - `A6STUDIO_WIDTH` / `A6STUDIO_HEIGHT`（像素，默认 1440×900）
  *  - `A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help`
- *  - `A6STUDIO_SCREENSHOT_ACTION=guide|templates|library|audit|recorder`
+ *  - `A6STUDIO_SCREENSHOT_ACTION=guide|templates|library|audit|recorder|run|step`
  *  - `A6STUDIO_SCREENSHOT_THEME=dark|light`
  */
 private fun runScreenshot(path: String) {

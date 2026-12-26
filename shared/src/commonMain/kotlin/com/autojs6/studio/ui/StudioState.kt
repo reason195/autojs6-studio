@@ -122,6 +122,7 @@ class StudioState(
     var proxyPinDomainFilter by mutableStateOf("")
     var proxyPinTestStatus by mutableStateOf("")
     var proxyPinTestLevel by mutableStateOf("idle")
+    internal var proxyPinTestJob: Job? = null
     var lastTrafficReport by mutableStateOf<RedactionReport?>(null)
         internal set
     var aiBusy by mutableStateOf(false)
@@ -140,6 +141,8 @@ class StudioState(
         internal set
     var aiWorkflowPlanMode by mutableStateOf(com.autojs6.studio.ai.AiGenMode.CREATE_FULL)
         internal set
+    /** 方案生成时的工程指纹；写入画布前若工程已被修改则拒绝套用过期方案。 */
+    internal var aiWorkflowPlanBaseline: String? = null
     internal var aiLastFixErrorLog: String = ""
     var pendingAiWorkflowPreview by mutableStateOf<String?>(null)
         internal set
@@ -167,6 +170,8 @@ class StudioState(
         internal set
     internal var pendingAiAgentAction: String? = null
     internal var aiAgentJob: kotlinx.coroutines.Job? = null
+    /** AI 自动试跑脚本的 executionId：紧急停止只停它，不误杀用户其它脚本。 */
+    internal var aiAgentScriptExecutionId: Long? = null
     /** AI 控机任务代次：重启/停止时递增，旧任务的 catch/finally 只在代次未变时才复位共享状态。 */
     internal var aiAgentToken: Long = 0L
     internal var aiAgentApprovalDeferred: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
@@ -283,6 +288,12 @@ class StudioState(
      * 统一在 [runDeviceToolJson] 入口拦截，快捷按钮、工具卡片和手填表单都绕不过去。
      */
     var pendingRiskyTool by mutableStateOf<Pair<String, JsonObject>?>(null)
+        internal set
+    /** 高危工具模块 / 流程的待确认调用（与单次工具调用分开记录目标）。 */
+    var pendingRiskyToolModule by mutableStateOf<PendingRiskyToolModule?>(null)
+        internal set
+    /** 含明文令牌的 MCP 配置导出待确认；确认后才写入剪贴板。 */
+    var pendingExportConfig by mutableStateOf<PendingExportConfig?>(null)
         internal set
     /** 「工具模块」：保存的工具+参数，可复用/串成流程。 */
     var toolModules by mutableStateOf<List<ToolModule>>(emptyList())
@@ -575,14 +586,21 @@ class StudioState(
             proxyPinConn = "idle"
             return
         }
+        // 手动测试进行中时让测试独占客户端与灯色，避免心跳抢先改回 ok/err。
+        if (proxyPinTestLevel == "run") return
+        val token = proxyPinToken
         // 心跳只做连通性轻量探测，不再每周期 configure（连接/测试路径已配置好客户端）。
         runSuspendCatching {
             proxyPin.listTools(timeoutMs = 8_000)
         }.onSuccess {
-            proxyPinConn = "ok"
-            proxyPinLastOkAt = nowMillis()
+            if (proxyPinUrl == url && proxyPinToken == token && proxyPinTestLevel != "run") {
+                proxyPinConn = "ok"
+                proxyPinLastOkAt = nowMillis()
+            }
         }.onFailure {
-            proxyPinConn = "err"
+            if (proxyPinUrl == url && proxyPinToken == token && proxyPinTestLevel != "run") {
+                proxyPinConn = "err"
+            }
         }
     }
 
@@ -599,107 +617,13 @@ class StudioState(
         if (rememberToken) loadRememberedTokens()
 
         val defaultUrl = com.autojs6.studio.config.AppConfig.defaultUrl
-        val projectUrl = repo.current.bridge.url
-        val savedUrl = savedBridge?.first?.takeIf { it.isNotBlank() }
-        bridgeUrl = when {
-            savedUrl != null -> savedUrl
-            projectUrl.isNotBlank() && projectUrl != defaultUrl -> projectUrl
-            // 兼容旧版本：若尚未有独立桥接配置文件且仅记住了一台设备令牌，优先恢复该设备地址
-            rememberToken && bridge.authMap().size == 1 -> bridge.authMap().keys.first()
-            else -> projectUrl.ifBlank { defaultUrl }
-        }
-        if (bridgeUrl.isNotBlank() && repo.current.bridge.url != bridgeUrl) {
-            repo.updateBridgeUrl(bridgeUrl)
-        }
-        savedBridge?.second?.forEach { (u, n) ->
-            if (u.isNotBlank() && repo.current.bridge.devices.none { normUrl(it.url) == normUrl(u) }) {
-                repo.saveDevice(u, n)
-            }
-        }
-        // 预置设备（AutoJs6 + ProxyPin）：以 URL 去重合并进列表，缺哪台补哪台——
-        // 首次安装开箱即用，老用户升级后也已补齐全套，不覆盖用户已保存的设备。
-        com.autojs6.studio.config.AppConfig.devices.forEach { d ->
-            if (repo.current.bridge.devices.none { normUrl(it.url) == normUrl(d.url) }) {
-                repo.saveDevice(d.url, d.name)
-            }
-        }
-        com.autojs6.studio.config.AppConfig.proxyPinDevices.forEach { d ->
-            if (repo.current.bridge.proxyPinDevices.none { normUrl(it.url) == normUrl(d.url) }) {
-                repo.saveProxyPinDevice(d.url, d.name)
-            }
-        }
-        // 预置令牌只从本机私有文件读取，源码里不放任何令牌（公开仓库会永久泄露）。
-        // 只补「还没有令牌的预置地址」，不覆盖用户自己设置的令牌。
-        com.autojs6.studio.config.PresetTokens
-            .parse(platform.readTextFile(com.autojs6.studio.config.PresetTokens.PATH))
-            .forEach { (u, t) ->
-                if (bridge.authMap()[normUrl(u)].isNullOrEmpty()) {
-                    bridge.setAuthFor(u, t)
-                }
-            }
-        persistTokens()
-        bridge.setUrl(bridgeUrl)
-        bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
-        loadAiConfig()
-
-        // 占位地址修正：旧版默认/示例地址（AutoJs6 的 192.168.1.100、ProxyPin 的未配置默认）
-        // 只是安装占位，不是用户主动选的真机。检测到占位时切到第一台预置真实设备，开箱即用。
-        val autoPlaceholderHost = "192.168.1.100"
-        val currentHost = bridgeUrl.removePrefix("http://").removePrefix("https://").substringBefore(":")
-        if (currentHost == autoPlaceholderHost) {
-            com.autojs6.studio.config.AppConfig.devices.firstOrNull()?.let { first ->
-                bridgeUrl = first.url
-                repo.updateBridgeUrl(first.url)
-                bridge.setUrl(first.url)
-            }
-        }
-        val proxyDefault = "http://127.0.0.1:9127/mcp"
-        val proxyIsDefault = proxyPinUrl.isBlank() || normUrl(proxyPinUrl) == normUrl(proxyDefault)
-        val hasRealProxy = repo.current.bridge.proxyPinDevices.any {
-            !it.url.contains("127.0.0.1") && !it.url.contains("192.168.1.100")
-        }
-        if (proxyIsDefault && hasRealProxy) {
-            com.autojs6.studio.config.AppConfig.proxyPinDevices.firstOrNull()?.let { first ->
-                proxyPinUrl = first.url
-                proxyPinToken = proxyPinTokenFor(first.url)
-                persistAiConfig()
-                // 预置令牌原本只写进 tokens.v1，AI 令牌文件没有它；这里补写一次，重启后仍能直接拉包
-                persistAiTokens()
-            }
-        }
-        bridgeToken = bridge.authMap()[normUrl(bridgeUrl)]?.removePrefix("Bearer ").orEmpty()
-        persistBridgeConfig()
-
-        // A first run should not land on an empty canvas with no explanation.
-        val seenGuide = platform.readTextFile(GUIDE_MARKER) == "1"
-        themeMode = ThemeMode.parse(platform.readTextFile(THEME_PATH))
-        restoreUiState()
-        if (!seenGuide) {
-            // 一键上手：首次打开直接停在「快速开始」整页入口（第一次跑 / 空项目时都先看到它），
-            // 而不是旧的 5 步弹窗——一个屏幕讲清三条路，点一下就能开始。
-            overlay = Overlay.GUIDE
-        }
+        restoreStartupBridgeAndProxyConfig(defaultUrl, savedBridge?.first, savedBridge?.second, loadWarning)
 
         // 界面状态（当前页签 / 面板）随变化自动落盘：退出到桌面再回来，仍停在退出前的位置。
         scope.launch {
             androidx.compose.runtime.snapshotFlow { pane to mobileSheet }.collect { persistUiState() }
         }
 
-        refreshCode()
-        recomputeDiag()
-        loadWarning?.let {
-            statusHint = it
-            toast(it)
-        }
-
-        // 打开即探活：顶栏状态、工具清单都直接可用，不用先跑一趟「连接」页点按钮。
-        // 只在有真实桥接地址时做，避免首次安装拿占位地址空转。
-        if (bridgeUrl.isNotBlank()) connectDevice()
-        // ProxyPin 同样自动探活：抓包工具和 AutoJs6 工具并列在「工具」页，不该一个自动一个手动。
-        if (proxyPinUrl.isNotBlank()) testProxyPinConnection()
-
-        // 双通道 30s 心跳（AutoJs6 / ProxyPin）：连接灯要反映"现在连不连得上"，
-        // 而不是"上次点连接时成没成"。
         startConnectionHeartbeat()
         platform.setWindowTitle("AutoJs6 Studio · ${repo.current.name}")
     }
@@ -854,6 +778,11 @@ class StudioState(
         // 离开真机页时一并退出分步搭建全屏，避免全屏页盖住用户主动切到的面板。
         if (pane != Pane.DEVICE) stepFullscreen = false
         this.pane = pane
+        // 窄屏/截图模式的可见区域由 mobileSheet 控制：只改 pane 会让画布/旧分栏继续盖住目标页。
+        mobileSheet = when (pane) {
+            Pane.DEVICE -> MobileSheet.DEVICE
+            else -> MobileSheet.PANE
+        }
         if (pane == Pane.DIAG) recomputeDiag()
     }
 
@@ -905,6 +834,11 @@ class StudioState(
     internal var runJob: Job? = null
     /** 真机运行代次（同 [stepperToken]）：旧运行或迟到的「停止」不能把新运行的 running/lastRun 改掉。 */
     internal var runToken: Long = 0L
+    /** 本次真机运行绑定的目标地址 / 令牌 / 独立客户端，运行期间不随设备切换或地址编辑改变。 */
+    internal var runTargetUrl: String = ""
+    internal var runAuthHeader: String? = null
+    internal var runClient: McpClient? = null
+    internal var runTargetLockToastAt: Long = 0L
 
     /** 击键热路径只标脏：300ms 内的连续编辑合并为一次落盘，编码与写盘在 IO 线程。 */
     fun scheduleSave() {

@@ -112,7 +112,7 @@ internal fun StudioState.explainSelectorOnDevice(selector: JsonObject, forPicker
             val errMsg = "选择器诊断失败：${safeErrorMessage(e)}"
             if (forPicker) pickerExplainResult = errMsg else stepExplainResult = errMsg
         } finally {
-            if (forPicker) pickerExplainBusy = false
+            if (forPicker && explainJob === coroutineContext[kotlinx.coroutines.Job]) pickerExplainBusy = false
         }
     }
 }
@@ -389,7 +389,7 @@ fun StudioState.refreshDeviceScripts() {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             deviceScriptsStatus = "读取手机脚本失败：${safeErrorMessage(e)}"
         } finally {
-            deviceScriptsLoading = false
+            if (deviceScriptsJob === coroutineContext[kotlinx.coroutines.Job]) deviceScriptsLoading = false
         }
     }
 }
@@ -424,7 +424,7 @@ fun StudioState.importDeviceScript(path: String) {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             deviceScriptsStatus = "拉取导入失败：${safeErrorMessage(e)}"
         } finally {
-            deviceScriptsLoading = false
+            if (deviceScriptsJob === coroutineContext[kotlinx.coroutines.Job]) deviceScriptsLoading = false
         }
     }
 }
@@ -456,7 +456,7 @@ fun StudioState.importDeviceScriptToStepper(path: String) {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             deviceScriptsStatus = "导入到分步搭建失败：${safeErrorMessage(e)}"
         } finally {
-            deviceScriptsLoading = false
+            if (deviceScriptsJob === coroutineContext[kotlinx.coroutines.Job]) deviceScriptsLoading = false
         }
     }
 }
@@ -480,7 +480,7 @@ fun StudioState.runDeviceScript(path: String) {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             deviceScriptsStatus = "执行失败：${safeErrorMessage(e)}"
         } finally {
-            deviceScriptsLoading = false
+            if (deviceScriptsJob === coroutineContext[kotlinx.coroutines.Job]) deviceScriptsLoading = false
         }
     }
 }
@@ -526,7 +526,7 @@ fun StudioState.pushCurrentProjectToDevice(targetPath: String) {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             deviceScriptsStatus = "保存失败：${safeErrorMessage(e)}"
         } finally {
-            deviceScriptsLoading = false
+            if (deviceScriptsJob === coroutineContext[kotlinx.coroutines.Job]) deviceScriptsLoading = false
         }
     }
 }
@@ -560,7 +560,7 @@ fun StudioState.loadDeviceDocsIndex() {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             deviceDocStatus = "读取文档索引失败：${safeErrorMessage(e)}"
         } finally {
-            deviceDocsLoading = false
+            if (deviceDocsIndexJob === coroutineContext[kotlinx.coroutines.Job]) deviceDocsLoading = false
         }
     }
 }
@@ -666,7 +666,7 @@ fun StudioState.readDeviceDoc(rawPath: String) {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             deviceDocStatus = "读取 $uri 失败：${safeErrorMessage(e)}（确认手机已启用 Offline Docs 插件）"
         } finally {
-            deviceDocsLoading = false
+            if (deviceDocReadJob === coroutineContext[kotlinx.coroutines.Job]) deviceDocsLoading = false
         }
     }
 }

@@ -35,6 +35,8 @@ class AgentToolsState {
         internal set
     var registeredScriptsLoading by mutableStateOf(false)
         internal set
+    var registeredScriptRunning by mutableStateOf(false)
+        internal set
     var registeredScriptsStatus by mutableStateOf("")
         internal set
     var pendingConfirmScript by mutableStateOf<RegisteredAgentScript?>(null)
@@ -66,6 +68,8 @@ class AgentToolsState {
         internal set
     var selectedSamplePreview by mutableStateOf<ImportResult?>(null)
         internal set
+    var sampleImporting by mutableStateOf(false)
+        internal set
     var sampleDetailLoading by mutableStateOf(false)
         internal set
     var sampleDetailStatus by mutableStateOf("")
@@ -82,10 +86,35 @@ class AgentToolsState {
     var mcpPromptStatus by mutableStateOf("")
         internal set
 
-    internal var catalogJob: Job? = null
-    internal var samplesJob: Job? = null
+    // 拉目录 / 运行脚本、刷新列表 / 导入示例拆成独立 Job，避免点击其中一个时把另一个在途任务 cancel 掉。
+    internal var catalogLoadJob: Job? = null
+    internal var registeredRunJob: Job? = null
+    internal var samplesLoadJob: Job? = null
+    internal var sampleImportJob: Job? = null
     internal var sampleDetailJob: Job? = null
     internal var promptsJob: Job? = null
+}
+
+/** 停止项目相关工具页的后台任务（切换/新建/导入项目时调用）。 */
+internal fun StudioState.cancelAgentToolsJobs() {
+    agentTools.catalogLoadJob?.cancel()
+    agentTools.catalogLoadJob = null
+    agentTools.registeredRunJob?.cancel()
+    agentTools.registeredRunJob = null
+    agentTools.samplesLoadJob?.cancel()
+    agentTools.samplesLoadJob = null
+    agentTools.sampleImportJob?.cancel()
+    agentTools.sampleImportJob = null
+    agentTools.sampleDetailJob?.cancel()
+    agentTools.sampleDetailJob = null
+    agentTools.promptsJob?.cancel()
+    agentTools.promptsJob = null
+    agentTools.registeredScriptsLoading = false
+    agentTools.registeredScriptRunning = false
+    agentTools.deviceSamplesLoading = false
+    agentTools.sampleImporting = false
+    agentTools.sampleDetailLoading = false
+    agentTools.mcpPromptsLoading = false
 }
 
 private val AGENT_ARGS_JSON = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -100,11 +129,11 @@ fun StudioState.loadRegisteredScripts() {
         agentTools.registeredScriptsStatus = "请先连接 AutoJs6 手机"
         return
     }
-    agentTools.catalogJob?.cancel()
+    agentTools.catalogLoadJob?.cancel()
     val targetNorm = normUrl(bridgeUrl)
     agentTools.registeredScriptsLoading = true
     agentTools.registeredScriptsStatus = "正在拉取 @agent 脚本目录…"
-    agentTools.catalogJob = scope.launch {
+    agentTools.catalogLoadJob = scope.launch {
         try {
             val items = withContext(Dispatchers.Default) { bridge.scriptCatalog() }
             if (normUrl(bridgeUrl) != targetNorm) return@launch
@@ -120,7 +149,7 @@ fun StudioState.loadRegisteredScripts() {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             agentTools.registeredScriptsStatus = "读取失败：${e.message ?: e::class.simpleName}"
         } finally {
-            if (normUrl(bridgeUrl) == targetNorm) agentTools.registeredScriptsLoading = false
+            if (normUrl(bridgeUrl) == targetNorm && agentTools.catalogLoadJob === coroutineContext[kotlinx.coroutines.Job]) agentTools.registeredScriptsLoading = false
         }
     }
 }
@@ -159,11 +188,11 @@ internal fun StudioState.executeRegisteredScript(script: RegisteredAgentScript, 
         agentTools.registeredScriptsStatus = "参数 JSON 格式无效：${e.message}"
         return
     }
-    agentTools.catalogJob?.cancel()
+    agentTools.registeredRunJob?.cancel()
     val targetNorm = normUrl(bridgeUrl)
-    agentTools.registeredScriptsLoading = true
+    agentTools.registeredScriptRunning = true
     agentTools.registeredScriptsStatus = "正在运行已登记脚本 ${script.id}…"
-    agentTools.catalogJob = scope.launch {
+    agentTools.registeredRunJob = scope.launch {
         try {
             val raw = withContext(Dispatchers.Default) {
                 bridge.scriptRegisteredRun(
@@ -190,7 +219,7 @@ internal fun StudioState.executeRegisteredScript(script: RegisteredAgentScript, 
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             agentTools.registeredScriptsStatus = "调用失败：${e.message ?: e::class.simpleName}"
         } finally {
-            if (normUrl(bridgeUrl) == targetNorm) agentTools.registeredScriptsLoading = false
+            if (normUrl(bridgeUrl) == targetNorm && agentTools.registeredRunJob === coroutineContext[kotlinx.coroutines.Job]) agentTools.registeredScriptRunning = false
         }
     }
 }
@@ -333,11 +362,11 @@ fun StudioState.loadDeviceSamples() {
         }
         return
     }
-    agentTools.samplesJob?.cancel()
+    agentTools.samplesLoadJob?.cancel()
     val targetNorm = normUrl(bridgeUrl)
     agentTools.deviceSamplesLoading = true
     agentTools.deviceSamplesStatus = "正在读取真机官方示例列表…"
-    agentTools.samplesJob = scope.launch {
+    agentTools.samplesLoadJob = scope.launch {
         try {
             val all = withContext(Dispatchers.Default) { bridge.listResources() }
             if (normUrl(bridgeUrl) != targetNorm) return@launch
@@ -368,7 +397,7 @@ fun StudioState.loadDeviceSamples() {
                 "读取失败：$msg"
             }
         } finally {
-            if (normUrl(bridgeUrl) == targetNorm) agentTools.deviceSamplesLoading = false
+            if (normUrl(bridgeUrl) == targetNorm && agentTools.samplesLoadJob === coroutineContext[kotlinx.coroutines.Job]) agentTools.deviceSamplesLoading = false
         }
     }
 }
@@ -399,7 +428,7 @@ fun StudioState.openOfficialSampleDetail(item: McpResourceItem) {
                     agentTools.sampleDetailStatus = "预览解析失败：${e.message ?: e::class.simpleName}"
                 }
             } finally {
-                if (agentTools.selectedSample?.uri == item.uri) agentTools.sampleDetailLoading = false
+                if (agentTools.selectedSample?.uri == item.uri && agentTools.sampleDetailJob === coroutineContext[kotlinx.coroutines.Job]) agentTools.sampleDetailLoading = false
             }
         }
         return
@@ -438,7 +467,7 @@ fun StudioState.openOfficialSampleDetail(item: McpResourceItem) {
                 agentTools.sampleDetailStatus = "读取失败：${e.message ?: e::class.simpleName}"
             }
         } finally {
-            if (normUrl(bridgeUrl) == targetNorm) agentTools.sampleDetailLoading = false
+            if (normUrl(bridgeUrl) == targetNorm && agentTools.sampleDetailJob === coroutineContext[kotlinx.coroutines.Job]) agentTools.sampleDetailLoading = false
         }
     }
 }
@@ -453,16 +482,16 @@ fun StudioState.importDeviceSample(item: McpResourceItem, runAfterImport: Boolea
         toast(msg)
         return
     }
-    agentTools.samplesJob?.cancel()
+    agentTools.sampleImportJob?.cancel()
     val targetNorm = normUrl(bridgeUrl)
-    agentTools.deviceSamplesLoading = true
+    agentTools.sampleImporting = true
     agentTools.sampleRunningUri = if (runAfterImport) item.uri else null
     agentTools.deviceSamplesStatus = if (runAfterImport) {
         "正在导入并运行示例 ${item.name.ifBlank { item.uri }}…"
     } else {
         "正在导入示例 ${item.name.ifBlank { item.uri }}…"
     }
-    agentTools.samplesJob = scope.launch {
+    agentTools.sampleImportJob = scope.launch {
         try {
             val text = cached?.takeIf { it.isNotBlank() } ?: withContext(Dispatchers.Default) {
                 bridge.readResource(item.uri)
@@ -479,6 +508,7 @@ fun StudioState.importDeviceSample(item: McpResourceItem, runAfterImport: Boolea
             val title = sampleTitle(item)
             val res = withContext(Dispatchers.Default) { ScriptImporter.import(text, title) }
             if (cached.isNullOrBlank() && normUrl(bridgeUrl) != targetNorm) return@launch
+            repo.snapshot("从真机导入示例")
             repo.setProjectDirect(res.project)
             agentTools.deviceSamplesStatus = "✓ 已导入「$title」（${res.mappedCount} 个积木 / ${res.moduleCount} 个模块 / ${res.rawCount} 段保留 JS）"
             toast("已从真机导入示例「$title」")
@@ -496,8 +526,8 @@ fun StudioState.importDeviceSample(item: McpResourceItem, runAfterImport: Boolea
             if (cached.isNullOrBlank() && normUrl(bridgeUrl) != targetNorm) return@launch
             agentTools.deviceSamplesStatus = "导入失败：${e.message ?: e::class.simpleName}"
         } finally {
-            if (normUrl(bridgeUrl) == targetNorm) {
-                agentTools.deviceSamplesLoading = false
+            if (normUrl(bridgeUrl) == targetNorm && agentTools.sampleImportJob === coroutineContext[kotlinx.coroutines.Job]) {
+                agentTools.sampleImporting = false
                 agentTools.sampleRunningUri = null
             }
         }
@@ -531,7 +561,7 @@ fun StudioState.loadMcpPrompts() {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             agentTools.mcpPromptStatus = "读取失败：${e.message ?: e::class.simpleName}"
         } finally {
-            if (normUrl(bridgeUrl) == targetNorm) agentTools.mcpPromptsLoading = false
+            if (normUrl(bridgeUrl) == targetNorm && agentTools.promptsJob === coroutineContext[kotlinx.coroutines.Job]) agentTools.mcpPromptsLoading = false
         }
     }
 }
@@ -559,7 +589,7 @@ fun StudioState.fetchMcpPrompt(name: String, arguments: Map<String, String> = em
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             agentTools.mcpPromptStatus = "拉取失败：${e.message ?: e::class.simpleName}"
         } finally {
-            if (normUrl(bridgeUrl) == targetNorm) agentTools.mcpPromptsLoading = false
+            if (normUrl(bridgeUrl) == targetNorm && agentTools.promptsJob === coroutineContext[kotlinx.coroutines.Job]) agentTools.mcpPromptsLoading = false
         }
     }
 }
