@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,6 +50,7 @@ import com.autojs6.studio.catalog.BlockDef
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.catalog.Category
 import com.autojs6.studio.catalog.BlockSearch
+import com.autojs6.studio.catalog.Friendly
 import com.autojs6.studio.ui.components.SectionTabs
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -215,6 +217,7 @@ private fun chipLabel(def: BlockDef): String =
         .substringBefore(" (")
         .trim()
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PopularRow(
     defs: List<BlockDef>,
@@ -223,31 +226,31 @@ private fun PopularRow(
     longPress: Boolean,
     onDrop: (String, DropTarget) -> Unit
 ) {
-    Column(Modifier.padding(bottom = 8.dp)) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items(count = defs.size, key = { defs[it].type }) { idx ->
-                val def = defs[idx]
-                val c = Color(Catalog.colorOf(def.cat))
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = P.card,
-                    border = BorderStroke(1.dp, P.borderSoft),
-                    shadowElevation = 0.5.dp
+    // 自动换行，不做横向滚动：面板不宽时一行放不下这 8 个标签，滚动条又看不出来，
+    // 截在边缘的那半个会让人以为「显示不全」。换行后多占两三行高度，但全都看得见。
+    FlowRow(
+        Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        defs.forEach { def ->
+            val c = Color(Catalog.colorOf(def.cat))
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = P.card,
+                border = BorderStroke(1.dp, P.borderSoft),
+                shadowElevation = 0.5.dp
+            ) {
+                Row(
+                    Modifier
+                        .paletteDraggable(def.type, drag, longPress, onDrop)
+                        .clickable { onAdd(def.type) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        Modifier
-                            .paletteDraggable(def.type, drag, longPress, onDrop)
-                            .clickable { onAdd(def.type) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(c))
-                        Text(chipLabel(def), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = P.text, maxLines = 1)
-                    }
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(c))
+                    Text(chipLabel(def), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = P.text, maxLines = 1)
                 }
             }
         }
@@ -268,7 +271,7 @@ private fun CategoryHeader(category: Category, collapsed: Boolean, count: Int, o
         Box(Modifier.size(8.dp).clip(CircleShape).background(Color(category.color)))
         Spacer(Modifier.width(9.dp))
         Text(
-            category.name,
+            Friendly.categoryTitle(category.id, category.name),
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = P.text,
@@ -332,8 +335,17 @@ private fun PaletteItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (def.slots.isNotEmpty()) {
-                Text("容器积木", fontSize = 10.5.sp, color = c.copy(alpha = 0.9f))
+            // 第二行：这块积木的人话说明（文案在 Friendly.describe）；有插槽的积木在前面标「容器」。
+            val summary = remember(def.type) { Friendly.describe(def.type) }
+            if (summary.isNotBlank() || def.slots.isNotEmpty()) {
+                Text(
+                    listOfNotNull(if (def.slots.isNotEmpty()) "容器" else null, summary.takeIf { it.isNotBlank() }).joinToString(" · "),
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    color = P.textDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Box(

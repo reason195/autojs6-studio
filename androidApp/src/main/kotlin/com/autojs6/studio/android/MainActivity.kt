@@ -52,27 +52,26 @@ class MainActivity : ComponentActivity() {
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { /* 拒绝也不影响前台服务启动，只是通知不显示 */ }
 
+    /**
+     * 通知权限只在真正要用前台服务（保活 / 悬浮控制条）之前申请，每个进程最多申请一次。
+     * 以前是一打开应用就弹，用户还没看到界面就先被要权限；而前台服务并不依赖它——
+     * 没有这个权限时服务照常运行，只是通知不显示，所以拒绝也不影响启动。
+     */
+    private fun ensureNotificationPermission() {
+        if (notifPermAsked || Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) return
+        notifPermAsked = true
+        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     private val openLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) { SafBridge.onOpenResult(com.autojs6.studio.platform.OpenFileResult.Cancelled); return@registerForActivityResult }
         val appCtx = applicationContext
         vm.state.scope.launch(Dispatchers.IO) {
-            val read = runCatching {
-                appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(8192)
-                    var total = 0
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        total += n
-                        if (total > MAX_OPEN_BYTES) throw java.io.IOException("文件超过 10MB 上限")
-                        out.write(buf, 0, n)
-                    }
-                    out.toString(Charsets.UTF_8.name())
-                } ?: throw java.io.IOException("无法打开文件输入流")
-            }
+            val read = runCatching { readSharedText(appCtx, uri) }
             val name = SafBridge.displayName(appCtx, uri) ?: "project.json"
             val result = read.fold(
                 onSuccess = { com.autojs6.studio.platform.OpenFileResult.Opened(name, it) },
@@ -82,6 +81,66 @@ class MainActivity : ComponentActivity() {
                 SafBridge.onOpenResult(result)
             }
         }
+    }
+
+    /** 读取通过文件选择器、「用其他应用打开」或分享递进来的文本；超过 10MB 直接拒绝。在 IO 线程上调用。 */
+    private fun readSharedText(appCtx: android.content.Context, uri: android.net.Uri): String =
+        appCtx.contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_OPEN_BYTES) throw java.io.IOException("文件超过 10MB 上限")
+                out.write(buf, 0, n)
+            }
+            out.toString(Charsets.UTF_8.name())
+        } ?: throw java.io.IOException("无法打开文件输入流")
+
+    /**
+     * 「用其他应用打开」一个 .js / 工程文件，或把一段文本「分享」到 Studio（比如 AutoJs6 插件页导出的连接配置）：
+     * 按内容判断是工程、MCP 连接配置还是脚本再导入。只在真正打开 / 分享的那一刻处理一次——
+     * 处理完把 action 清掉，转屏重建拿到同一个 Intent 时不会又导入一遍。
+     */
+    private fun intakeFromIntent(intent: android.content.Intent?) {
+        intent ?: return
+        val state = vm.state
+        when (intent.action) {
+            android.content.Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                intent.action = null
+                val appCtx = applicationContext
+                state.scope.launch(Dispatchers.IO) {
+                    val read = runCatching { readSharedText(appCtx, uri) }
+                    val name = SafBridge.displayName(appCtx, uri) ?: uri.lastPathSegment ?: "打开的文件"
+                    withContext(Dispatchers.Main) {
+                        read
+                            .onSuccess { openIncoming(name, it) }
+                            .onFailure { state.toast("读取文件失败：${it.message ?: "未知原因"}") }
+                    }
+                }
+            }
+            android.content.Intent.ACTION_SEND -> {
+                val text = intent.getStringExtra(android.content.Intent.EXTRA_TEXT) ?: return
+                intent.action = null
+                openIncoming(intent.getStringExtra(android.content.Intent.EXTRA_SUBJECT) ?: "分享的文本", text)
+            }
+        }
+    }
+
+    private fun openIncoming(name: String, content: String) {
+        val state = vm.state
+        // 首次启动时「快速开始」正盖在画布上：先让它让开，回到画布，导入的结果才看得见。
+        state.dismissGuide()
+        state.mobileSheet = MobileSheet.CANVAS
+        state.scope.launch { state.openIncoming(name, content, "分享") }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intakeFromIntent(intent)
     }
 
     private val saveLauncher = registerForActivityResult(
@@ -106,6 +165,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val MAX_OPEN_BYTES = 10 * 1024 * 1024
+        /** 进程内只申请一次通知权限；放在 companion 里，转屏重建 Activity 后不会再弹。 */
+        var notifPermAsked = false
     }
 
     override fun onStop() {
@@ -149,6 +210,7 @@ class MainActivity : ComponentActivity() {
             )
             throw IllegalStateException("需要「显示在其他应用上层」权限，已打开授权页，授权后会自动开启")
         }
+        ensureNotificationPermission()
         if (!FloatingControlService.start(this)) {
             throw IllegalStateException("系统拒绝启动悬浮条前台服务")
         }
@@ -160,6 +222,7 @@ class MainActivity : ComponentActivity() {
         if (pendingFloatingBar && canOverlay) {
             pendingFloatingBar = false
             // 启动结果由服务回报，成功才显示开启；系统当场拒绝则明确写回失败。
+            ensureNotificationPermission()
             if (!FloatingControlService.start(this)) {
                 vm.state.markFloatingBarRunning(false, "悬浮条开启失败：系统拒绝启动前台服务")
             }
@@ -190,6 +253,7 @@ class MainActivity : ComponentActivity() {
                 .distinctUntilChanged()
                 .collect { busy ->
                     if (busy) {
+                        ensureNotificationPermission()
                         // 启动失败（如后台启动前台服务受限）要明确告诉用户：否则界面看似在跑，
                         // 采集到一半进程被系统回收，状态与结果全丢。
                         if (!KeepAliveService.start(this@MainActivity)) {
@@ -200,14 +264,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
         }
-        // 只在首次创建时申请通知权限，避免转屏等重建时反复弹窗
-        if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
         enableEdgeToEdge()
         SafBridge.attach(safHost)
+        // 从文件管理器「用其他应用打开」、或从别的应用「分享」进来的内容。
+        intakeFromIntent(intent)
 
         // Build a StudioStyle for Android.
         // On Android 12+ (API 31+) pull the system dynamic palette and map it onto StudioColors

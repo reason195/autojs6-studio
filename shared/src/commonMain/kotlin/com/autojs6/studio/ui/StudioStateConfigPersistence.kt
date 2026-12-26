@@ -42,16 +42,23 @@ import kotlinx.serialization.json.put
     fun StudioState.describeBridgeFailure(e: Throwable): String {
         val code = (e as? BridgeException)?.code
         val msg = e.message ?: e.toString()
-        val hint = when (code) {
-            "PAIRING_REQUIRED" -> "现在去手机上点「允许」完成配对，然后重新点「连接并读取设备」。"
-            "TIMEOUT" -> "手机端口在听但不应答：先确认 AutoJs6「插件 → MCP Server」开关已打开、「设置 → 允许局域网连接」也已打开；若都正常，多半是录制脚本或无障碍查询占住了 AutoJs6 主线程。在手机上停止脚本、重启 MCP Server 后重连。"
-            "NETWORK" -> "连不上地址：确认手机与电脑同一 Wi-Fi、IP 未变、MCP Server 在前台且已加入后台白名单。"
-            "RATE_LIMITED" -> "截屏限流：等一会儿再试。"
-            "INVALID_ARGUMENTS" -> "参数被设备拒绝：见下面的原始信息（如 files_read 的 encoding 只接受 utf-8 / base64，注意是 utf-8 不是 utf8）。"
-            "BAD_ENDPOINT" -> "地址不是 MCP 端点：检查是否少了 /mcp，或桥接未启动。"
-            "HOST_ERROR" -> "AutoJs6 工作目录不存在：在手机内部存储根目录新建「脚本」文件夹。"
-            "UNAUTHORIZED" -> "令牌不对。手机 → AutoJs6 → 插件 → MCP Server → 设置，复制当前令牌填进来（重新配对后令牌会变）。"
-            "EMPTY_BODY", "EMPTY_RESPONSE" -> "手机没返回内容：确认 MCP 插件已启用（开关是打开的）、「允许局域网连接」已打开，然后重新点连接。"
+        // 「允许局域网连接」「手机与电脑同一 Wi-Fi」只对跨设备连接成立；Studio 装在同一台手机上
+        // （回环地址）或走 USB 通道时，这两条提示会把排查带偏，所以按实际情况换说法。
+        val viaUsb = usbTunnelUrl.isNotBlank() && normUrl(bridgeUrl) == normUrl(usbTunnelUrl)
+        val crossDevice = urlAuthority(bridgeUrl).substringBefore(':') !in setOf("127.0.0.1", "localhost", "[::1]")
+        val lanStep = if (crossDevice) "；Studio 不在这台手机上时，还要打开它的「设置 → 允许局域网连接」" else ""
+        val hint = when {
+            viaUsb && code in setOf("TIMEOUT", "NETWORK", "EMPTY_BODY", "EMPTY_RESPONSE") ->
+                "USB 通道已经接通，但手机上的 AutoJs6 MCP Server 没有应答：请在手机 AutoJs6 → 插件 → MCP Server 打开开关，再点「连接设备」。"
+            code == "PAIRING_REQUIRED" -> "现在去手机上点「允许」完成配对，然后重新点「连接并读取设备」。"
+            code == "TIMEOUT" -> "手机端口在听但不应答：先确认 AutoJs6「插件 → MCP Server」开关已打开$lanStep。若都正常，多半是录制脚本或无障碍查询占住了 AutoJs6 主线程。在手机上停止脚本、重启 MCP Server 后重连。"
+            code == "NETWORK" -> "连不上地址：确认两端在同一网络（同一 Wi-Fi，桌面端也可以改用「通过 USB 连接」）、IP 未变、MCP Server 在前台且已加入后台白名单。"
+            code == "RATE_LIMITED" -> "截屏限流：等一会儿再试。"
+            code == "INVALID_ARGUMENTS" -> "参数被设备拒绝：见下面的原始信息（如 files_read 的 encoding 只接受 utf-8 / base64，注意是 utf-8 不是 utf8）。"
+            code == "BAD_ENDPOINT" -> "地址不是 MCP 端点：检查是否少了 /mcp，或桥接未启动。"
+            code == "HOST_ERROR" -> "AutoJs6 工作目录不存在：在手机内部存储根目录新建「脚本」文件夹。"
+            code == "UNAUTHORIZED" -> "令牌不对。手机 → AutoJs6 → 插件 → MCP Server → 设置，复制当前令牌填进来（重新配对后令牌会变）。"
+            code == "EMPTY_BODY" || code == "EMPTY_RESPONSE" -> "手机没返回内容：确认 MCP 插件已启用（开关是打开的）$lanStep，然后重新点连接。"
             else -> null
         }
         return if (hint != null) "连接失败：$msg\n→ $hint" else "连接失败：$msg"
@@ -78,7 +85,7 @@ import kotlinx.serialization.json.put
                 bridgeToken = prevToken
                 runCatching {
                     bridge.setAuthFor(url, prevToken)
-                    persistTokens()
+                    tokensPersist.schedule()
                 }
             }
             else -> {
@@ -88,14 +95,15 @@ import kotlinx.serialization.json.put
                 toast("地址已变更，已清除旧主机令牌；请确认新地址后重新填写")
             }
         }
-        persistBridgeConfig()
+        // 每敲一个字都会走到这里：落盘改成防抖，连接 / 退出前再 flush。
+        bridgeConfigPersist.schedule()
     }
 
     fun StudioState.updateBridgeToken(token: String) {
         bridgeToken = token
         try {
             bridge.setAuthFor(bridgeUrl, token)
-            persistTokens()
+            tokensPersist.schedule()
         } catch (e: BridgeException) {
             toast(e.message ?: "MCP 令牌无效")
         }

@@ -166,16 +166,18 @@ FILE_SIZE_BUDGETS = {
     "shared/src/commonMain/kotlin/com/autojs6/studio/diagnose/Diagnose.kt": 937,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/AiTrafficPane.kt": 1484,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/Overlays.kt": 974,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioApp.kt": 1486,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioApp.kt": 1268,
     # 1041 → 1079：代码渲染/体检挪到 Dispatchers.Default 时加了必要的说明与快照变量。
     # 下一步该把「code / diagnostics」这一段（refreshCode / renderCodeLines / recomputeDiag /
     # commit）整体拆成 StudioStateCode.kt，届时这里的数字必须跟着降。
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioState.kt": 1079,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioState.kt": 1045,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateStep.kt": 1674,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateWorkbench.kt": 1592,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/canvas/CanvasPanel.kt": 1050,
+    # 1052 → 1046：操作条的位置（宽画布常驻右侧 / 窄画布底部展开）和摘要的计算挪到 canvas/BlockBody.kt
+    # 与 canvas/BlockActionBar.kt（BlockBody / BlockFooterBar / blockSummaryChips），这里只剩调用。
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/canvas/CanvasPanel.kt": 1046,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/components/LayoutBoundsView.kt": 1042,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/panes/DevicePane.kt": 1564,
+    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/panes/DevicePane.kt": 1562,
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/panes/StepGuidePane.kt": 1762,
 }
 

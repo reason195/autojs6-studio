@@ -18,6 +18,7 @@ import com.autojs6.studio.platform.Platform
 import com.autojs6.studio.ui.DesktopStyle
 import com.autojs6.studio.ui.DesktopDarkStyle
 import com.autojs6.studio.ui.Pane
+import com.autojs6.studio.ui.closeUsbTunnel
 import com.autojs6.studio.ui.openAudit
 import com.autojs6.studio.ui.dismissGuide
 import com.autojs6.studio.ui.openQuickStart
@@ -40,6 +41,35 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.io.File
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragData
+import androidx.compose.ui.draganddrop.dragData
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.WindowPosition
+import com.autojs6.studio.platform.SingleInstance
+import com.autojs6.studio.platform.WindowPlacement
+import com.autojs6.studio.ui.Palette
+import com.autojs6.studio.ui.openIncoming
+import kotlinx.coroutines.launch
+
 /**
  * Desktop host: one Compose window and native AWT file dialogs so the shared Compose UI runs
  * cleanly on Windows / macOS / Linux.
@@ -49,6 +79,22 @@ private class DesktopPlatform(
 ) : Platform {
     override val name = "desktop"
     override val supportsFileDialogs = true
+    /** 「通过 USB 连接」：用 adb forward 把本机端口接到手机上的 MCP Server，不依赖 Wi-Fi。 */
+    override val usbBridge = com.autojs6.studio.platform.AdbUsbBridge()
+
+    /** 打包进 jar 的版本号（desktop/build.gradle.kts 写入 manifest）；`gradle run` 时没有，显示为 dev。 */
+    override val appVersion: String =
+        DesktopPlatform::class.java.`package`?.implementationVersion?.takeIf { it.isNotBlank() } ?: "dev"
+
+    /** 装在用户电脑上的正式版本才在启动后自动查更新；截图模式与测试走 HeadlessPlatform，不会联网。 */
+    override val autoCheckUpdates = true
+
+    override fun openUrl(url: String): Boolean = runCatching {
+        val desktop = java.awt.Desktop.getDesktop()
+        check(desktop.isSupported(java.awt.Desktop.Action.BROWSE)) { "系统没有可用的浏览器" }
+        desktop.browse(java.net.URI(url))
+        true
+    }.getOrDefault(false)
     var ownerFrame: Frame? = null
 
     /** App-private directory for markers, remembered tokens and the project file. */
@@ -354,11 +400,55 @@ private fun fakeLayoutNodes(): List<com.autojs6.studio.model.LayoutNode> = listO
     com.autojs6.studio.model.LayoutNode(1, "android.widget.ImageView", "", "", "", false, 60, 400, 1020, 1100)
 )
 
-fun main() {
+/** 记住窗口位置用的文件名（相对 ~/.a6studio，DesktopPlatform 会把它限制在配置目录内）。 */
+private const val WINDOW_STATE_PATH = "a6studio.window.v1"
+
+/** 默认窗口：主屏幕可用区域的 80%，居中（扣掉任务栏 / Dock，否则底边会压在任务栏下面）。 */
+private fun defaultPlacement(): WindowPlacement.Rect {
+    val screen = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+    // Java 9+ 的 AWT 坐标已经是逻辑像素（HiDPI 缩放由 JDK 处理），Compose 的窗口 dp 与之一一对应；
+    // 旧代码再除一次 defaultTransform.scale，在 150% 缩放的屏上窗口只剩约一半大小。
+    val bounds = screen.bounds
+    val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screen)
+    val usableW = (bounds.width - insets.left - insets.right).coerceAtLeast(1)
+    val usableH = (bounds.height - insets.top - insets.bottom).coerceAtLeast(1)
+    val w = (usableW * 0.80).toInt()
+    val h = (usableH * 0.80).toInt()
+    return WindowPlacement.Rect(
+        bounds.x + insets.left + (usableW - w) / 2,
+        bounds.y + insets.top + (usableH - h) / 2,
+        w, h
+    )
+}
+
+/** 把拖进来 / 命令行传入 / 别的进程转来的文件交给工程：读取在 IO 线程，导入在界面线程。 */
+private fun openFiles(state: StudioState, files: List<String>, source: String) {
+    state.scope.launch(Dispatchers.IO) {
+        for (path in files) {
+            val file = File(path)
+            if (!file.isFile) continue
+            val text = runCatching { file.readText() }
+            withContext(Dispatchers.Main) {
+                // 首次启动时「快速开始」正盖在画布上：先让它让开，导入的结果才看得见。
+                state.dismissGuide()
+                text
+                    .onSuccess { state.openIncoming(file.name, it, source) }
+                    .onFailure { state.toast("读取文件失败：${file.name}（${it.message ?: it::class.simpleName}）") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
+fun main(args: Array<String>) {
     System.getenv("A6STUDIO_SCREENSHOT")?.takeIf { it.isNotBlank() }?.let { out ->
         runScreenshot(out)
         return
     }
+    // 已经开着一份 Studio：把要打开的文件交给它、把它拉到前台，自己退出。两个窗口会同时写
+    // ~/.a6studio 里的同一份项目与配置，后保存的盖掉先保存的。
+    if (!SingleInstance.handOverToRunningInstance(args.toList())) return
+
     application {
     var windowTitle by remember { mutableStateOf("AutoJs6 Studio") }
     val platform = remember { DesktopPlatform { windowTitle = it } }
@@ -369,31 +459,48 @@ fun main() {
             engineFactory = CIO
         ).also { it.init() }
     }
+    // 必须放在 remember 里：application {} 这一层会被重组（比如被第二个实例拉到前台时），
+    // 普通 var 会跟着重新初始化成空，关闭时就找不到窗口、记不下位置。
+    val appWindow = remember { mutableStateOf<Frame?>(null) }
 
-    val screen = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
-        .defaultScreenDevice.defaultConfiguration
-    // Java 9+ 的 AWT 坐标已经是逻辑像素（HiDPI 缩放由 JDK 处理），Compose 的窗口 dp 与之一一对应；
-    // 旧代码再除一次 defaultTransform.scale，在 150% 缩放的屏上窗口只剩约一半大小。
-    // 另外要扣掉任务栏/Dock（screen insets），否则窗口居中后底边会压在任务栏下面。
-    val bounds = screen.bounds
-    val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screen)
-    val usableW = (bounds.width - insets.left - insets.right).coerceAtLeast(1)
-    val usableH = (bounds.height - insets.top - insets.bottom).coerceAtLeast(1)
-    val wPx = (usableW * 0.80).toInt()
-    val hPx = (usableH * 0.80).toInt()
-    val widthDp = wPx.dp
-    val heightDp = hPx.dp
-    val windowX = bounds.x + insets.left + (usableW - wPx) / 2
-    val windowY = bounds.y + insets.top + (usableH - hPx) / 2
+    // 单实例：别的进程带着文件启动时，监听线程收到请求 → 切到界面线程 → 这里拉到前台并打开文件。
+    val pendingFiles = remember { mutableStateOf<List<String>>(emptyList()) }
+    val frontRequests = remember { mutableStateOf(0) }
+    val startupFiles = remember { mutableStateOf(args.filter { File(it).isFile }) }
+    DisposableEffect(Unit) {
+        val listener = SingleInstance.start { files ->
+            javax.swing.SwingUtilities.invokeLater {
+                pendingFiles.value = pendingFiles.value + files
+                frontRequests.value = frontRequests.value + 1
+            }
+        }
+        onDispose { listener?.close() }
+    }
+
+    // 上次关闭时的位置；没有记录、或者那个位置已经落到所有屏幕之外（换了分辨率、拔了显示器）就退回默认。
+    val screenAreas = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { d ->
+        val b = d.defaultConfiguration.bounds
+        WindowPlacement.Area(b.x, b.y, b.width, b.height)
+    }
+    val saved = remember { WindowPlacement.parse(platform.readTextFile(WINDOW_STATE_PATH)) }
+    val placement = saved?.takeIf { WindowPlacement.isVisibleOn(it, screenAreas) } ?: defaultPlacement()
 
     val windowState = rememberWindowState(
-        width = widthDp,
-        height = heightDp,
-        position = androidx.compose.ui.window.WindowPosition(windowX.dp, windowY.dp)
+        width = placement.width.dp,
+        height = placement.height.dp,
+        position = WindowPosition(placement.x.dp, placement.y.dp)
     )
 
     Window(
         onCloseRequest = {
+            // 最小化时的坐标没有意义，不记；其余情况把这次的位置和大小留给下次。
+            appWindow.value?.takeIf { it.extendedState and java.awt.Frame.ICONIFIED == 0 }?.bounds?.let {
+                platform.writeTextFile(
+                    WINDOW_STATE_PATH,
+                    WindowPlacement.encode(WindowPlacement.Rect(it.x, it.y, it.width, it.height))
+                )
+            }
+            state.closeUsbTunnel()
             state.dispose()
             exitApplication()
         },
@@ -401,12 +508,77 @@ fun main() {
         state = windowState
     ) {
         androidx.compose.runtime.DisposableEffect(window) {
+            appWindow.value = window
             platform.ownerFrame = window
             onDispose { if (platform.ownerFrame === window) platform.ownerFrame = null }
         }
         window.minimumSize = java.awt.Dimension(1024, 680)
-        StudioTheme(style = if (state.themeMode.resolveDark()) DesktopDarkStyle else DesktopStyle) {
-            StudioApp(state)
+
+        // 另一个进程带着文件启动：把自己拉到前台（最小化也还原），文件在下面那个 effect 里打开。
+        LaunchedEffect(frontRequests.value) {
+            if (frontRequests.value > 0) {
+                windowState.isMinimized = false
+                window.toFront()
+                window.requestFocus()
+            }
+        }
+        // 启动参数（「打开方式」、命令行）与别的进程转来的文件统一在这里打开；每个文件只处理一次。
+        LaunchedEffect(startupFiles.value, pendingFiles.value) {
+            val files = (startupFiles.value + pendingFiles.value).distinct()
+            if (files.isNotEmpty()) {
+                startupFiles.value = emptyList()
+                pendingFiles.value = emptyList()
+                openFiles(state, files, "打开的文件")
+            }
+        }
+
+        // 把文件从资源管理器拖进窗口：.js 脚本 / .a6proj.json 工程 / 导出的 MCP 连接配置都能直接导入。
+        var dragging by remember { mutableStateOf(false) }
+        val dropTarget = remember {
+            object : DragAndDropTarget {
+                override fun onStarted(event: DragAndDropEvent) { dragging = true }
+                override fun onEnded(event: DragAndDropEvent) { dragging = false }
+                override fun onDrop(event: DragAndDropEvent): Boolean {
+                    dragging = false
+                    val files = (event.dragData() as? DragData.FilesList)
+                        ?.let { runCatching { it.readFiles() }.getOrNull() }
+                        ?: return false
+                    if (files.isEmpty()) return false
+                    openFiles(state, files, "拖进来的文件")
+                    return true
+                }
+            }
+        }
+        Box(
+            Modifier.fillMaxSize().dragAndDropTarget(
+                shouldStartDragAndDrop = { it.dragData() is DragData.FilesList },
+                target = dropTarget
+            )
+        ) {
+            StudioTheme(style = if (state.themeMode.resolveDark()) DesktopDarkStyle else DesktopStyle) {
+                StudioApp(state)
+            }
+            if (dragging) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(28.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Palette.card.copy(alpha = 0.96f))
+                        .border(2.dp, Palette.accent, RoundedCornerShape(16.dp))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    BasicText(
+                        "松手导入",
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                    )
+                    BasicText(
+                        "支持 .js 脚本、.a6proj.json 工程文件、导出的 MCP 连接配置；当前项目会先存入项目库",
+                        style = androidx.compose.ui.text.TextStyle(fontSize = 13.sp, color = Palette.textDim)
+                    )
+                }
+            }
         }
     }
     }

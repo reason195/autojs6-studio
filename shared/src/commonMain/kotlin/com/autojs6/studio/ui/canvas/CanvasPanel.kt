@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.catalog.BlockDef
 import com.autojs6.studio.catalog.Catalog
-import com.autojs6.studio.catalog.Friendly
 import com.autojs6.studio.catalog.ParamDef
 import com.autojs6.studio.catalog.ParamKind
 import com.autojs6.studio.catalog.SelectOption
@@ -82,7 +82,6 @@ import com.autojs6.studio.model.Scope
 import com.autojs6.studio.picker.PickKind
 import com.autojs6.studio.store.ProjectRepo
 import com.autojs6.studio.ui.Palette as P
-import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.EmptyHint
 import com.autojs6.studio.ui.components.EmptyStateCard
 import com.autojs6.studio.ui.components.StudioCard
@@ -161,8 +160,12 @@ internal fun CanvasPanel(
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val headers = (if (module != null) 1 else 0) + (if (activeRepeated != null && onExtractRepeated != null) 1 else 0)
     navigation.ScrollToRequest(list, body, headers)
+    // 画布的实际宽度：够宽时操作条常驻在参数右侧（见 BlockBody），放不下就退回「选中后底部展开」。
+    val canvasDensity = LocalDensity.current
+    var canvasWidth by remember { mutableStateOf(0.dp) }
     LazyColumn(
         modifier
+            .onSizeChanged { canvasWidth = with(canvasDensity) { it.width.toDp() } }
             .then(if (drag != null) Modifier.onGloballyPositioned {
                 drag.registerContainer(DropContainer(rootId, "body", body.size, it.boundsInRoot()))
             } else Modifier)
@@ -273,7 +276,8 @@ internal fun CanvasPanel(
                     onToggleBreakpoint = onToggleBreakpoint,
                     onRunBlock = onRunBlock,
                     multiSelected = multiSelected,
-                    onToggleMulti = onToggleMulti
+                    onToggleMulti = onToggleMulti,
+                    inlineActions = canvasWidth >= INLINE_ACTIONS_MIN_WIDTH + 32.dp
                 )
             }
         }
@@ -315,7 +319,9 @@ private fun BlockCard(
     onToggleBreakpoint: ((String) -> Unit)? = null,
     onRunBlock: ((String, RunBlockAction) -> Unit)? = null,
     multiSelected: Set<String> = emptySet(),
-    onToggleMulti: ((String) -> Unit)? = null
+    onToggleMulti: ((String) -> Unit)? = null,
+    /** 宽画布：操作条常驻在参数右侧，不要求先选中。 */
+    inlineActions: Boolean = false
 ) {
     if (drag != null) {
         DisposableEffect(drag, block.id) { onDispose { drag.unregisterCard(block.id) } }
@@ -536,17 +542,15 @@ private fun BlockCard(
                 }
             }
 
-            if (def.params.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                if (selected) {
-                    ParamRow(block, def.params, repo, onPick, onCommit)
-                } else {
-                    val summaryChips = remember(block.params, def.type, project.modules) {
-                        if (block.type == "moduleCall") listOf("模块：$moduleName") else formatBlockSummary(block, def)
-                    }
-                    if (summaryChips.isNotEmpty()) {
-                        BlockSummaryRow(summaryChips, accent = accent)
-                    }
+            val summaryChips = remember(block.params, def.type, project.modules) { blockSummaryChips(block, def, moduleName) }
+            // 多选模式下不显示操作条：那时点积木是勾选，别让按钮抢点击。
+            val bar: (@Composable () -> Unit)? =
+                if (inlineActions && onToggleMulti == null) ({
+                    BlockActionBar(block, repo, onCommit, block.id in breakpoints, onToggleBreakpoint, onRunBlock, onAskAiAboutBlock, quiet = !selected)
+                }) else null
+            if (def.params.isNotEmpty() || bar != null) {
+                BlockBody(selected, actions = bar, params = { ParamRow(block, def.params, repo, onPick, onCommit) }) {
+                    if (summaryChips.isNotEmpty()) BlockSummaryRow(summaryChips, accent = accent)
                 }
             }
 
@@ -590,27 +594,16 @@ private fun BlockCard(
                             navigation, kid, repo, project, selectedId, onPick, onCommit, drag,
                             onAskAiAboutBlock, block.id, slotDef.key, k,
                             runBlockId, breakpoints, onToggleBreakpoint, onRunBlock,
-                            multiSelected, onToggleMulti
+                            multiSelected, onToggleMulti, inlineActions
                         )
                     }
                     DropLine(drag, block.id, slotDef.key, kids.size)
                 }
             }
 
-            // 选中时在底部展开清晰易点的操作条：不挤标题、手指点着也不误触
-            if (selected) {
-                Spacer(Modifier.height(10.dp))
-                Divider()
-                Spacer(Modifier.height(6.dp))
-                BlockActionBar(
-                    block = block,
-                    repo = repo,
-                    onCommit = onCommit,
-                    isBreakpoint = block.id in breakpoints,
-                    onToggleBreakpoint = onToggleBreakpoint,
-                    onRunBlock = onRunBlock,
-                    onAskAiAboutBlock = onAskAiAboutBlock
-                )
+            // 窄画布：选中时在底部展开操作条
+            if (selected && !inlineActions) {
+                BlockFooterBar(block, repo, onCommit, block.id in breakpoints, onToggleBreakpoint, onRunBlock, onAskAiAboutBlock)
             }
         }
     }
@@ -652,64 +645,67 @@ private fun ParamRow(
                 CodeParamField(block, param, value, repo, onCommit)
                 return@forEach
             }
-            Row(
-                modifier = Modifier.align(Alignment.CenterVertically),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (param.kind == ParamKind.CHECKBOX) {
-                    CheckChip(param.label, value.asBool()) {
-                        repo.updateParam(block.id, param.key, ParamValue.of(it))
-                        onCommit()
-                    }
-                } else {
-                    Text(
-                        param.label,
-                        fontSize = 11.5.sp,
-                        color = P.textDim,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    when (param.kind) {
-                        ParamKind.SELECT -> SelectField(block, param, value, repo, onCommit)
-                        ParamKind.NUMBER -> NumberField(block, param, value, repo, onCommit)
-                        ParamKind.EXPR -> InlineField(
-                            value = value.asText(),
-                            onValueChange = { repo.updateParam(block.id, param.key, ParamValue.Text(it)); onCommit() },
-                            placeholder = param.label,
-                            mono = true,
-                            modifier = Modifier.widthIn(min = 96.dp, max = 260.dp),
-                            onEditingFinished = { repo.endParamEdit() }
+            // 参数下面跟一行人话说明：内容在 ParamHint（独立文件），文案在 Friendly.paramHint。
+            Column(Modifier.align(Alignment.CenterVertically)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (param.kind == ParamKind.CHECKBOX) {
+                        CheckChip(param.label, value.asBool()) {
+                            repo.updateParam(block.id, param.key, ParamValue.of(it))
+                            onCommit()
+                        }
+                    } else {
+                        Text(
+                            param.label,
+                            fontSize = 11.5.sp,
+                            color = P.textDim,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        else -> InlineField(
-                            value = value.asText(),
-                            onValueChange = { repo.updateParam(block.id, param.key, ParamValue.Text(it)); onCommit() },
-                            placeholder = param.label,
-                            modifier = Modifier.widthIn(min = 80.dp, max = 210.dp),
-                            onEditingFinished = { repo.endParamEdit() }
-                        )
-                    }
-                    val pick = pickKindFor(block, param)
-                    if (pick != null) {
-                        Row(
-                            Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(P.accent.copy(alpha = 0.10f))
-                                .clickable { onPick(block.id, param.key, pick) }
-                                .padding(horizontal = 7.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "从真机拾取",
-                                tint = P.accent,
-                                modifier = Modifier.size(13.dp)
+                        when (param.kind) {
+                            ParamKind.SELECT -> SelectField(block, param, value, repo, onCommit)
+                            ParamKind.NUMBER -> NumberField(block, param, value, repo, onCommit)
+                            ParamKind.EXPR -> InlineField(
+                                value = value.asText(),
+                                onValueChange = { repo.updateParam(block.id, param.key, ParamValue.Text(it)); onCommit() },
+                                placeholder = param.label,
+                                mono = true,
+                                modifier = Modifier.widthIn(min = 96.dp, max = 260.dp),
+                                onEditingFinished = { repo.endParamEdit() }
                             )
-                            Text("拾取", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.accent)
+                            else -> InlineField(
+                                value = value.asText(),
+                                onValueChange = { repo.updateParam(block.id, param.key, ParamValue.Text(it)); onCommit() },
+                                placeholder = param.label,
+                                modifier = Modifier.widthIn(min = 80.dp, max = 210.dp),
+                                onEditingFinished = { repo.endParamEdit() }
+                            )
+                        }
+                        val pick = pickKindFor(block, param)
+                        if (pick != null) {
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(P.accent.copy(alpha = 0.10f))
+                                    .clickable { onPick(block.id, param.key, pick) }
+                                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "从真机拾取",
+                                    tint = P.accent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text("拾取", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = P.accent)
+                            }
                         }
                     }
                 }
+                ParamHint(block, param)
             }
         }
     }

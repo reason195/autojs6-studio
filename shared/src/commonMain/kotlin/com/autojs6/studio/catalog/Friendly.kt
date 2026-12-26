@@ -24,7 +24,7 @@ object Friendly {
         FriendlyCategory("app", "打开 App / 网页", "启动应用、打开链接", true),
         FriendlyCategory("ui", "点击和输入", "在屏幕上点按钮、填内容", true),
         FriendlyCategory("gesture", "滑动和按键", "滑动屏幕、按返回键", true),
-        FriendlyCategory("kit", "护栏安全脚本", "自带防风控停手与防误判机制", false),
+        FriendlyCategory("kit", "旧版护栏（兼容保留）", "兼容保留的旧版护栏脚本", false),
         FriendlyCategory("vision", "看图 / 认字", "截图、找图、识别文字", false),
         FriendlyCategory("data", "文件 / 网络", "存数据、发请求", false),
         FriendlyCategory("debug", "调试工具", "检查脚本哪里出错", false),
@@ -37,6 +37,12 @@ object Friendly {
 
     fun isBeginnerCategory(id: String): Boolean =
         categories.firstOrNull { it.id == id }?.forBeginners ?: false
+
+    /** 积木库分类标题：人话名在前、目录里的原名在后；两者相同（或没有对应项）时只显示原名。 */
+    fun categoryTitle(id: String, technicalName: String): String {
+        val plain = categories.firstOrNull { it.id == id }?.simpleName ?: return technicalName
+        return if (plain == technicalName) technicalName else "$plain · $technicalName"
+    }
 
     /** One sentence, no jargon, saying what this block actually does. */
     fun describe(type: String): String = descriptions[type] ?: ""

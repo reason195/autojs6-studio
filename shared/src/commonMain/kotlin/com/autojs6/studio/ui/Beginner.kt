@@ -554,6 +554,8 @@ private fun OfficialSampleDetailPane(state: StudioState, connected: Boolean) {
  */
 @Composable
 fun QuickStart(state: StudioState) {
+    // 首次启动时这一页直接铺满窗口，外面没有任何返回拦截：不处理的话，安卓上按一下返回就退出应用。
+    BackHandler(enabled = true) { state.dismissGuide() }
     val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
     val cached = state.agentTools.deviceSamples.isNotEmpty()
     val deviceLabel = state.deviceInfo?.label?.substringBefore('(')?.trim()

@@ -62,6 +62,8 @@ import kotlinx.serialization.json.contentOrNull
     }
 
     fun StudioState.connectDevice() {
+        // 用户可能刚敲完地址就点连接：先把防抖窗口里的输入落盘，再去握手。
+        flushConfigPersist()
         connectJob?.cancel()
         val mySeq = ++connectSeq
         val targetUrl = bridgeUrl
@@ -99,7 +101,7 @@ import kotlinx.serialization.json.contentOrNull
                     "PAIRING_DENIED" -> "真机：配对被拒，请重试"
                     "HOST_UNAVAILABLE" -> "真机：请在手机打开 AutoJs6"
                     "A11Y_SERVICE_NOT_RUNNING" -> "真机：无障碍服务未开启"
-                    else -> "真机：连接失败"
+                    else -> "真机：连接失败（${shortConnectionReason(e)}）"
                 }
                 deviceStatusLevel = "err"
                 autojs6Conn = "err"

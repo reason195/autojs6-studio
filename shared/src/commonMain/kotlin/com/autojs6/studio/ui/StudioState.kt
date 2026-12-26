@@ -285,7 +285,8 @@ class StudioState(
     var proxyPinActionBusy by mutableStateOf(false)
         internal set
 
-    var pane by mutableStateOf(Pane.CODE)
+    // 首次启动默认落在「运行」：目标用户不想先看代码，手机上第一次点「工作台」也不该是一屏生成的 JS。
+    var pane by mutableStateOf(Pane.RUN)
         internal set
     var overlay by mutableStateOf(Overlay.NONE)
         internal set
@@ -695,6 +696,7 @@ class StudioState(
     fun dispose() {
         if (disposed) return
         flushSave()
+        flushConfigPersist()
         disposed = true
         diagJob?.cancel()
         codeJob?.cancel()
@@ -713,60 +715,29 @@ class StudioState(
     }
 
     // ---- 连接探活 ------------------------------------------------------------
-    private var connJob: Job? = null
+    // 探活本体在 StudioStateHeartbeat.kt；这里只留协程句柄，供 dispose() 取消。
+    internal var connJob: Job? = null
 
-    /**
-     * 30s 一轮的双通道探活：只判断"连得上/连不上"，不碰会话、不改运行状态。
-     *
-     * - AutoJs6：`McpClient.ping()` 内部走 `ensureReady()`（已握手就复用，不会二次 initialize
-     *   把正在用的 session 作废）；正在跑真机脚本（[running]）时直接跳过，避免抢通道。
-     * - ProxyPin：`listTools` 是最轻的可用调用，成功即视为在线；失败置灰。
-     */
-    private fun startConnectionHeartbeat() {
-        connJob?.cancel()
-        connJob = scope.launch {
-            while (isActive) {
-                probeAutoJs6()
-                probeProxyPin()
-                delay(30_000)
-            }
-        }
-    }
+    // 地址栏 / 令牌框的落盘防抖：按键时不逐字写盘，连接 / 运行 / 退出前 flush（见 StudioStateConnect.kt）。
+    internal val bridgeConfigPersist = DebouncedPersist(scope) { persistBridgeConfig() }
+    internal val tokensPersist = DebouncedPersist(scope) { persistTokens() }
 
-    private suspend fun probeAutoJs6() {
-        if (bridgeUrl.isBlank()) {
-            autojs6Conn = "idle"
-            return
-        }
-        if (running) return
-        runSuspendCatching { bridge.ping() }
-            .onSuccess { autojs6Conn = "ok" }
-            .onFailure { if (autojs6Conn != "run") autojs6Conn = "err" }
-    }
+    // 桌面端「通过 USB 连接」：进行中标记、结果说明，以及当前 USB 通道对应的本机地址。
+    var usbBusy by mutableStateOf(false)
+        internal set
+    var usbNote by mutableStateOf("")
+        internal set
+    var usbTunnelUrl by mutableStateOf("")
+        internal set
 
-    private suspend fun probeProxyPin() {
-        val url = proxyPinUrl
-        if (url.isBlank()) {
-            proxyPinConn = "idle"
-            return
-        }
-        // 手动测试进行中时让测试独占客户端与灯色，避免心跳抢先改回 ok/err。
-        if (proxyPinTestLevel == "run") return
-        val token = proxyPinToken
-        // 心跳只做连通性轻量探测，不再每周期 configure（连接/测试路径已配置好客户端）。
-        runSuspendCatching {
-            proxyPin.listTools(timeoutMs = 8_000)
-        }.onSuccess {
-            if (proxyPinUrl == url && proxyPinToken == token && proxyPinTestLevel != "run") {
-                proxyPinConn = "ok"
-                proxyPinLastOkAt = nowMillis()
-            }
-        }.onFailure {
-            if (proxyPinUrl == url && proxyPinToken == token && proxyPinTestLevel != "run") {
-                proxyPinConn = "err"
-            }
-        }
-    }
+    // 检查更新（StudioStateUpdate.kt）：note 是「⋯ → 检查更新」那一行的副标题；开关随界面状态落盘。
+    var updateNote by mutableStateOf("")
+        internal set
+    var updateChecking by mutableStateOf(false)
+        internal set
+    var updateReleaseUrl by mutableStateOf("")
+        internal set
+    var checkUpdatesOnStart by mutableStateOf(true)
 
     // ---- lifecycle ----------------------------------------------------------
     fun init() {
@@ -783,12 +754,14 @@ class StudioState(
         val defaultUrl = com.autojs6.studio.config.AppConfig.defaultUrl
         restoreStartupBridgeAndProxyConfig(defaultUrl, savedBridge?.first, savedBridge?.second, loadWarning)
 
-        // 界面状态（当前页签 / 面板）随变化自动落盘：退出到桌面再回来，仍停在退出前的位置。
+        // 界面状态（当前页签 / 面板 / 更新检查开关）随变化自动落盘：退出再回来，仍停在退出前的位置。
         scope.launch {
-            androidx.compose.runtime.snapshotFlow { pane to mobileSheet }.collect { persistUiState() }
+            androidx.compose.runtime.snapshotFlow { Triple(pane, mobileSheet, checkUpdatesOnStart) }.collect { persistUiState() }
         }
 
         startConnectionHeartbeat()
+        // 启动几秒后再查一次更新：不抢首屏；只在用户没关掉开关时进行，失败静默。
+        if (platform.autoCheckUpdates) scope.launch { delay(5_000); if (checkUpdatesOnStart) checkForUpdate(manual = false) }
         platform.setWindowTitle("AutoJs6 Studio · ${repo.current.name}")
     }
 
@@ -816,6 +789,7 @@ class StudioState(
             (obj["sheet"] as? JsonPrimitive)?.contentOrNull?.let { s ->
                 MobileSheet.entries.firstOrNull { it.name == s }?.let { mobileSheet = it }
             }
+            (obj["checkUpdates"] as? JsonPrimitive)?.contentOrNull?.let { c -> checkUpdatesOnStart = c != "false" }
         }
     }
 
@@ -823,6 +797,7 @@ class StudioState(
         val obj = buildJsonObject {
             put("pane", pane.name)
             put("sheet", mobileSheet.name)
+            put("checkUpdates", checkUpdatesOnStart)
         }
         platform.writeTextFile(UI_STATE_PATH, obj.toString())
     }

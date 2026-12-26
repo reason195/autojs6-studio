@@ -210,13 +210,11 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         SmallButton("连接设备", primary = true) { state.connectDevice() }
-                        if (!connected) {
-                            SmallButton("从剪贴板导入 MCP 配置", primary = state.bridgeUrl.isBlank()) {
-                                state.importMcpFromClipboard()
-                            }
-                        } else {
-                            SmallButton("从剪贴板导入") { state.importMcpFromClipboard() }
+                        SmallButton(if (!connected) "从剪贴板导入 MCP 配置" else "从剪贴板导入", primary = !connected && state.bridgeUrl.isBlank()) {
+                            state.importMcpFromClipboard()
                         }
+                        // 同机回环（Android）与 USB 直连（桌面）两种免手填的入口，按平台出现。
+                        DeviceConnectExtras(state)
                         SmallButton("Ping") { state.pingDevice() }
                         SmallButton("手机脚本") { state.openDeviceScriptsDialog() }
                         if (state.onFloatingBarToggle != null) {

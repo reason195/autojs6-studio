@@ -52,8 +52,19 @@ compose.desktop {
                 menuGroup = "AutoJs6 Studio"
                 shortcut = true
                 dirChooser = true
-                perUserInstall = false
+                // 不要打开 perUserInstall：按用户安装虽然不需要管理员权限，但 Windows Installer 在非提权的
+                // 按用户安装里同样会发现按机器安装的旧版（MsiEnumRelatedProducts 不分上下文），随后
+                // RemoveExistingProducts 去卸载它却拿不到管理员权限——装过旧版的电脑上安装会中途失败。
+                // 没有管理员权限的用户请用免安装的 zip。
             }
         }
+    }
+}
+
+// 版本号写进 jar 的 manifest（Implementation-Version），应用内的「检查更新」据此和 GitHub 最新发布比较。
+// 仍然只有 gradle.properties 的 a6studio.version 这一个来源。
+tasks.named<Jar>("jvmJar") {
+    manifest {
+        attributes("Implementation-Version" to providers.gradleProperty("a6studio.version").get())
     }
 }

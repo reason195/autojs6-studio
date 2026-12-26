@@ -69,6 +69,11 @@ tasks.withType<Test>().configureEach {
     inputs.property("A6_MCP_TOKEN_SHA256", mcpToken.map { sha256Hex(it) })
     // 令牌本身只经环境变量交给测试进程（LiveMcpTest 从 System.getenv 读取），不进 inputs 快照。
     environment("A6_MCP_TOKEN", mcpToken.get())
+
+    // USB 直连的端到端（LiveMcpTest 里真的跑 adb）默认跳过；插着手机时设 A6_USB_LIVE=1 才跑。
+    val usbLive = providers.environmentVariable("A6_USB_LIVE").orElse("")
+    inputs.property("A6_USB_LIVE", usbLive)
+    environment("A6_USB_LIVE", usbLive.get())
 }
 
 android {

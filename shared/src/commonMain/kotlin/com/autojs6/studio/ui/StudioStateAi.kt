@@ -112,55 +112,93 @@ import kotlinx.coroutines.withContext
             if (opened is com.autojs6.studio.platform.OpenFileResult.Failed) { toast("打开文件失败：${opened.message}"); return@launch }
             val (fileName, content) = (opened as? com.autojs6.studio.platform.OpenFileResult.Opened)
                 ?.let { it.name to it.content } ?: return@launch
-            val name = fileName.substringBeforeLast('.')
-            // N-M9：与 importProject 一致，导入失败给出明确提示，而不是落到全局 handler 只显示「内部错误」
-            val result = try {
-                com.autojs6.studio.importer.ScriptImporter.import(content, name)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                toast("导入失败：${e.message ?: e::class.simpleName}"); return@launch
-            }
-            if (result.total == 0) {
-                toast("这个文件是空的，没有可导入的内容")
-                return@launch
-            }
-            clearAiProjectDrafts()
-            repo.snapshot("导入脚本")
-            repo.setProjectDirect(result.project)
-            refreshAll()
-            showPane(Pane.RUN)
-            val detail = result.notes.joinToString("；")
-            toast("已导入「$name」：$detail")
+            importScriptText(fileName, content)
         }
+    }
+
+    /**
+     * 导入一份已经读进内存的脚本。文件对话框、拖进窗口、「用其他应用打开」、分享都走这一条路；
+     * 必须在 [scope] 上调用（里面有 Rhino 解析和对界面状态的写回）。
+     */
+    fun StudioState.importScriptText(fileName: String, content: String) {
+        val name = fileName.substringBeforeLast('.')
+        // N-M9：与 importProject 一致，导入失败给出明确提示，而不是落到全局 handler 只显示「内部错误」
+        val result = try {
+            com.autojs6.studio.importer.ScriptImporter.import(content, name)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            toast("导入失败：${e.message ?: e::class.simpleName}"); return
+        }
+        if (result.total == 0) {
+            toast("这个文件是空的，没有可导入的内容")
+            return
+        }
+        clearAiProjectDrafts()
+        repo.snapshot("导入脚本")
+        repo.setProjectDirect(result.project)
+        refreshAll()
+        showPane(Pane.RUN)
+        val detail = result.notes.joinToString("；")
+        toast("已导入「$name」：$detail")
     }
 
     fun StudioState.importProject() {
         scope.launch {
             val opened = platform.openTextFileResult(listOf("json", "js"))
             if (opened is com.autojs6.studio.platform.OpenFileResult.Failed) { toast("打开文件失败：${opened.message}"); return@launch }
-            val picked = (opened as? com.autojs6.studio.platform.OpenFileResult.Opened)
+            val (fileName, content) = (opened as? com.autojs6.studio.platform.OpenFileResult.Opened)
                 ?.let { it.name to it.content } ?: return@launch
-            try {
-                val fallbackName = picked.first.substringBeforeLast('.')
-                val irImported = com.autojs6.studio.importer.FlowIrImporter.tryImport(picked.second, fallbackName)
-                // 结构不规范的工程文件按宽松规则修补后导入；两种读法都失败才提示。
-                val p = irImported?.project
-                    ?: com.autojs6.studio.model.LenientProject.strictOrLenientProject(picked.second)
-                    ?: throw IllegalStateException("不是可识别的工程文件")
-                // Every other destructive path snapshots first; without this, importing the wrong
-                // .a6proj.json overwrote the project with no way back (save() also persisted it).
-                clearAiProjectDrafts()
-                repo.snapshot("导入项目")
-                repo.setProjectDirect(p)
-                refreshAll()
-                toast("已导入：${p.name}")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e // M1: cancellation must propagate, or Stop/close never takes effect
-            } catch (e: Exception) {
-                toast("导入失败：${e.message}")
-            }
+            importProjectText(fileName, content)
         }
+    }
+
+    /** 导入一份已经读进内存的工程文件（与 [importProject] 的文件对话框共用后半段）。 */
+    fun StudioState.importProjectText(fileName: String, content: String) {
+        val fallbackName = fileName.substringBeforeLast('.')
+        try {
+            val irImported = com.autojs6.studio.importer.FlowIrImporter.tryImport(content, fallbackName)
+            // 结构不规范的工程文件按宽松规则修补后导入；两种读法都失败才提示。
+            val p = irImported?.project
+                ?: com.autojs6.studio.model.LenientProject.strictOrLenientProject(content)
+                ?: throw IllegalStateException("不是可识别的工程文件")
+            // Every other destructive path snapshots first; without this, importing the wrong
+            // .a6proj.json overwrote the project with no way back (save() also persisted it).
+            clearAiProjectDrafts()
+            repo.snapshot("导入项目")
+            repo.setProjectDirect(p)
+            refreshAll()
+            toast("已导入：${p.name}")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // M1: cancellation must propagate, or Stop/close never takes effect
+        } catch (e: Exception) {
+            toast("导入失败：${e.message}")
+        }
+    }
+
+    /**
+     * 从外面递进来的文件或分享文本：拖进窗口、「用其他应用打开」、分享到 Studio、命令行参数都走这里。
+     * 先按内容判断是工程、MCP 连接配置还是脚本。导入工程或脚本会替换当前画布，所以先把当前项目
+     * 存进项目库——拖错文件、点错「打开方式」都不会丢东西。必须在 [scope] 上调用。
+     */
+    fun StudioState.openIncoming(fileName: String, content: String, source: String) {
+        when (com.autojs6.studio.importer.classifyIncoming(fileName, content)) {
+            com.autojs6.studio.importer.IncomingKind.PROJECT -> importFromOutside(fileName, content, asScript = false)
+            com.autojs6.studio.importer.IncomingKind.MCP_CONFIG -> importMcpConfig(content, source)
+            com.autojs6.studio.importer.IncomingKind.SCRIPT -> importFromOutside(fileName, content, asScript = true)
+            com.autojs6.studio.importer.IncomingKind.UNKNOWN ->
+                toast("不认识「$fileName」：只支持 .js 脚本、.a6proj.json 工程文件和导出的 MCP 连接配置")
+        }
+    }
+
+    private fun StudioState.importFromOutside(fileName: String, content: String, asScript: Boolean) {
+        // 画布不是空的才入库；空画布入库只会多出一个空白项目。
+        val hasWork = repo.current.root.children["body"].orEmpty().isNotEmpty() || repo.current.modules.isNotEmpty()
+        if (hasWork && !stashCurrentToLibrary()) {
+            toast("当前项目存入项目库失败，已取消导入，避免覆盖当前工程")
+            return
+        }
+        if (asScript) importScriptText(fileName, content) else importProjectText(fileName, content)
     }
 
     fun StudioState.newProject() {

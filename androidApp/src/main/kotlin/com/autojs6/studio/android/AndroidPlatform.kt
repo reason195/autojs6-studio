@@ -19,6 +19,23 @@ class AndroidPlatform(private val ctx: Context) : Platform {
     override val name = "android"
     override val supportsFileDialogs = true
 
+    /** 已安装 APK 的 versionName（打包时同样取自 a6studio.version）；读不到时显示 unknown。 */
+    @Suppress("DEPRECATION")
+    override val appVersion: String = runCatching {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+
+    /** 装在手机上的正式版本才在启动后自动查更新；测试与无头平台保持关闭。 */
+    override val autoCheckUpdates = true
+
+    override fun openUrl(url: String): Boolean = runCatching {
+        ctx.startActivity(
+            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    }.getOrDefault(false)
+
     /**
      * Relative storage names are confined to filesDir, mirroring the desktop platform: the
      * callers all pass internal constants today, but `../` must not be able to write outside

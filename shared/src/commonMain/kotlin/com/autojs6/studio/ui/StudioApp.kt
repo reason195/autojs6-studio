@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,22 +30,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -57,7 +42,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -88,10 +72,8 @@ import com.autojs6.studio.diagnose.Level
 import com.autojs6.studio.model.Scope
 import com.autojs6.studio.platform.systemBarPadding
 import com.autojs6.studio.ui.canvas.CanvasPanel
-import com.autojs6.studio.ui.components.Badge
 import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.SectionTabs
-import com.autojs6.studio.ui.components.badgeKindOf
 import com.autojs6.studio.ui.fields.LocalTextFocusTracker
 import com.autojs6.studio.ui.fields.trackTextFocus
 import com.autojs6.studio.ui.palette.PalettePanel
@@ -400,7 +382,7 @@ private fun TitleNameField(value: String, onChange: (String) -> Unit, modifier: 
 }
 
 @Composable
-private fun QuietTextAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun QuietTextAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
             .height(34.dp)
@@ -464,139 +446,6 @@ private fun PlainNameField(value: String, onChange: (String) -> Unit) {
     }
 }
 
-/** 分组清晰的操作菜单抽屉（避免 DropdownMenu 在窄屏和滚动容器中崩溃）。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MoreMenu(state: StudioState, wide: Boolean = false) {
-    var open by remember { mutableStateOf(false) }
-    if (LibraryUi.open) ProjectLibraryDialog(state)
-
-    Box(
-        Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .clickable { open = true },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Filled.MoreVert,
-            contentDescription = "更多操作",
-            tint = Palette.textDim,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-
-    if (open) {
-        MenuContainer(wide = wide, onDismiss = { open = false }) {
-            LazyColumn(
-                Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 64.dp)
-            ) {
-                item {
-                    MenuGroupTitle("常用脚本操作")
-                    MenuActionRow("保存项目", "快捷键 Ctrl+S", Icons.Filled.Done) {
-                        open = false; state.saveNow()
-                    }
-                    MenuActionRow("导出为 JS 脚本", "生成 AutoJs6 脚本（Ctrl+E）", Icons.Filled.Share) {
-                        open = false; state.exportJs()
-                    }
-                    MenuActionRow("导入 JS 脚本", "自动转为可视化积木", Icons.Filled.Add) {
-                        open = false; state.importScript()
-                    }
-                    MenuActionRow("导入脚本到分步编辑", "把本地 .js / .json 拆成可换锚点的步骤", Icons.Filled.Edit) {
-                        open = false; state.stepperImportFromLocalScript()
-                    }
-                    MenuActionRow("手机端脚本同步", "从手机拉取或推送保存", Icons.Filled.Share) {
-                        open = false; state.openDeviceScriptsDialog()
-                    }
-                    MenuActionRow("新建空项目", "清空画布重新开始", Icons.Filled.AddCircle) {
-                        open = false; state.showNewProjectConfirm = true
-                    }
-                    MenuActionRow("把当前画布转为分步", "逐条拆成可换锚点的步骤", Icons.Filled.Edit) {
-                        open = false
-                        if (state.repo.current.root.children["body"].orEmpty().isNotEmpty()) {
-                            state.stepperImportFromCurrentCanvas()
-                        } else {
-                            state.toast("画布还是空的，先加几个积木")
-                        }
-                    }
-                    MenuActionRow("流程大纲", "按执行顺序看整棵树，点一行跳到那一块（F6）", Icons.AutoMirrored.Filled.List) {
-                        open = false; state.openOutline()
-                    }
-                    MenuActionRow("模块库", "本项目模块插入调用 / 跨项目收藏与导入", Icons.Filled.AddCircle) {
-                        open = false; state.openModuleLibrary()
-                    }
-                    MenuActionRow("新建模块", "把一组动作收成可复用的「我的模块」", Icons.Filled.Add) {
-                        open = false
-                        state.repo.addModule(state.repo.nextModuleName())
-                        state.commit()
-                    }
-                }
-                item {
-                    Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
-                    MenuGroupTitle("真机与调试")
-                    MenuActionRow("画面圈选生成点击", "对着手机截图圈一下控件，直接生成点击积木", Icons.Filled.Search) {
-                        open = false; state.openPickerForNewBlock()
-                    }
-                    MenuActionRow("选择器体检", "逐条核验真机控件定位（F8）", Icons.Filled.Search) {
-                        open = false; state.openAudit()
-                    }
-                    MenuActionRow("脚本诊断", "静态检查与运行排错（F7）", Icons.Filled.Warning) {
-                        open = false; state.showPane(Pane.DIAG)
-                    }
-                    MenuActionRow("真机操作录制", "把手机点击转成积木（F9）", Icons.Filled.PlayArrow) {
-                        open = false; state.openRecorder()
-                    }
-                    if (state.onFloatingBarToggle != null) {
-                        MenuActionRow(
-                            if (state.floatingBarOn) "关闭悬浮控制条" else "开启悬浮控制条",
-                            "切到目标 App 时浮窗遥控与记步",
-                            Icons.Filled.PlayArrow
-                        ) {
-                            open = false; state.setFloatingBar(!state.floatingBarOn)
-                        }
-                    }
-                }
-                item {
-                    Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
-                    MenuGroupTitle("模板与工程文件")
-                    MenuActionRow("官方示例", "从已连接手机读取 AutoJs6 示例", Icons.AutoMirrored.Filled.List) {
-                        open = false; state.openTemplates()
-                    }
-                    MenuActionRow("项目库", "切换 / 新建 / 复制 / 删除本机项目", Icons.AutoMirrored.Filled.List) {
-                        open = false; state.openProjectLibrary()
-                    }
-                    MenuActionRow("历史版本", "运行成功后自动存档，改坏了可回退", Icons.Filled.Refresh) {
-                        open = false; state.openVersions()
-                    }
-                    MenuActionRow("快速开始主页", "最近项目、真机搭建与离线练习", Icons.Filled.Home) {
-                        open = false; state.openQuickStart()
-                    }
-                    MenuActionRow("导出项目 JSON", "保存为可再编辑的工程文件", Icons.Filled.Share) {
-                        open = false; state.exportProject()
-                    }
-                    MenuActionRow("导入项目 JSON", "从工程文件恢复项目", Icons.Filled.Add) {
-                        open = false; state.importProject()
-                    }
-                }
-                item {
-                    Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
-                    MenuGroupTitle("偏好与帮助")
-                    MenuActionRow(
-                        "主题：${state.themeMode.label}",
-                        "点击切换为「${state.themeMode.next().label}」（跟随系统 → 浅色 → 暗色）",
-                        Icons.Filled.Settings
-                    ) {
-                        state.cycleThemeMode()
-                    }
-                    MenuActionRow("使用帮助与 5 步教程", "快速了解使用技巧与离线文档", Icons.Filled.Info) {
-                        open = false; state.showGuide = true
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * 拖拽调宽（纯函数，便于单测）。
@@ -646,7 +495,7 @@ private fun ResizeHandle(onDragDp: (Float) -> Unit) {
 
 /** C5 项目库：当前项目置顶，其余可切换 / 删除（二次确认）。 */
 @Composable
-private fun ProjectLibraryDialog(state: StudioState) {
+internal fun ProjectLibraryDialog(state: StudioState) {
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { state.closeProjectLibrary() },
@@ -683,69 +532,6 @@ private fun ProjectLibraryDialog(state: StudioState) {
             }
         }
     )
-}
-
-/** 宽屏：锚定右上角的悬浮面板（鼠标动线）；窄屏/手机：底部抽屉。 */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun MenuContainer(wide: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    if (wide) {
-        androidx.compose.ui.window.Popup(
-            alignment = Alignment.TopEnd,
-            offset = androidx.compose.ui.unit.IntOffset(0, 40),
-            onDismissRequest = onDismiss,
-            properties = androidx.compose.ui.window.PopupProperties(focusable = true)
-        ) {
-            Surface(
-                modifier = Modifier.width(340.dp).heightIn(max = 560.dp),
-                shape = RoundedCornerShape(currentStudioStyle.shapeLg),
-                color = Palette.card,
-                shadowElevation = 12.dp,
-                border = androidx.compose.foundation.BorderStroke(1.dp, Palette.borderSoft)
-            ) { content() }
-        }
-    } else {
-        ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Palette.panel) { content() }
-    }
-}
-
-@Composable
-private fun MenuGroupTitle(title: String) {
-    Text(
-        title,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = Palette.textDim,
-        modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp)
-    )
-}
-
-@Composable
-private fun MenuActionRow(title: String, subtitle: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Box(
-            Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(Palette.panelAlt),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = null, tint = Palette.text, modifier = Modifier.size(18.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Palette.text)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, fontSize = 11.sp, color = Palette.textDim)
-            }
-        }
-    }
 }
 
 /**
@@ -1217,6 +1003,8 @@ private fun CanvasColumn(
                     .clickable { state.toggleMultiEdit() }
                     .padding(horizontal = 6.dp, vertical = 4.dp)
             )
+            // 宽屏：流程大纲 / 模块库 / 历史版本 / 项目库从「⋯」菜单提到画布头部（QuickAccessActions.kt）。
+            QuickAccessActions(state, visible = wideLayout)
             // 「分步编辑」「+ 模块」收进 ⋯ 菜单：画布头部只留"我现在在哪个作用域"和撤销/重做。
         }
         // P1：选中积木后的编辑器内联副驾（解释 / 改写 / 补护栏 / 注释 → 受限补丁预览 → 确认应用）

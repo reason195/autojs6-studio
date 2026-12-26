@@ -13,12 +13,42 @@ sealed interface SaveFileResult {
     data class Failed(val message: String) : SaveFileResult
 }
 
+/** 桌面端通过 USB（`adb forward`）接到手机上 AutoJs6 MCP Server 的通道。 */
+interface UsbBridge {
+    /**
+     * 建立通道，返回可直接填入地址栏的 `http://127.0.0.1:<端口>/mcp`。
+     * 失败时抛异常，消息要能直接给用户看（没插线、没开 USB 调试、没授权、找不到 adb……）。
+     */
+    suspend fun open(): String
+
+    /** 关闭通道；没有建立过或已经关过时什么都不做。 */
+    fun close()
+}
+
 /** Host services the shared UI needs but only a platform can provide. */
 interface Platform {
     val name: String
 
     /** True when the host can open native file pickers / save dialogs. */
     val supportsFileDialogs: Boolean
+
+    /**
+     * 桌面端用 `adb forward` 建立的 USB 通道：不依赖 Wi-Fi，也不受手机「允许局域网连接」开关影响。
+     * 不支持的平台（Android、无头模式、测试）为 null，界面上也就不出现「通过 USB 连接」。
+     */
+    val usbBridge: UsbBridge? get() = null
+
+    /** 当前安装的版本号（打包时取自 a6studio.version）；开发运行或拿不到时是占位文字。 */
+    val appVersion: String get() = "unknown"
+
+    /**
+     * 启动几秒后要不要自动查一次更新（只读 GitHub 上最新发布的版本号，不上传任何东西）。
+     * 只有真正装在用户设备上的桌面 / 安卓宿主才打开；测试与无头平台保持关闭，不会发网络请求。
+     */
+    val autoCheckUpdates: Boolean get() = false
+
+    /** 用系统浏览器打开链接；平台不支持或打开失败时返回 false，界面据此改为复制地址。 */
+    fun openUrl(url: String): Boolean = false
 
     fun readTextFile(path: String): String?
     fun writeTextFile(path: String, content: String): Boolean
