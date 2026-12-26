@@ -41,6 +41,21 @@ class ProjectRepo(private val storage: ProjectStorage) {
     /** Active editing scope (main program or one module). */
     val currentScope: Scope get() = _scopeState
 
+    // ---- v1.2.0 多选（批量编辑）--------------------------------------------
+    // 多选只影响"接下来这一批操作作用于谁"：不进项目文件、不记撤销点、
+    // 撤销/切作用域/切项目时清空，避免批量删除打到另一棵树上的积木。
+    private var _multiSelectedState by mutableStateOf(emptySet<String>())
+
+    val multiSelectedIds: Set<String> get() = _multiSelectedState
+
+    fun setMultiSelection(ids: Set<String>) { _multiSelectedState = ids }
+
+    fun toggleMultiSelection(id: String) {
+        _multiSelectedState = if (id in _multiSelectedState) _multiSelectedState - id else _multiSelectedState + id
+    }
+
+    fun clearMultiSelection() { _multiSelectedState = emptySet() }
+
     /** Transient message for the host UI, if any. */
     val toastMessage: String? get() = _toastState
 
@@ -319,6 +334,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
 
     private fun afterHistoryJump() {
         _selectedState = null
+        _multiSelectedState = emptySet()
         // M15: undoing "新建模块" left the scope pointing at a module that no longer exists;
         // later adds then updated nothing while still reporting success.
         if (_scopeState is Scope.Module && currentModule() == null) _scopeState = Scope.Root
@@ -333,6 +349,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
     fun setScope(scope: Scope) {
         _scopeState = scope
         _selectedState = null
+        _multiSelectedState = emptySet()
     }
 
     fun currentModule(): StudioModule? =
@@ -422,7 +439,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
     fun select(id: String?) { _selectedState = id }
 
     /** Replaces the block children of a container (root, module, or block slot). */
-    private fun withBody(body: List<Block>): Project {
+    internal fun withBody(body: List<Block>): Project {
         return when (val s = _scopeState) {
             is Scope.Module -> current.copy(
                 modules = current.modules.map { m ->
@@ -433,7 +450,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         }
     }
 
-    private fun updateScopeBody(body: List<Block>) {
+    internal fun updateScopeBody(body: List<Block>) {
         _projectState = withBody(body)
     }
 
@@ -645,7 +662,43 @@ class ProjectRepo(private val storage: ProjectStorage) {
     }
 
     /**
-     * 把当前作用域（主程序或当前模块）中多段不重叠的重复积木范围提取成新模块，
+     * 把一组积木作为新模块收进当前工程（模块库 / 其它项目复用）。
+     *
+     * 必须重新分配积木 id：两个工程各自生成的 id 可能撞车，撞了之后"改一块动两块"，
+     * 而且撤销与断点都是按 id 记的。[TreeOps.cloneBlock] 同时换掉整棵子树的 id。
+     */
+    fun importModule(
+        name: String,
+        blocks: List<Block>,
+        args: String = "",
+        desc: String = ""
+    ): StudioModule {
+        snapshot("导入模块")
+        val m = StudioModule(
+            id = Ids.nextWith("mod"),
+            name = uniqueModuleName(name),
+            args = args,
+            desc = desc,
+            children = mapOf("body" to blocks.map { TreeOps.cloneBlock(it) })
+        )
+        _projectState = current.copy(modules = current.modules + m)
+        persist()
+        return m
+    }
+
+    /** 在当前作用域末尾插入一条「调用模块」积木，返回新积木（找不到模块时返回 null，不插入死引用）。 */
+    fun addModuleCall(moduleId: String): Block? {
+        val module = current.modules.firstOrNull { it.id == moduleId } ?: return null
+        snapshot("插入模块调用")
+        val blk = newBlock("moduleCall", mapOf("module" to com.autojs6.studio.model.ParamValue.Text(module.id)))
+        updateScopeBody(scopeBodyInternal() + blk)
+        _selectedState = blk.id
+        persist()
+        return blk
+    }
+
+    /**
+     * 把当前作用域里多段不重叠的重复积木范围提取成新模块，
      * 并将每一段原地替换为一条 `moduleCall` 积木（支持一次撤销全部还原）。
      */
     fun extractRangesToModule(
@@ -695,7 +748,7 @@ class ProjectRepo(private val storage: ProjectStorage) {
         return mod
     }
 
-    private fun uniqueModuleName(base: String): String {
+    internal fun uniqueModuleName(base: String): String {
         val clean = base.trim().ifBlank { nextModuleName() }
         val used = current.modules.map { it.name }.toSet()
         if (clean !in used) return clean

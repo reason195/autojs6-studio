@@ -72,6 +72,7 @@ object Catalog {
         defData()
         defDebug()
         CatalogNative681.register(::def)
+        CatalogRunDebug.register(::def)
         defKit()
         defRaw()
         defModule()

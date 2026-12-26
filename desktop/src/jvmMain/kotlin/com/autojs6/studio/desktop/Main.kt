@@ -171,7 +171,7 @@ private class DesktopPlatform(
  * 用内存工程 + [HeadlessPlatform]，绝不读写用户的 `~/.a6studio`。可选环境变量：
  *  - `A6STUDIO_WIDTH` / `A6STUDIO_HEIGHT`（像素，默认 1440×900）
  *  - `A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help`
- *  - `A6STUDIO_SCREENSHOT_ACTION=guide|templates|library|audit|recorder|run|step`
+ *  - `A6STUDIO_SCREENSHOT_ACTION=guide|guide-connected|practice|templates|library|audit|recorder|run|step`
  *  - `A6STUDIO_SCREENSHOT_THEME=dark|light`
  */
 private fun runScreenshot(path: String) {
@@ -179,9 +179,20 @@ private fun runScreenshot(path: String) {
     val height = System.getenv("A6STUDIO_HEIGHT")?.toIntOrNull()?.coerceIn(480, 4000) ?: 900
     val dark = System.getenv("A6STUDIO_SCREENSHOT_THEME")?.equals("dark", true) == true
 
+    // 内存项目库：仅供 guide-connected 截图核对「最近项目」卡片，不读写用户磁盘。
+    val fakeLibrary = linkedMapOf<String, Pair<String, Long>>()
+    val screenshotStorage = object : com.autojs6.studio.model.ProjectStorage by MemoryProjectStorage() {
+        override fun librarySlots() = fakeLibrary.keys.toList()
+        override fun libraryModifiedAt(slot: String) = fakeLibrary[slot]?.second ?: 0L
+        override fun libraryRead(slot: String) = fakeLibrary[slot]?.first
+        override fun libraryWrite(slot: String, json: String) {
+            fakeLibrary[slot] = json to (fakeLibrary.size.toLong() + 1L)
+        }
+        override fun libraryDelete(slot: String) { fakeLibrary.remove(slot) }
+    }
     val state = StudioState(
         platform = HeadlessPlatform,
-        storage = MemoryProjectStorage(),
+        storage = screenshotStorage,
         engineFactory = CIO
     )
     try {
@@ -191,6 +202,21 @@ private fun runScreenshot(path: String) {
         val action = System.getenv("A6STUDIO_SCREENSHOT_ACTION")?.trim()?.lowercase()
         when (action) {
             "guide" -> state.openQuickStart()
+            "guide-connected" -> {
+                listOf("每日签到", "自动浏览资讯任务", "数据采集与上报（很长的项目名称用来核对省略号显示）").forEachIndexed { i, name ->
+                    val p = com.autojs6.studio.model.Samples.emptyProject(name)
+                    fakeLibrary["demo_$i"] = com.autojs6.studio.model.LenientProject.encode(p) to (i + 1).toLong()
+                }
+                setInternal(state, "deviceStatusLevel", "ok")
+                setInternal(state, "deviceStatusText", "真机：Pixel 7 (已连接)")
+                state.openQuickStart()
+            }
+            "practice" -> {
+                state.repo.setProjectDirect(com.autojs6.studio.model.Samples.practiceProject())
+                state.repo.select(state.repo.scopeList().first().id)
+                state.refreshCode()
+                state.recomputeDiag()
+            }
             "templates" -> state.openTemplates()
             "library" -> state.openProjectLibrary()
             "audit" -> state.openAudit()
@@ -229,6 +255,8 @@ private fun runScreenshot(path: String) {
         }.use { scene ->
             // 第一帧建立布局；第二帧让入场动画与 LaunchedEffect 收敛后再截。
             scene.render(0)
+            // 给 LaunchedEffect 里的 Dispatchers.Default 查询（如最近项目）留出落回 UI 状态的时间。
+            Thread.sleep(150)
             // UI 核对用：连接灯在没连设备时是灰的/不显示。A6STUDIO_FAKE_CONN=ok,err 可强制两路状态，
             // 用来核对灯的位置与配色（只影响截图进程；放在首帧之后，避免被 30s 心跳覆盖）。
             System.getenv("A6STUDIO_FAKE_CONN")?.split(',')?.let { parts ->

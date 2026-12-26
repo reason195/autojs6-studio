@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -117,6 +118,14 @@ private fun StudioAppContent(state: StudioState) {
     var leftW by remember { mutableStateOf(248f) }
     var rightW by remember { mutableStateOf(412f) }
     val ensureRightPane = { if (rightW <= 0f) rightW = 412f }
+
+    LaunchedEffect(state.mobileSheet, state.pane, state.deviceTab, state.afterConnect) {
+        if (state.mobileSheet != MobileSheet.DEVICE || state.pane != Pane.DEVICE || state.deviceTab != "connect") {
+            state.afterConnect = null
+        } else if (state.afterConnect != null) {
+            ensureRightPane()
+        }
+    }
 
     // 兼容外部触发切换到 PALETTE（例如空画布引导卡「点下方的积木」）
     LaunchedEffect(state.mobileSheet) {
@@ -204,7 +213,8 @@ private fun StudioAppContent(state: StudioState) {
                                         onOpenPalette = { mobilePaletteSheetOpen = true }
                                     )
                                     // 悬浮「+ 添加积木」按钮：画布全屏呼吸，需要加积木时随手呼出
-                                    Surface(
+                                    // 多选时收起：它会压住底部的批量操作条，而批量模式本来也不加积木。
+                                    if (!state.multiEdit) Surface(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
                                             .padding(end = 16.dp, bottom = 16.dp),
@@ -235,6 +245,11 @@ private fun StudioAppContent(state: StudioState) {
                                     }
                                 }
                             }
+                        }
+                        val onCanvas = state.mobileSheet == MobileSheet.CANVAS
+                        val onRunPage = state.mobileSheet == MobileSheet.PANE && state.pane == Pane.RUN
+                        if (onCanvas || (state.running && !onRunPage)) {
+                            com.autojs6.studio.ui.panes.MobileRunBar(state)
                         }
                         StudioBottomBar(state, wide = false)
                     }
@@ -296,6 +311,9 @@ private fun StudioAppContent(state: StudioState) {
         Overlay.AUDIT -> AuditOverlay(state)
         Overlay.RECORDER -> RecorderOverlay(state)
         Overlay.GUIDE -> QuickStart(state)
+        Overlay.OUTLINE -> OutlineOverlay(state)
+        Overlay.VERSIONS -> VersionOverlay(state)
+        Overlay.MODULES -> ModuleLibraryOverlay(state)
         Overlay.NONE -> Unit
     }
 
@@ -502,6 +520,12 @@ private fun MoreMenu(state: StudioState, wide: Boolean = false) {
                             state.toast("画布还是空的，先加几个积木")
                         }
                     }
+                    MenuActionRow("流程大纲", "按执行顺序看整棵树，点一行跳到那一块（F6）", Icons.AutoMirrored.Filled.List) {
+                        open = false; state.openOutline()
+                    }
+                    MenuActionRow("模块库", "本项目模块插入调用 / 跨项目收藏与导入", Icons.Filled.AddCircle) {
+                        open = false; state.openModuleLibrary()
+                    }
                     MenuActionRow("新建模块", "把一组动作收成可复用的「我的模块」", Icons.Filled.Add) {
                         open = false
                         state.repo.addModule(state.repo.nextModuleName())
@@ -511,6 +535,9 @@ private fun MoreMenu(state: StudioState, wide: Boolean = false) {
                 item {
                     Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
                     MenuGroupTitle("真机与调试")
+                    MenuActionRow("画面圈选生成点击", "对着手机截图圈一下控件，直接生成点击积木", Icons.Filled.Search) {
+                        open = false; state.openPickerForNewBlock()
+                    }
                     MenuActionRow("选择器体检", "逐条核验真机控件定位（F8）", Icons.Filled.Search) {
                         open = false; state.openAudit()
                     }
@@ -539,7 +566,10 @@ private fun MoreMenu(state: StudioState, wide: Boolean = false) {
                     MenuActionRow("项目库", "切换 / 新建 / 复制 / 删除本机项目", Icons.AutoMirrored.Filled.List) {
                         open = false; state.openProjectLibrary()
                     }
-                    MenuActionRow("快速开始主页", "选模板、真机搭建或空画布", Icons.Filled.Home) {
+                    MenuActionRow("历史版本", "运行成功后自动存档，改坏了可回退", Icons.Filled.Refresh) {
+                        open = false; state.openVersions()
+                    }
+                    MenuActionRow("快速开始主页", "最近项目、真机搭建与离线练习", Icons.Filled.Home) {
                         open = false; state.openQuickStart()
                     }
                     MenuActionRow("导出项目 JSON", "保存为可再编辑的工程文件", Icons.Filled.Share) {
@@ -1049,6 +1079,10 @@ private fun PaletteColumn(
     val project = state.repo.current
     Column(modifier.background(Palette.panel)) {
         PalettePanel(
+            preferences = state.palettePreferences,
+            onToggleFavorite = {
+                if (!state.palettePreferences.toggle(it)) state.toast("收藏变更仅在本次打开期间有效，无法写入本机")
+            },
             onAdd = {
                 state.addBlock(it)
                 onBlockAdded?.invoke()
@@ -1172,10 +1206,22 @@ private fun CanvasColumn(
                 )
                 Spacer(Modifier.width(8.dp))
             }
+            // v1.2.0 多选：勾一批积木做批量操作（删除/复制/跳过/调序/合成模块）
+            Text(
+                if (state.multiEdit) "退出多选" else "多选",
+                fontSize = 11.sp,
+                fontWeight = if (state.multiEdit) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (state.multiEdit) Palette.accent else Palette.textDim,
+                maxLines = 1,
+                modifier = Modifier
+                    .clickable { state.toggleMultiEdit() }
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
             // 「分步编辑」「+ 模块」收进 ⋯ 菜单：画布头部只留"我现在在哪个作用域"和撤销/重做。
         }
         Box(Modifier.weight(1f)) {
             CanvasPanel(
+                navigation = state.canvasNavigation,
                 repo = state.repo,
                 project = project,
                 selectedId = selected,
@@ -1185,10 +1231,28 @@ private fun CanvasColumn(
                 modifier = Modifier.fillMaxSize(),
                 onTemplates = { state.openTemplates() },
                 onShowPalette = onOpenPalette,
-                onShowGuide = { state.showGuide = true },
+                onShowGuide = { state.openQuickStart() },
                 drag = if (wideLayout) state.paletteDrag else null,
-                onExtractRepeated = { state.extractCanvasRepeatedToModule(it) }
+                onExtractRepeated = { state.extractCanvasRepeatedToModule(it) },
+                runBlockId = state.runTraceBlockId,
+                breakpoints = state.breakpoints,
+                onToggleBreakpoint = { state.toggleBreakpoint(it) },
+                onRunBlock = { id, action ->
+                    when (action) {
+                        com.autojs6.studio.ui.canvas.RunBlockAction.ONLY -> state.runBlockOnly(id)
+                        com.autojs6.studio.ui.canvas.RunBlockAction.FROM -> state.runFromBlock(id)
+                        com.autojs6.studio.ui.canvas.RunBlockAction.UNTIL -> state.runUntilBlock(id)
+                    }
+                },
+                multiSelected = if (state.multiEdit) state.repo.multiSelectedIds else emptySet(),
+                onToggleMulti = if (state.multiEdit) ({ id: String -> state.batchToggleSelect(id) }) else null
             )
+            if (state.multiEdit) {
+                com.autojs6.studio.ui.canvas.BatchBar(
+                    state,
+                    Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            }
         }
     }
 }

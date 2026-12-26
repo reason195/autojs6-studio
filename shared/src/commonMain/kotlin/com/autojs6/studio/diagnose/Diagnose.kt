@@ -27,7 +27,9 @@ enum class QuickFixKind {
     FIX_RAWJS_CONST_REASSIGN,
     UPGRADE_RAW_GESTURE_TO_KIT,
     INSERT_KIT_WAIT_COUNTDOWN,
-    FIX_INVALID_COMPASS
+    FIX_INVALID_COMPASS,
+    /** 固定等待 → 等待目标控件出现（规则与实现见 [SmartWait]）。 */
+    SLEEP_TO_WAIT
 }
 
 data class QuickFix(
@@ -128,7 +130,8 @@ object Diagnose {
     fun scan(project: Project): List<Issue> = scan(project, deviceInfo = null)
 
     fun scan(project: Project, deviceInfo: DeviceInfo?): List<Issue> {
-        val issues = mutableListOf<Issue>()
+        // 智能等待建议由 [SmartWait] 单独算好再并入，规则/修复都放在那个文件里。
+        val issues = SmartWait.issues(project).toMutableList()
         val items = collect(project)
         val pluginStatusMap = deviceInfo?.plugins.orEmpty().associateBy { it.id.lowercase() }
 
@@ -608,37 +611,7 @@ object Diagnose {
         return issues.sortedBy { it.level.ordinal }
     }
 
-    fun fromRun(run: RunResult?): List<Issue> {
-        if (run == null) return emptyList()
-        val issues = mutableListOf<Issue>()
-        if (run.status == "error" && run.error != null) {
-            issues += Issue(Level.ERROR, "真机运行抛出异常", run.error, "运行日志")
-        }
-        if (run.status == "timeout") {
-            issues += Issue(Level.ERROR, "真机运行超时被停止", run.error ?: "脚本可能卡在等待或死循环里", "运行日志")
-        }
-        // 只认运行时自己写出的固定标记（见 RunLogMarkers），用户脚本里 log 的普通文字不算。
-        val logs = run.logs
-        fun count(vararg markers: String) = logs.count { e -> markers.any { e.msg.contains(it) } }
-
-        count(RunLogMarkers.WAIT_TIMEOUT).let { miss ->
-            if (miss > 0) issues += Issue(Level.WARN, "有 $miss 次控件等待超时", "请检查目标控件文本/desc/id 是否变化，或是否需要先进入对应活动页/延长超时", "运行日志")
-        }
-        count(RunLogMarkers.LOOP_GUARD).let { guard ->
-            if (guard > 0) issues += Issue(Level.ERROR, "循环保护触发 $guard 次", "循环条件可能永远为真，或没在成功分支里更新条件", "运行日志")
-        }
-        // 无障碍异常由 AutoJs6 自己抛错报告：只看 error 级别，「等待无障碍服务就绪」之类的提示不算
-        logs.count { it.level == "error" && accessibilityErrorRe.containsMatchIn(it.msg) }.let { acc ->
-            if (acc > 0) issues += Issue(Level.ERROR, "无障碍服务异常（$acc 次）", "请到「真机」页检测并重新开启 AutoJs6 无障碍服务", "运行日志")
-        }
-        count(RunLogMarkers.RISK_HIT).let { risk ->
-            if (risk > 0) issues += Issue(Level.WARN, "触发安全验证或风控停手（$risk 次）", "护栏已自动暂停等待人工处理，请勿强行重试", "运行日志")
-        }
-        count(RunLogMarkers.RISKY_BACK, RunLogMarkers.RISKY_STUCK).let { risky ->
-            if (risky > 0) issues += Issue(Level.WARN, "拦截危险落地页并回退（$risky 次）", "请检查点击目标选择器是否过宽误点到商品/结算入口", "运行日志")
-        }
-        return issues
-    }
+    fun fromRun(run: RunResult?): List<Issue> = runIssuesFromRun(run)
 
     private val constDeclRe = Regex("""(?:^|[;{(\s])const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=""")
     private val compassStrayGtRe = Regex(">([pk])")
@@ -651,7 +624,6 @@ object Diagnose {
         PluginCall("barcode", Regex("""\bbarcode\."""), "脚本调用了条码识别，但真机未安装 Barcode 插件", "请在手机 AutoJs6 → 插件中心安装 ML Kit Barcode 插件"),
         PluginCall("yolo", Regex("""\byolo\.(load|detect)\b"""), "脚本调用了 yolo.load，但真机未启用 YOLO NCNN 插件", "请在手机 AutoJs6 → 插件中心安装并启用 YOLO NCNN 插件")
     )
-    private val accessibilityErrorRe = Regex("无障碍服务|AccessibilityService|accessibility", RegexOption.IGNORE_CASE)
     private val loopTypesWithSleepCheck = setOf("forRange", "forOf", "whileGuard")
     private val waitLikeTypes = setOf(
         "sleep", "waitText", "kitWaitFor", "kitWaitCountdown", "flowWhenPresent", "flowRepeatUntil"
@@ -798,6 +770,10 @@ object Diagnose {
                         )
                     )
                 )
+            }
+            QuickFixKind.SLEEP_TO_WAIT -> {
+                val id = targetId ?: return null
+                SmartWait.apply(project, id, fix.detail)
             }
             QuickFixKind.FIX_INVALID_COMPASS -> {
                 val id = targetId ?: return null

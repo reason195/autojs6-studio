@@ -39,7 +39,9 @@ data class BlockDef(
 class GenContext(
     val project: Project,
     val markers: Boolean = false,
-    val usesKit: Boolean = false
+    val usesKit: Boolean = false,
+    /** 在每个积木前插入进度上报（见 [com.autojs6.studio.runtime.RunTrace]），只用于真机调试运行。 */
+    val trace: Boolean = false
 ) {
     private var counter = 0
 

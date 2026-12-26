@@ -538,7 +538,7 @@ class LlmClient(private val http: HttpClient) {
         }
     }
 
-    private suspend fun callGeminiRawJson(
+    internal suspend fun callGeminiRawJson(
         systemPrompt: String,
         userPrompt: String,
         config: LlmConfig,
@@ -593,7 +593,7 @@ class LlmClient(private val http: HttpClient) {
         return text to model
     }
 
-    private suspend fun callOpenAiRawJson(
+    internal suspend fun callOpenAiRawJson(
         pid: LlmProviderId,
         rawBaseUrl: String,
         apiKey: String,

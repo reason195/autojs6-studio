@@ -115,6 +115,7 @@ object Friendly {
 
         // 点击和输入
         "waitText" to "等屏幕上出现某段文字，出现了再继续",
+        "expectText" to "做完一步后确认屏幕上真的出现了预期结果，没出现就当成失败停下（成功条件）",
         "clickNode" to "点击屏幕上写着某段文字的按钮",
         "longClickNode" to "长按屏幕上写着某段文字的按钮",
         "setTextNode" to "在一个输入框里填上内容",
@@ -177,6 +178,12 @@ object Friendly {
             "by" to "按什么来认这个控件（文本、描述或编号）",
             "value" to "要等的文字",
             "timeout" to "最多等多久（毫秒，1000 = 1 秒）"
+        ),
+        "expectText" to mapOf(
+            "by" to "按什么来认这个结果（文本、描述或编号）",
+            "value" to "成功时应该出现的文字，比如「签到成功」",
+            "timeout" to "最多等多久（毫秒，1000 = 1 秒）",
+            "onFail" to "等不到时：停下并报错，还是只记一条警告继续往下跑"
         ),
         "setTextNode" to mapOf(
             "by" to "按什么来认这个输入框",

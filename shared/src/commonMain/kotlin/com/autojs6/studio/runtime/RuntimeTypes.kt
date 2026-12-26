@@ -13,7 +13,7 @@ fun List<LogEntry>.appendCapped(level: String, msg: String, cap: Int = DEVICE_LO
 }
 
 data class RunResult(
-    val status: String,          // finished | exited | error
+    val status: String,          // finished | exited | error | cancelled | unknown
     val error: String?,
     val logs: List<LogEntry>,
     val code: String

@@ -43,6 +43,7 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
             when {
                 ev.key == Key.F5 && ev.isShiftPressed -> { state.stopRun(); true }
                 ev.key == Key.F5 -> { state.run(); true }
+                ev.key == Key.F6 -> { state.openOutline(); true }
                 ev.key == Key.F7 -> { state.showPane(Pane.DIAG); true }
                 ev.key == Key.F8 -> { state.openAudit(); true }
                 ev.key == Key.F9 -> { state.openRecorder(); true }

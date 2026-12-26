@@ -29,6 +29,11 @@ import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -96,7 +101,8 @@ private fun pickKindFor(block: Block, param: ParamDef): PickKind? {
 }
 
 @Composable
-fun CanvasPanel(
+internal fun CanvasPanel(
+    navigation: CanvasNavigation,
     repo: ProjectRepo,
     project: Project,
     selectedId: String?,
@@ -108,7 +114,15 @@ fun CanvasPanel(
     onShowPalette: () -> Unit = {},
     onShowGuide: () -> Unit = {},
     drag: PaletteDragState? = null,
-    onExtractRepeated: ((RepeatedBlockPattern) -> Unit)? = null
+    onExtractRepeated: ((RepeatedBlockPattern) -> Unit)? = null,
+    /** 正在执行的积木（真机进度标记驱动），只做高亮，不改选中。 */
+    runBlockId: String? = null,
+    breakpoints: Set<String> = emptySet(),
+    onToggleBreakpoint: ((String) -> Unit)? = null,
+    onRunBlock: ((String, RunBlockAction) -> Unit)? = null,
+    /** v1.2.0 多选：非 null 表示处于多选模式，点积木是"勾选"。 */
+    multiSelected: Set<String> = emptySet(),
+    onToggleMulti: ((String) -> Unit)? = null
 ) {
     val scope = repo.currentScope
     val module = repo.currentModule()
@@ -143,6 +157,9 @@ fun CanvasPanel(
         DisposableEffect(drag, rootId) { onDispose { drag.unregisterContainer(rootId, "body") } }
     }
     val target = drag?.target
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val headers = (if (module != null) 1 else 0) + (if (activeRepeated != null && onExtractRepeated != null) 1 else 0)
+    navigation.ScrollToRequest(list, body, headers)
     LazyColumn(
         modifier
             .then(if (drag != null) Modifier.onGloballyPositioned {
@@ -154,6 +171,7 @@ fun CanvasPanel(
                 else Modifier
             )
             .then(dotModifier),
+        state = list,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -224,7 +242,7 @@ fun CanvasPanel(
             item(key = "empty-guide") {
                 EmptyStateCard(
                     title = "画布还是空的",
-                    subtitle = "从左侧或下方添加积木自由拼装，也可以套用现成模板快速开始。",
+                    subtitle = "添加积木开始拼装，或在「快速开始」新建三步练习项目。",
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     SmallButton("+ 添加积木", primary = true) { onShowPalette() }
@@ -237,6 +255,7 @@ fun CanvasPanel(
             Column {
                 DropLine(drag, rootId, "body", i)
                 BlockCard(
+                    navigation = navigation,
                     block = body[i],
                     repo = repo,
                     project = project,
@@ -246,7 +265,13 @@ fun CanvasPanel(
                     drag = drag,
                     parentId = rootId,
                     slot = "body",
-                    index = i
+                    index = i,
+                    runBlockId = runBlockId,
+                    breakpoints = breakpoints,
+                    onToggleBreakpoint = onToggleBreakpoint,
+                    onRunBlock = onRunBlock,
+                    multiSelected = multiSelected,
+                    onToggleMulti = onToggleMulti
                 )
             }
         }
@@ -271,6 +296,7 @@ private fun DropLine(drag: PaletteDragState?, parentId: String, slot: String, in
 
 @Composable
 private fun BlockCard(
+    navigation: CanvasNavigation,
     block: Block,
     repo: ProjectRepo,
     project: Project,
@@ -280,7 +306,13 @@ private fun BlockCard(
     drag: PaletteDragState? = null,
     parentId: String = "root",
     slot: String = "body",
-    index: Int = 0
+    index: Int = 0,
+    runBlockId: String? = null,
+    breakpoints: Set<String> = emptySet(),
+    onToggleBreakpoint: ((String) -> Unit)? = null,
+    onRunBlock: ((String, RunBlockAction) -> Unit)? = null,
+    multiSelected: Set<String> = emptySet(),
+    onToggleMulti: ((String) -> Unit)? = null
 ) {
     if (drag != null) {
         DisposableEffect(drag, block.id) { onDispose { drag.unregisterCard(block.id) } }
@@ -290,7 +322,14 @@ private fun BlockCard(
         return
     }
     val accent = Color(Catalog.colorOf(def.cat))
-    val selected = selectedId == block.id
+    // 「调用模块」的 module 参数存的是模块 id：显示 id 等于没说，这里换成模块名。
+    val moduleName = project.modules.firstOrNull { it.id == block.params["module"]?.asText() }?.name ?: "未选择模块"
+    val title = if (block.type == "moduleCall") "调用模块 $moduleName" else Catalog.filledName(def, block.params)
+    // 多选模式下"选中"等于"勾选"：不展开参数编辑，避免勾一批积木时被参数面板顶开。
+    val checked = onToggleMulti != null && block.id in multiSelected
+    val selected = onToggleMulti == null && selectedId == block.id
+    val executing = runBlockId == block.id
+    val isBreakpoint = block.id in breakpoints
     var isDragging by remember(block.id) { mutableStateOf(false) }
     var dragOffsetY by remember(block.id) { mutableStateOf(0f) }
 
@@ -315,13 +354,17 @@ private fun BlockCard(
         color = P.card,
         shadowElevation = when {
             isDragging -> 10.dp
+            executing -> 6.dp
             selected -> 4.dp
             else -> 1.dp
         },
         border = BorderStroke(
-            width = if (isDragging || selected) 2.dp else 1.dp,
+            width = if (isDragging || selected || checked || executing) 2.dp else 1.dp,
             color = when {
                 isDragging -> P.accent
+                // 运行进度：绿色描边让"正在执行的那一块"在长脚本里一眼可见
+                executing -> P.ok
+                checked -> P.accent
                 selected -> accent
                 else -> P.borderSoft
             }
@@ -331,16 +374,38 @@ private fun BlockCard(
             Modifier
                 .fillMaxWidth()
                 .animateContentSize(androidx.compose.animation.core.spring(stiffness = 500f, dampingRatio = 0.85f))
-                .then(if (selected) Modifier.background(accent.copy(alpha = 0.035f)) else Modifier)
-                .clickable { repo.select(block.id) }
+                .then(
+                    when {
+                        executing -> Modifier.background(P.ok.copy(alpha = 0.05f))
+                        checked -> Modifier.background(P.accent.copy(alpha = 0.05f))
+                        selected -> Modifier.background(accent.copy(alpha = 0.035f))
+                        else -> Modifier
+                    }
+                )
+                .clickable {
+                    if (onToggleMulti != null) onToggleMulti(block.id) else repo.select(block.id)
+                }
                 .padding(horizontal = 13.dp, vertical = 11.dp)
         ) {
             // 标题行：干净清爽，长标题不再被右侧按钮挤断
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().then(navigation.headerModifier(block.id)),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
+                // 多选勾选框（只在多选模式出现）
+                if (onToggleMulti != null) {
+                    Box(
+                        Modifier
+                            .size(16.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (checked) P.accent else P.panelAlt)
+                            .border(1.dp, if (checked) P.accent else P.border, RoundedCornerShape(4.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (checked) Text("✓", fontSize = 9.sp, color = P.onAccent)
+                    }
+                }
                 // 步骤序号徽章（同层顺序 01、02…）
                 Text(
                     (index + 1).toString().padStart(2, '0'),
@@ -349,6 +414,22 @@ private fun BlockCard(
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                     color = P.textDim.copy(alpha = 0.7f)
                 )
+                // 断点：红色实心点；执行中：绿色呼吸点（只提示，不占点击）
+                if (isBreakpoint) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(P.err))
+                }
+                if (executing) {
+                    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "runStep")
+                    val dotAlpha by pulse.animateFloat(
+                        0.3f, 1f,
+                        androidx.compose.animation.core.infiniteRepeatable(
+                            androidx.compose.animation.core.tween(700),
+                            androidx.compose.animation.core.RepeatMode.Reverse
+                        ),
+                        label = "runStepDot"
+                    )
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(P.ok.copy(alpha = dotAlpha)))
+                }
                 Box(
                     Modifier
                         .size(
@@ -359,7 +440,7 @@ private fun BlockCard(
                         .background(accent)
                 )
                 Text(
-                    Catalog.filledName(def, block.params),
+                    title,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = P.text,
@@ -368,6 +449,7 @@ private fun BlockCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (def.slots.isNotEmpty()) FoldButton(navigation, repo, block)
                 if (block.params["expr"]?.asText()?.isNotBlank() == true) {
                     Text(
                         "fx",
@@ -458,14 +540,16 @@ private fun BlockCard(
                 if (selected) {
                     ParamRow(block, def.params, repo, onPick, onCommit)
                 } else {
-                    val summaryChips = remember(block.params, def.type) { formatBlockSummary(block, def) }
+                    val summaryChips = remember(block.params, def.type, project.modules) {
+                        if (block.type == "moduleCall") listOf("模块：$moduleName") else formatBlockSummary(block, def)
+                    }
                     if (summaryChips.isNotEmpty()) {
                         BlockSummaryRow(summaryChips, accent = accent)
                     }
                 }
             }
 
-            def.slots.forEach { slotDef ->
+            if (!navigation.isFolded(block.id)) def.slots.forEach { slotDef ->
                 val kids = block.children[slotDef.key].orEmpty()
                 if (drag != null) {
                     DisposableEffect(drag, block.id, slotDef.key) {
@@ -501,7 +585,12 @@ private fun BlockCard(
                     }
                     kids.forEachIndexed { k, kid ->
                         DropLine(drag, block.id, slotDef.key, k)
-                        BlockCard(kid, repo, project, selectedId, onPick, onCommit, drag, block.id, slotDef.key, k)
+                        BlockCard(
+                            navigation, kid, repo, project, selectedId, onPick, onCommit, drag,
+                            block.id, slotDef.key, k,
+                            runBlockId, breakpoints, onToggleBreakpoint, onRunBlock,
+                            multiSelected, onToggleMulti
+                        )
                     }
                     DropLine(drag, block.id, slotDef.key, kids.size)
                 }
@@ -512,7 +601,14 @@ private fun BlockCard(
                 Spacer(Modifier.height(10.dp))
                 Divider()
                 Spacer(Modifier.height(6.dp))
-                BlockActionBar(block, repo, onCommit)
+                BlockActionBar(
+                    block = block,
+                    repo = repo,
+                    onCommit = onCommit,
+                    isBreakpoint = block.id in breakpoints,
+                    onToggleBreakpoint = onToggleBreakpoint,
+                    onRunBlock = onRunBlock
+                )
             }
         }
     }
@@ -528,48 +624,6 @@ private fun DragDotsGlyph(color: Color) {
                 Box(Modifier.size(2.5.dp).clip(CircleShape).background(color))
             }
         }
-    }
-}
-
-/** 选中积木后底部展开的清晰操作栏。 */
-@Composable
-private fun BlockActionBar(block: Block, repo: ProjectRepo, onCommit: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        ActionPill(Icons.Filled.KeyboardArrowUp, "上移") { repo.shiftBlock(block.id, -1); onCommit() }
-        ActionPill(Icons.Filled.KeyboardArrowDown, "下移") { repo.shiftBlock(block.id, 1); onCommit() }
-        ActionPill(Icons.Filled.AddCircle, "复制") { repo.duplicateBlock(block.id); onCommit() }
-        ActionPill(Icons.Filled.Clear, if (block.disabled) "启用" else "跳过") { repo.toggleDisabled(block.id); onCommit() }
-        Spacer(Modifier.weight(1f))
-        ActionPill(Icons.Filled.Delete, "删除", danger = true) { repo.removeBlock(block.id); onCommit() }
-    }
-}
-
-@Composable
-private fun ActionPill(icon: ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val tint = if (danger) P.err else P.textDim
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(
-                when {
-                    pressed -> tint.copy(alpha = 0.14f)
-                    danger -> P.err.copy(alpha = 0.06f)
-                    else -> P.panelAlt
-                }
-            )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(14.dp))
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tint)
     }
 }
 
@@ -849,37 +903,6 @@ private fun CommentParamField(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun BlockSummaryRow(chips: List<String>, accent: Color) {
-    FlowRow(
-        Modifier.fillMaxWidth().padding(start = 13.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        chips.forEachIndexed { idx, label ->
-            val primary = idx == 0
-            Text(
-                label,
-                fontSize = 11.sp,
-                fontWeight = if (primary) FontWeight.Medium else FontWeight.Normal,
-                color = if (primary) P.text else P.textDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (primary) accent.copy(alpha = 0.09f) else P.panelAlt)
-                    .border(
-                        1.dp,
-                        if (primary) accent.copy(alpha = 0.24f) else P.borderSoft,
-                        RoundedCornerShape(7.dp)
-                    )
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            )
-        }
-    }
-}
-
 internal fun formatDurationMs(ms: Double): String {
     if (!ms.isFinite() || ms <= 0.0) return "0ms"
     if (ms < 1000.0) return "${ms.toLong()}ms"
@@ -887,11 +910,6 @@ internal fun formatDurationMs(ms: Double): String {
     val whole = tenths / 10
     val frac = tenths % 10
     return if (frac == 0L) "${whole}s" else "${whole}.${frac}s"
-}
-
-private fun shortSummaryText(s: String, max: Int = 18): String {
-    val clean = s.replace('\n', ' ').replace('\r', ' ').trim()
-    return if (clean.length > max) clean.take(max - 1) + "…" else clean
 }
 
 private fun selectorByLabel(by: String): String = when (by) {

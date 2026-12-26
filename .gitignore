@@ -39,3 +39,6 @@ verify/integrated_mcp.json
 keystore.properties
 release.keystore
 *.jks
+
+# Alma 本地快照缓存
+.alma-snapshots/

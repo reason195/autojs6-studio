@@ -5,6 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.text.style.TextOverflow
+import com.autojs6.studio.ui.Pane
+import com.autojs6.studio.ui.AfterConnect
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,15 +34,52 @@ import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.run
 import com.autojs6.studio.ui.stopRun
 
-/**
- * 「运行 / 停止」主按钮。
- *
- * 从顶栏搬进**运行页**：顶栏已取消，运行时它生效的地方是运行页（日志就在下面），
- * 放在这里点完就能直接看到结果，不再需要"跑到顶栏点，再切回来看日志"。
- * F5 / Shift+F5 快捷键保留，画布上改完仍可一键跑。
- */
+/** 画布试跑保留编辑位置，点状态条查看日志。 */
 @Composable
-fun RunStopButton(state: StudioState, compact: Boolean = false, modifier: Modifier = Modifier) {
+internal fun MobileRunBar(state: StudioState) {
+    val needsSetup = !state.running && state.bridgeUrl.isBlank()
+    val status = when {
+        needsSetup -> "尚未配置真机"
+        // 运行中直接报"第几块"，不用切到运行页也能看见进度
+        state.running && state.runStepCount > 0 -> "正在执行第 ${state.runStepCount} 块"
+        state.running -> "正在执行…"
+        state.runStatusLevel != "idle" -> state.runStatus
+        else -> state.deviceInfo?.label ?: "查看运行日志"
+    }
+    Row(
+        Modifier.fillMaxWidth().background(Palette.panel).padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            Modifier.weight(1f).height(44.dp).clickable { state.showPane(Pane.RUN) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                status, color = when (state.runStatusLevel) {
+                    "err" -> Palette.err
+                    "ok" -> Palette.ok
+                    else -> Palette.text
+                }, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+            )
+            Text("日志 ›", fontSize = 12.sp, color = Palette.accent)
+        }
+        if (needsSetup) {
+            SmallButton("连接真机", primary = true) { state.connectThen(AfterConnect.CANVAS) }
+        } else {
+            RunStopButton(state, compact = true, onRun = { state.run(keepCanvas = true) })
+        }
+    }
+}
+
+@Composable
+fun RunStopButton(
+    state: StudioState,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+    onRun: () -> Unit = { state.run() }
+) {
     val running = state.running
     val bg = if (running) Palette.err else Palette.accent
     Surface(
@@ -49,8 +90,8 @@ fun RunStopButton(state: StudioState, compact: Boolean = false, modifier: Modifi
     ) {
         Row(
             Modifier
-                .height(34.dp)
-                .clickable { if (running) state.stopRun() else state.run() }
+                .height(44.dp)
+                .clickable(enabled = !state.stopPending) { if (running) state.stopRun() else onRun() }
                 .padding(horizontal = if (compact) 12.dp else 15.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -75,7 +116,7 @@ fun RunStopButton(state: StudioState, compact: Boolean = false, modifier: Modifi
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                if (running) "停止" else "运行",
+                if (state.stopPending) "停止中" else if (running) "停止" else "运行",
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Palette.onAccent

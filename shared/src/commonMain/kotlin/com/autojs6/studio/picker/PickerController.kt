@@ -71,6 +71,23 @@ class PickerController(
         refresh()
     }
 
+    /**
+     * 只用来"看画面、圈控件、生成新积木"，不往任何积木参数里回填。
+     *
+     * 用空 blockId 作哨兵：UI 见到它就切到"生成模式"的详情区，且默认落在截图视图上——
+     * 这个入口的全部意义就是"看着手机画面直接圈一下"。
+     */
+    suspend fun openStandalone() {
+        update {
+            PickerState(
+                target = PickTarget("", "", PickKind.SELECTOR),
+                view = PickerView.SHOT,
+                swipePoints = null to null
+            )
+        }
+        refresh()
+    }
+
     fun close() = update { PickerState() }
 
     suspend fun setView(view: PickerView) {

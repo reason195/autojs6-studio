@@ -995,6 +995,7 @@ import kotlinx.serialization.json.put
         )
         stepBlockPickerOpen = false
         insertStepEntry(entry)
+        palettePreferences.used(type)
     }
 
 internal fun isSupportedStepSelector(by: String): Boolean = by == "text" || by == "desc"
@@ -1124,9 +1125,7 @@ internal fun stepCatalogBlocksForPicker(
         val defs = Catalog.byCat(cat.id).filter { d ->
             if (d.type in STEP_ACTION_DEDUP_BLOCK_TYPES) return@filter false
             if (d.type in STEP_ACTION_SCAFFOLD_BLOCK_TYPES) return@filter false
-            q.isEmpty() ||
-                Catalog.cleanName(d).lowercase().contains(q) ||
-                d.type.lowercase().contains(q) ||
+            com.autojs6.studio.catalog.BlockSearch.matches(d, q) ||
                 cat.name.lowercase().contains(q)
         }
         if (defs.isEmpty()) null else cat to defs

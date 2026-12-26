@@ -25,6 +25,7 @@ interface ProjectStorage {
 
     // ---- C5：本机多项目库（projects/<slot>.json）；不支持的宿主保持默认空实现 ----
     fun librarySlots(): List<String> = emptyList()
+    fun libraryModifiedAt(slot: String): Long = 0L
     fun libraryRead(slot: String): String? = null
     fun libraryWrite(slot: String, json: String) {}
     fun libraryDelete(slot: String) {}

@@ -4,14 +4,28 @@ import com.autojs6.studio.bridge.BRIDGE_SAFE_CHUNK_BYTES
 import com.autojs6.studio.bridge.BridgeException
 import com.autojs6.studio.bridge.ConsoleTailEntry
 import com.autojs6.studio.bridge.McpClient
+import com.autojs6.studio.bridge.RunningScriptEntry
 import com.autojs6.studio.bridge.consoleTailPage
 import com.autojs6.studio.bridge.estimateJsonStringBytes
 import com.autojs6.studio.bridge.runScriptStructured
 import com.autojs6.studio.bridge.scriptList
 import com.autojs6.studio.catalog.CodeGen
+import com.autojs6.studio.picker.PickKind
 import com.autojs6.studio.platform.nowMillis
+import com.autojs6.studio.runtime.LogEntry
+import com.autojs6.studio.runtime.PartialRun
+import com.autojs6.studio.runtime.RunLogLine
+import com.autojs6.studio.runtime.RunPlan
+import com.autojs6.studio.runtime.RunRecord
 import com.autojs6.studio.runtime.RunResult
+import com.autojs6.studio.runtime.RunScopeKind
+import com.autojs6.studio.runtime.RunStepTiming
+import com.autojs6.studio.runtime.RunTrace
 import com.autojs6.studio.runtime.after
+import com.autojs6.studio.runtime.projectKey
+import com.autojs6.studio.runtime.withRunRecord
+import com.autojs6.studio.runtime.withoutRunRecords
+import com.autojs6.studio.ui.canvas.locateOnCanvas
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -32,10 +46,9 @@ import kotlinx.coroutines.launch
         return false
     }
 
-    fun StudioState.run() {
+    fun StudioState.run(keepCanvas: Boolean = false) {
         if (running) return
-        showPane(Pane.RUN)
-        mobileSheet = MobileSheet.PANE
+        if (!keepCanvas) showPane(Pane.RUN)
         if (bridgeUrl.isBlank()) {
             runStatus = "未连真机"
             runStatusLevel = "warn"
@@ -43,37 +56,190 @@ import kotlinx.coroutines.launch
             toast("请先连接真机 AutoJs6")
             return
         }
-        runOnDevice()
+        startRun(PartialRun.full(repo.current))
     }
 
-    /** 停止真机上正在运行的脚本：只针对本次运行绑定的目标设备，不随当前界面切换而改道。 */
+    // ---- v1.1.0 单步 / 断点 / 调试运行 -----------------------------------------
+    /** 按裁剪后的 [plan] 运行；单步与调试入口共用这一条下发路径。 */
+    fun StudioState.runPlan(plan: RunPlan, stoppedAtBreakpoint: String? = null) {
+        if (running) {
+            toast("真机脚本正在运行，先停止再试")
+            return
+        }
+        if (bridgeUrl.isBlank()) {
+            runStatus = "未连真机"
+            runStatusLevel = "warn"
+            appendDevice("warn", "尚未配置真机 AutoJs6 地址，请先到「真机 → 连接」连上手机再运行。")
+            toast("请先连接真机 AutoJs6")
+            return
+        }
+        startRun(plan, stoppedAtBreakpoint)
+    }
+
+    /** 单独运行选中的那一块。 */
+    fun StudioState.runBlockOnly(blockId: String) {
+        val plan = PartialRun.only(repo.current, blockId)
+        if (plan == null) {
+            toast("这块积木不在主程序里：先切到主程序，或用完整运行")
+            return
+        }
+        runPlan(plan)
+    }
+
+    /** 从选中的积木开始运行。 */
+    fun StudioState.runFromBlock(blockId: String) {
+        val plan = PartialRun.from(repo.current, blockId)
+        if (plan == null) {
+            toast("这块积木不在主程序里：先切到主程序，或用完整运行")
+            return
+        }
+        runPlan(plan)
+    }
+
+    /** 运行到选中的积木之前停下（不执行它）。 */
+    fun StudioState.runUntilBlock(blockId: String) {
+        val plan = PartialRun.until(repo.current, blockId)
+        if (plan == null) {
+            toast("这块积木不在主程序里：先切到主程序，或用完整运行")
+            return
+        }
+        runPlan(plan)
+    }
+
+    /** 调试运行：在第一个断点之前停下。 */
+    fun StudioState.runUntilBreakpoint() {
+        val plan = PartialRun.untilFirstBreakpoint(repo.current, breakpoints)
+        if (plan == null) {
+            toast(
+                if (breakpoints.isEmpty()) "还没有断点：点积木操作栏里的「断点」先设一个"
+                else "断点都在模块里，暂时只能在主程序设断点；也可以直接用「运行到这一块之前」"
+            )
+            return
+        }
+        runPlan(plan, stoppedAtBreakpoint = plan.blockId)
+    }
+
+    /**
+     * 继续到下一个断点。
+     *
+     * 真机脚本没有"挂起"通道，这里是从头重新下发、裁到下一个断点——前面的步骤会再执行一次。
+     * 界面文案必须把这一点写清楚，不能让人以为脚本在手机上停着。
+     */
+    fun StudioState.continueToNextBreakpoint() {
+        val stopped = runStoppedAtBreakpointId
+        val remaining = if (stopped == null) breakpoints else breakpoints - stopped
+        if (remaining.isEmpty()) {
+            appendDevice("info", "后面没有断点了，本次完整运行")
+            runStoppedAtBreakpointId = null
+            run()
+            return
+        }
+        val plan = PartialRun.untilFirstBreakpoint(repo.current, remaining)
+        if (plan == null) {
+            toast("断点已不在当前工程里，已改为完整运行")
+            runStoppedAtBreakpointId = null
+            run()
+            return
+        }
+        runPlan(plan, stoppedAtBreakpoint = plan.blockId)
+    }
+
+    /** 断点只存在本机、按项目分开；不进项目文件，也不影响导出脚本。 */
+    fun StudioState.toggleBreakpoint(blockId: String) {
+        if (blockId.isBlank()) return
+        val key = projectKey(repo.current)
+        val current = runDebug.breakpointsOf(key)
+        val next = if (blockId in current) current - blockId else current + blockId
+        runDebug = runDebug.copy(breakpoints = runDebug.breakpoints + (key to next.sorted()))
+        runDebugPrefs.save(runDebug)
+        val name = PartialRun.blockName(repo.current, blockId)
+        toast(if (blockId in next) "已设置断点：$name" else "已取消断点：$name")
+    }
+
+    fun StudioState.setFollowRun(value: Boolean) {
+        runDebug = runDebug.copy(follow = value)
+        runDebugPrefs.save(runDebug)
+    }
+
+    fun StudioState.setRunTrace(value: Boolean) {
+        runDebug = runDebug.copy(trace = value)
+        runDebugPrefs.save(runDebug)
+        toast(if (value) "已开启执行进度记录：脚本每进入一块会回报进度" else "已关闭执行进度记录：日志里不再有进度标记")
+    }
+
+    /** 失败现场 → 重新拾取：默认取本次失败积木，也可指定历史记录里的积木。 */
+    fun StudioState.retryPickFailedBlock(blockId: String? = null) {
+        val id = blockId ?: runFailedBlockId ?: return
+        val def = repo.blockById(id)?.type?.let { com.autojs6.studio.catalog.Catalog.byType(it) } ?: return
+        val key = when {
+            def.params.any { it.key == "value" } -> "value"
+            def.params.any { it.key == "text" } -> "text"
+            else -> null
+        }
+        if (key == null) {
+            toast("这块积木没有可拾取的参数，打开画布手动改更直接")
+            return
+        }
+        openPicker(id, key, PickKind.SELECTOR)
+    }
+
+    /** 同步下发尚未返回时，只接受本次随机命名的唯一精确匹配。 */
+    internal fun findRunId(name: String, scripts: List<RunningScriptEntry>): Long? {
+        if (name.isBlank()) return null
+        return scripts.singleOrNull {
+            it.name == name || it.name == "$name.js" ||
+                it.path == ".studio_tmp/$name.js" || it.path.endsWith("/.studio_tmp/$name.js")
+        }?.executionId
+    }
+
+    /** 停止范围严格限定为本次执行。全停只允许从真机工具页显式确认。 */
     fun StudioState.stopRun() {
-        val targetUrl = runTargetUrl.ifBlank { bridgeUrl }
-        if (targetUrl.isBlank()) return
+        if (!running || stopPending) return
+        if (!runSubmitted) {
+            // 尚在读取日志游标，没有脚本发往手机。作废代次，避免未启动的任务跳过 finally。
+            ++runToken
+            runJob?.cancel()
+            running = false
+            runStatus = "已取消下发"
+            runStatusLevel = "warn"
+            appendDevice("sys", "已取消，脚本尚未下发")
+            return
+        }
+        val targetClient = runClient ?: return
         val token = runToken
-        val execId = activeExecutionId
-        val targetClient = runClient ?: bridge
+        val job = runJob
+        val name = runName
+        stopPending = true
         scope.launch {
             try {
-                if (execId != null) {
-                    runSuspendCatching { targetClient.scriptStop(execId) }
-                        .onFailure { runSuspendCatching { targetClient.stopAllScripts() } }
-                    appendDevice("sys", "已请求手机停止当前脚本（#$execId）")
-                } else {
-                    targetClient.stopAllScripts()
-                    appendDevice("sys", "已请求手机停止所有脚本")
+                if (runToken != token || !running) return@launch
+                var id = activeExecutionId
+                if (id == null) {
+                    appendDevice("info", "正在确认本次脚本的执行 ID…")
+                    val scripts = targetClient.scriptList(timeoutMs = 3_000)
+                    if (runToken != token || !running) return@launch
+                    id = activeExecutionId ?: findRunId(name, scripts)
                 }
-                runJob?.cancel()
-                runStatus = "已停止"
+                if (id == null) {
+                    val hint = "暂时无法确认执行 ID，请稍后重试或在手机上停止当前脚本"
+                    appendDevice("warn", hint)
+                    toast(hint)
+                    return@launch
+                }
+                targetClient.scriptStop(id)
+                if (runToken != token || !running) return@launch
+                appendDevice("sys", "已请求手机停止当前脚本（#$id）")
+                runStatus = "已请求停止"
                 runStatusLevel = "warn"
-            } catch (e: BridgeException) {
-                appendDevice("error", "停止失败：${e.message}")
-                runJob?.cancel()
+                job?.cancel()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (runToken != token || !running) return@launch
+                appendDevice("error", "停止失败：${safeErrorMessage(e)}")
+                toast("未能停止当前脚本，请重试或在手机上停止")
             } finally {
-                if (runToken == token) {
-                    activeExecutionId = null
-                    running = false
-                }
+                if (runToken == token) stopPending = false
             }
         }
     }
@@ -115,33 +281,45 @@ import kotlinx.coroutines.launch
         }
     }
 
-    /**
-     * 通过 `CodeGen.code(project, markers = true)` 将真机 Rhino 报错的 1-based 行号精准映射回积木 ID。
-     * `markers = false` 与 `markers = true` 的差异仅为每块前多一行 `//@<blockId>`，剥离标记行后行号一一对应。
-     */
-    internal fun blockIdAtGeneratedLine(markedCode: String, targetLine: Int): String? {
-        if (targetLine <= 0) return null
-        var currentBlockId: String? = null
-        var cleanLine = 0
-        for (line in markedCode.lineSequence()) {
-            if (line.startsWith("//@")) {
-                currentBlockId = line.removePrefix("//@").trim().takeIf { it.isNotEmpty() }
-                continue
-            }
-            cleanLine++
-            if (cleanLine == targetLine) return currentBlockId
-        }
-        return null
-    }
+    /** 完整运行（历史上唯一的入口，保留给测试与既有调用方）。 */
+    internal fun StudioState.runOnDevice() = startRun(PartialRun.full(repo.current))
 
-    internal fun StudioState.runOnDevice() {
+    /**
+     * 下发并跟踪一次真机运行。
+     *
+     * [plan] 是裁剪后的工程快照；脚本带进度标记时，运行中会持续更新 [StudioState.runTraceBlockId]
+     * 与每块耗时，结束后把本次执行写进本项目运行历史（只存本机）。停止 / 报错 / 断点停止都走
+     * 同一个 finally，保证界面不会卡在"运行中"。
+     */
+    private fun StudioState.startRun(plan: RunPlan, stoppedAtBreakpoint: String? = null) {
+        if (running) return
         val token = ++runToken
         val logMark = deviceLog.lastOrNull() // 运行后诊断只看本次运行的日志
         running = true
         activeExecutionId = null
-        val projectSnapshot = repo.current
-        val script = CodeGen.code(projectSnapshot)
-        val markedScript = CodeGen.code(projectSnapshot, markers = true)
+        stopPending = false
+        runSubmitted = false
+        runStartedAt = nowMillis()
+        runLastTraceAt = 0L
+        runTraceTimings.clear()
+        runTraceBlockId = null
+        runTimings = emptyList()
+        runStepCount = 0
+        runFailedBlockId = null
+        runFailedBlockLabel = ""
+        runFailureText = null
+        runStoppedAtBreakpointId = stoppedAtBreakpoint
+        runScopeKind = plan.kind
+        runPlanLabel = plan.label
+        val projectSnapshot = plan.project
+        val name = com.autojs6.studio.bridge.sanitizeTempScriptName(
+            "studio_${nowMillis().toString(36)}_${kotlin.random.Random.nextInt().toUInt().toString(36)}_${projectSnapshot.name}"
+        )
+        runName = name
+        val trace = runDebug.trace
+        val script = CodeGen.code(projectSnapshot, trace = trace)
+        val markedScript = CodeGen.code(projectSnapshot, markers = true, trace = trace)
+        var stepCount = 0
         val encodedBytes = estimateJsonStringBytes(script)
         val chunked = encodedBytes > BRIDGE_SAFE_CHUNK_BYTES
         runStatus = if (chunked) "分片下发中…" else "正在下发…"
@@ -162,6 +340,10 @@ import kotlinx.coroutines.launch
         runTargetUrl = targetUrl
         runAuthHeader = targetAuth
         runClient = boundClient
+        if (plan.partial) {
+            appendDevice("info", "本次为${plan.kind.label}：${plan.label}")
+            if (plan.warning.isNotEmpty()) appendDevice("warn", plan.warning)
+        }
         runJob = scope.launch {
             var finalStatus = "finished"
             var finalError: String? = null
@@ -172,14 +354,33 @@ import kotlinx.coroutines.launch
                 } else {
                     appendDevice("sys", "正在发送脚本到真机执行…")
                 }
-                val name = (projectSnapshot.name.ifBlank { "a6studio" }) + "_" + nowMillis()
 
                 // 使用 MCP Server 官方 console_tail sinceId 游标做零重复增量拉取。
                 var sinceId: Long? = runSuspendCatching { boundClient.consoleTailPage(lines = 1).latestId }.getOrNull()
                 val emittedIds = HashSet<Long>()
+                /** 进度标记只更新高亮与耗时，不进日志面板。 */
+                fun onStep(step: RunTrace.Step) {
+                    val at = if (step.at > 0) step.at else nowMillis()
+                    if (runLastTraceAt > 0) {
+                        val lastId = runTraceBlockId
+                        if (lastId != null && runTraceTimings.size < 240) {
+                            runTraceTimings += RunStepTiming(lastId, (at - runLastTraceAt).coerceAtLeast(0))
+                        }
+                    }
+                    runLastTraceAt = at
+                    runTraceBlockId = step.blockId
+                    stepCount++
+                    runStepCount = stepCount
+                    runTimings = runTraceTimings.toList()
+                    if (runDebug.follow) canvasNavigation.follow(repo, step.blockId)
+                }
                 fun emitEntries(entries: List<ConsoleTailEntry>) {
                     entries.forEach { entry ->
                         if (entry.id != null && !emittedIds.add(entry.id)) return@forEach
+                        RunTrace.parse(entry.message)?.let { step ->
+                            onStep(step)
+                            return@forEach
+                        }
                         appendDevice(entry.level, entry.message)
                     }
                 }
@@ -193,18 +394,20 @@ import kotlinx.coroutines.launch
                 }
 
                 val poller = launch {
-                    delay(1_500)
+                    // 进度高亮要跟得上执行：默认 2s 一轮太慢，这里 1.2s 一轮（只在运行期间占用）。
+                    delay(900)
                     while (true) {
                         pullTail()
-                        delay(2_000)
+                        delay(1_200)
                     }
                 }
                 val outcome = try {
+                    runSubmitted = true
                     boundClient.runScriptStructured(script, name)
                 } finally {
                     poller.cancelAndJoin()
                 }
-                activeExecutionId = outcome.executionId
+                activeExecutionId = outcome.executionId.takeIf { outcome.isRunning }
                 pullTail()
                 // script_run.console 条目可能不含 id；仅当游标轮询未收到日志时回放，避免同一行重复打印
                 if (emittedIds.isEmpty() && outcome.consoleEntries.isNotEmpty()) {
@@ -219,11 +422,19 @@ import kotlinx.coroutines.launch
                         finalError = "$errText$lineInfo"
                         appendDevice("error", "真机脚本报错$lineInfo：$errText")
                         outcome.exceptionLine?.let { lineNo ->
-                            blockIdAtGeneratedLine(markedScript, lineNo)?.let { bid ->
-                                repo.select(bid)
-                                appendDevice("info", "已定位到报错积木（生成代码第 $lineNo 行）")
+                            val bid = blockIdAtGeneratedLine(projectSnapshot, markedScript, lineNo)
+                            if (bid != null) {
+                                runFailedBlockId = bid
+                                runFailedBlockLabel = PartialRun.blockName(projectSnapshot, bid)
+                                if (repo.current === projectSnapshot && locateOnCanvas(bid)) {
+                                    appendDevice("info", "已定位到报错积木（生成代码第 $lineNo 行）")
+                                    toast("第 $lineNo 行报错，已选中对应积木")
+                                } else {
+                                    appendDevice("info", "失败积木：${runFailedBlockLabel}（生成代码第 $lineNo 行）")
+                                }
                             }
                         }
+                        runFailureText = finalError
                         runStatus = "真机 · 报错$lineInfo"
                         runStatusLevel = "err"
                         deviceStatusText = "真机：已连接"
@@ -238,7 +449,14 @@ import kotlinx.coroutines.launch
                         while (true) {
                             delay(2_000)
                             pullTail()
-                            val active = runSuspendCatching { boundClient.scriptList() }.getOrNull() ?: break
+                            val active = runSuspendCatching { boundClient.scriptList() }.getOrNull()
+                            if (active == null) {
+                                finalStatus = "unknown"
+                                runStatus = "无法确认运行状态"
+                                runStatusLevel = "warn"
+                                appendDevice("warn", "无法查询脚本 #$execId 的状态，可能仍在运行，请在手机上确认。")
+                                return@launch
+                            }
                             if (active.none { it.executionId == execId }) break
                         }
                         pullTail()
@@ -247,9 +465,16 @@ import kotlinx.coroutines.launch
                         deviceStatusText = "真机：已连接"
                         deviceStatusLevel = "ok"
                     }
+                    outcome.isRunning -> {
+                        runStatus = "真机运行中，缺少执行 ID"
+                        runStatusLevel = "warn"
+                        appendDevice("warn", "手机未返回执行 ID，无法继续跟踪，请在手机上确认脚本状态。")
+                        finalStatus = "unknown"
+                    }
                     else -> {
                         val dur = if (outcome.durationMs > 0) "（${outcome.durationMs}ms）" else ""
                         appendDevice("ok", "真机脚本执行完成$dur")
+                        if (stepCount > 0) appendDevice("info", "共执行 $stepCount 块积木（进度标记统计）")
                         runStatus = "真机 · 完成"
                         runStatusLevel = "ok"
                         deviceStatusText = "真机：已连接"
@@ -284,7 +509,9 @@ import kotlinx.coroutines.launch
                         deviceStatusLevel = "err"
                     }
                 }
+                runFailureText = finalError
             } catch (e: kotlinx.coroutines.CancellationException) {
+                finalStatus = "cancelled"
                 throw e
             } catch (e: Exception) {
                 finalStatus = "error"
@@ -292,20 +519,60 @@ import kotlinx.coroutines.launch
                 appendDevice("error", "真机返回无法解析：${e.message ?: e}")
                 runStatus = "真机返回异常"
                 runStatusLevel = "err"
+                runFailureText = finalError
             } finally {
                 if (runToken == token) {
                     activeExecutionId = null
+                    stopPending = false
+                    runSubmitted = false
                     running = false
+                    runTraceBlockId = null
                     val runLogs = deviceLog.after(logMark)
                     val hadErr = finalStatus == "error" || runLogs.any { it.level == "error" }
                     lastRun = RunResult(
-                        status = if (hadErr) "error" else "finished",
+                        status = if (hadErr && finalStatus == "finished") "error" else finalStatus,
                         error = finalError ?: runLogs.lastOrNull { it.level == "error" }?.msg,
                         logs = runLogs.takeLast(120),
                         code = script
                     )
+                    val key = projectKey(projectSnapshot)
+                    runHistoryMap = runHistoryMap.withRunRecord(
+                        key,
+                        RunRecord(
+                            at = runStartedAt,
+                            status = lastRun?.status ?: finalStatus,
+                            mode = plan.label,
+                            durationMs = (nowMillis() - runStartedAt).coerceAtLeast(0),
+                            steps = stepCount,
+                            failedBlockId = runFailedBlockId,
+                            failedBlockLabel = runFailedBlockLabel,
+                            failedStep = stepCount,
+                            error = lastRun?.error,
+                            timings = runTraceTimings.toList(),
+                            logs = runLogs.filterNot { RunTrace.isTrace(it.msg) }
+                                .map { RunLogLine(it.level, it.msg) }
+                        )
+                    )
+                    runHistoryStore.save(runHistoryMap)
+                    // v1.2.0：运行成功后自动存一版工程快照，可一键回退（失败的运行不存档）。
+                    runCatching { captureRunVersion(projectSnapshot, ok = lastRun?.status == "finished", steps = stepCount) }
                     recomputeDiag()
                 }
             }
         }
+    }
+
+    /** 历史回看：把某次运行记录的日志铺到日志面板（不改写记录本身）。 */
+    fun StudioState.viewRunRecordLogs(record: RunRecord) {
+        val header = LogEntry("sys", "历史运行：${record.mode} · ${record.statusLabel} · ${record.steps} 块", 0, 1)
+        val lines = record.logs.mapIndexed { i, line -> LogEntry(line.level, line.msg, 0, (i + 2).toLong()) }
+        deviceLog = listOf(header) + lines
+        toast("已载入历史运行日志（${record.logs.size} 行）")
+    }
+
+    /** 只清当前项目的运行历史；断点设置不受影响。 */
+    fun StudioState.clearRunHistory() {
+        runHistoryMap = runHistoryMap.withoutRunRecords(projectKey(repo.current))
+        runHistoryStore.save(runHistoryMap)
+        toast("已清空本项目的运行历史")
     }

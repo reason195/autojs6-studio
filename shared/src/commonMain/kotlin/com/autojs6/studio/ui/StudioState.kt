@@ -25,7 +25,12 @@ import com.autojs6.studio.platform.Platform
 import com.autojs6.studio.recorder.RecorderController
 import com.autojs6.studio.recorder.RecorderState
 import com.autojs6.studio.runtime.LogEntry
+import com.autojs6.studio.runtime.RunRecord
 import com.autojs6.studio.runtime.RunResult
+import com.autojs6.studio.runtime.RunScopeKind
+import com.autojs6.studio.runtime.RunStepTiming
+import com.autojs6.studio.runtime.projectKey
+import com.autojs6.studio.runtime.latestSuccess
 import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.TemplateActionDef
 import com.autojs6.studio.platform.nowMillis
@@ -48,10 +53,12 @@ import kotlinx.serialization.json.put
 
 enum class Pane { CODE, RUN, DIAG, DEVICE, AI, HELP }
 
-enum class Overlay { NONE, PICKER, AUDIT, RECORDER, GUIDE }
+enum class Overlay { NONE, PICKER, AUDIT, RECORDER, GUIDE, OUTLINE, VERSIONS, MODULES }
 
 /** Narrow-screen navigation: which main area is visible. */
 enum class MobileSheet { CANVAS, PALETTE, PANE, DEVICE, STEP }
+
+internal enum class AfterConnect { STEPS, SAMPLES, CANVAS }
 
 /**
  * Central UI state holder. Owns the repository, the MCP bridge and the three tool controllers,
@@ -198,6 +205,8 @@ class StudioState(
     var overlay by mutableStateOf(Overlay.NONE)
         internal set
     var mobileSheet by mutableStateOf(MobileSheet.CANVAS)
+    /** v1.2.0 多选模式：画布上点积木是"勾选"而不是"打开参数"。 */
+    var multiEdit by mutableStateOf(false)
     /** 递增即请求积木搜索框获得焦点（Ctrl+K）；PalettePanel 监听这个计数来 requestFocus。 */
     var paletteSearchTick by mutableStateOf(0)
     /** 真机页当前标签（连接 / 分步搭建 / 工具）——提升到 State 之后，「快速开始」首页
@@ -227,6 +236,9 @@ class StudioState(
         internal set
     var running by mutableStateOf(false)
         internal set
+    internal var stopPending by mutableStateOf(false)
+    internal var runSubmitted = false
+    internal var runName = ""
     internal var activeExecutionId: Long? = null
     var lastRun: RunResult? = null
         internal set
@@ -237,6 +249,62 @@ class StudioState(
     var deviceStatusText by mutableStateOf("真机：未连接")
         internal set
     var deviceStatusLevel by mutableStateOf("idle")
+
+    // ---- v1.1.0 真机调试：执行进度 / 断点 / 运行历史（只存本机，不进项目文件）----
+    /** 本次运行的范围（完整 / 单独一块 / 从某块开始 / 到某块之前）。 */
+    var runScopeKind by mutableStateOf(RunScopeKind.FULL)
+        internal set
+    var runPlanLabel by mutableStateOf("")
+        internal set
+    /** 正在执行的积木（进度标记驱动），运行结束后清空；画布据此高亮。 */
+    var runTraceBlockId by mutableStateOf<String?>(null)
+        internal set
+    var runTimings by mutableStateOf<List<RunStepTiming>>(emptyList())
+        internal set
+    var runStepCount by mutableStateOf(0)
+        internal set
+    /** 已在哪个断点前停下（用于「运行到下一个断点」）。 */
+    var runStoppedAtBreakpointId by mutableStateOf<String?>(null)
+        internal set
+    var runFailedBlockId by mutableStateOf<String?>(null)
+        internal set
+    var runFailedBlockLabel by mutableStateOf("")
+        internal set
+    var runFailureText by mutableStateOf<String?>(null)
+        internal set
+    internal var runStartedAt = 0L
+    internal var runLastTraceAt = 0L
+    internal val runTraceTimings = mutableListOf<RunStepTiming>()
+    internal val runHistoryStore = com.autojs6.studio.runtime.RunHistoryStore(platform)
+    internal val runDebugPrefs = com.autojs6.studio.runtime.RunDebugPrefs(platform)
+    var runHistoryMap by mutableStateOf<Map<String, List<RunRecord>>>(emptyMap())
+        internal set
+    var runDebug by mutableStateOf(com.autojs6.studio.runtime.RunDebugSettings())
+        internal set
+
+    /** 当前项目的运行历史（新→旧）。 */
+    val runHistory: List<RunRecord> get() = runHistoryMap[projectKey(repo.current)].orEmpty()
+
+    // ---- v1.2.0 项目版本：运行成功后自动存一版，可回退（只存本机）----------------
+    internal val versionStore = com.autojs6.studio.runtime.ProjectVersionStore(platform)
+    var versionsMap by mutableStateOf<Map<String, List<com.autojs6.studio.runtime.ProjectVersion>>>(emptyMap())
+        internal set
+
+    /** 当前项目的版本快照（新→旧）。 */
+    val projectVersions: List<com.autojs6.studio.runtime.ProjectVersion>
+        get() = versionsMap[projectKey(repo.current)].orEmpty()
+
+    /** 最近一次运行成功的版本：「回退到上次成功版本」用的就是它。 */
+    val latestSuccessfulVersion: com.autojs6.studio.runtime.ProjectVersion?
+        get() = versionsMap.latestSuccess(projectKey(repo.current))
+
+    // ---- v1.2.0 模块库：把模块收起来，跨项目复用（只存本机）------------------------
+    internal val moduleLibraryStore = com.autojs6.studio.store.ModuleLibraryStore(platform)
+    var moduleLibrary by mutableStateOf<List<com.autojs6.studio.store.SavedModule>>(emptyList())
+        internal set
+
+    /** 当前项目的断点（积木 id）。 */
+    val breakpoints: Set<String> get() = runDebug.breakpointsOf(projectKey(repo.current))
 
     // ---- 连接灯（两路独立）--------------------------------------------------------
     /**
@@ -519,6 +587,11 @@ class StudioState(
     init {
         // 启动时恢复离线缓存的官方示例列表与源码，供官方示例弹窗与 AI 参考直接使用。
         runCatching { restoreOfficialSampleCache() }
+        // 运行历史与断点只在本机：坏文件按空处理，不阻断启动。
+        runCatching { runHistoryMap = runHistoryStore.load() }
+        runCatching { runDebug = runDebugPrefs.load() }
+        runCatching { versionsMap = versionStore.load() }
+        runCatching { moduleLibrary = moduleLibraryStore.load() }
     }
 
     /**
@@ -688,8 +761,28 @@ class StudioState(
     /** 跟随系统 → 浅色 → 暗色 循环切换。 */
     fun cycleThemeMode() = changeThemeMode(themeMode.next())
 
-    /** 顶栏真机状态点击入口：直达连接页，不改模式、不改工作区状态。 */
+    internal var afterConnect by mutableStateOf<AfterConnect?>(null)
+
+    internal fun connectThen(target: AfterConnect) {
+        openDeviceConnection()
+        afterConnect = target
+    }
+
+    internal fun resumeAfterConnect() {
+        val target = afterConnect ?: return
+        afterConnect = null
+        if (pane != Pane.DEVICE || deviceTab != "connect" || mobileSheet != MobileSheet.DEVICE ||
+            overlay != Overlay.NONE || LibraryUi.open || showGuide || showTemplatePicker) return
+        when (target) {
+            AfterConnect.STEPS -> openStepBuilder()
+            AfterConnect.SAMPLES -> openTemplates()
+            AfterConnect.CANVAS -> mobileSheet = MobileSheet.CANVAS
+        }
+    }
+
     fun openDeviceConnection() {
+        afterConnect = null
+        stepFullscreen = false
         pane = Pane.DEVICE
         deviceTab = "connect"
         mobileSheet = MobileSheet.DEVICE
@@ -710,9 +803,7 @@ class StudioState(
         if (deviceInfo != null || deviceStatusLevel == "ok") {
             openStepBuilder()
         } else {
-            pane = Pane.DEVICE
-            deviceTab = "connect"
-            mobileSheet = MobileSheet.DEVICE
+            connectThen(AfterConnect.STEPS)
             stepFullscreen = false
         }
     }
@@ -802,15 +893,13 @@ class StudioState(
         val marked = CodeGen.code(repo.current, markers = true)
         var lines = 0
         var bytes = 0
-        codeMarkers = marked.split('\n').map { line ->
-            val m = MARKER_LINE_RE.find(line)
-            if (m != null) CodeLine("", m.groupValues[1], true) else {
+        codeMarkers = mappedCodeLines(repo.current, marked).onEach { line ->
+            if (!line.isEmptyMarker) {
                 if (lines > 0) bytes += 1
                 lines++
-                bytes += line.encodeToByteArray().size
-                CodeLine(line, null, false)
+                bytes += line.text.encodeToByteArray().size
             }
-        }
+        }.toList()
         cleanCodeInfo = "$lines 行 · $bytes B"
     }
 
@@ -878,18 +967,23 @@ class StudioState(
     // ---- editor intents ------------------------------------------------------
     fun addBlock(type: String) {
         val def = com.autojs6.studio.catalog.Catalog.byType(type) ?: return
-        repo.addBlock(type)
+        val block = repo.addBlock(type)
+        palettePreferences.used(type)
+        canvasNavigation.locate(repo, block.id)
         commit()
         toast("已添加：${com.autojs6.studio.catalog.Catalog.cleanName(def)}")
     }
 
     /** Drag from the palette onto the canvas. Shared by both panels so they see one gesture. */
     val paletteDrag = com.autojs6.studio.ui.canvas.PaletteDragState()
+    internal val canvasNavigation = com.autojs6.studio.ui.canvas.CanvasNavigation()
+    internal val palettePreferences = com.autojs6.studio.ui.palette.PalettePreferences(platform)
 
     /** Inserts a block where it was dropped (one undo step, selected afterwards). */
     fun dropBlock(type: String, target: com.autojs6.studio.ui.canvas.DropTarget) {
         val def = com.autojs6.studio.catalog.Catalog.byType(type) ?: return
         repo.addBlock(type, parentId = target.parentId, slot = target.slot, index = target.index)
+        palettePreferences.used(type)
         commit()
         toast("已放入：${com.autojs6.studio.catalog.Catalog.cleanName(def)}")
     }
@@ -937,5 +1031,3 @@ class StudioState(
     val recorderController: RecorderController get() = recorder
     val platformRef: Platform get() = platform
 }
-
-private val MARKER_LINE_RE = Regex("""^[ \t]*//@([A-Za-z0-9_]+)$""")

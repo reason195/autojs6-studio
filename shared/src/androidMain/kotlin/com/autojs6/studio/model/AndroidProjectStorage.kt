@@ -19,6 +19,7 @@ class AndroidProjectStorage(private val context: Context) : ProjectStorage {
     private fun slotFile(slot: String) = java.io.File(libDir, slot.filter { it.isLetterOrDigit() || it == '_' || it == '-' } + ".json")
     override fun librarySlots(): List<String> =
         libDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.map { it.name.removeSuffix(".json") }.orEmpty()
+    override fun libraryModifiedAt(slot: String): Long = slotFile(slot).lastModified()
     override fun libraryRead(slot: String): String? = AtomicFiles.readOrNull(slotFile(slot))
     override fun libraryWrite(slot: String, json: String) { libDir.mkdirs(); AtomicFiles.write(slotFile(slot), json) }
     override fun libraryDelete(slot: String) { slotFile(slot).delete() }

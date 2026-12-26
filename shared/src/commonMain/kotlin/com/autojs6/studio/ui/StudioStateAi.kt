@@ -155,6 +155,18 @@ import kotlinx.coroutines.withContext
     }
 
     fun StudioState.newProject() {
+        if (startNewProject(Samples.emptyProject())) toast("已新建空项目（原项目已存入项目库）")
+    }
+
+    internal fun StudioState.startPractice() {
+        val practice = Samples.practiceProject()
+        if (!startNewProject(practice)) return
+        mobileSheet = MobileSheet.CANVAS
+        canvasNavigation.locate(repo, practice.root.children.getValue("body").first().id)
+        toast("先改第一块的提示文字，连接手机后点「运行」")
+    }
+
+    private fun StudioState.startNewProject(project: com.autojs6.studio.model.Project): Boolean {
         flushSave()
         // 撤销栈只在内存里：不先入库的话，新空项目会把 project.json 覆盖掉，
         // 关掉应用就再也找不回原项目。
@@ -168,13 +180,13 @@ import kotlinx.coroutines.withContext
                 if (repo.saveBlockedReason != null) "当前项目处于只读保护，请先恢复或导出再新建"
                 else "原项目存入项目库失败，已取消新建，避免覆盖当前工程"
             )
-            return
+            return false
         }
         cancelProjectScopedWork()
         repo.snapshot("新建项目")
-        repo.setProjectDirect(Samples.emptyProject())
+        repo.setProjectDirect(project)
         refreshAll()
-        toast("已新建空项目（原项目已存入项目库）")
+        return true
     }
 
     fun StudioState.refreshAll() {

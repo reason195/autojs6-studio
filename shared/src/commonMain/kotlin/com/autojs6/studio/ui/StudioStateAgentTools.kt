@@ -118,7 +118,6 @@ internal fun StudioState.cancelAgentToolsJobs() {
 }
 
 private val AGENT_ARGS_JSON = Json { ignoreUnknownKeys = true; isLenient = true }
-private val MARKER_PREFIX_RE = Regex("^//@(.+)$")
 
 private fun StudioState.isBridgeConnected(): Boolean = deviceInfo != null || deviceStatusLevel == "ok"
 
@@ -228,18 +227,8 @@ internal fun StudioState.executeRegisteredScript(script: RegisteredAgentScript, 
 internal fun lineNumberOfBlockInGeneratedCode(project: com.autojs6.studio.model.Project, blockId: String?): Int {
     if (blockId.isNullOrBlank()) return 1
     val marked = CodeGen.code(project, markers = true)
-    var codeLine = 0
-    var activeId: String? = null
-    for (line in marked.lineSequence()) {
-        val m = MARKER_PREFIX_RE.matchEntire(line)
-        if (m != null) {
-            activeId = m.groupValues[1]
-            continue
-        }
-        codeLine++
-        if (activeId == blockId) return codeLine.coerceAtLeast(1)
-    }
-    return 1
+    val index = mappedCodeLines(project, marked).filterNot { it.isEmptyMarker }.indexOfFirst { it.blockId == blockId }
+    return (index + 1).coerceAtLeast(1)
 }
 
 /** 在手机端 AutoJs6 编辑器中直接打开当前脚本并跳转到选中积木对应行（`editor_open`）。 */

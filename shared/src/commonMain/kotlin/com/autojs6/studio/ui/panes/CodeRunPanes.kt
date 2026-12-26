@@ -1,6 +1,7 @@
 package com.autojs6.studio.ui.panes
 
 import com.autojs6.studio.ui.*
+import com.autojs6.studio.ui.canvas.locateOnCanvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,16 +76,9 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
             val root = TreeOps.find(project.root.children["body"].orEmpty(), selected)
                 ?: project.modules.firstNotNullOfOrNull { TreeOps.find(it.children["body"].orEmpty(), selected) }
             val ids = root?.let { TreeOps.subtreeIds(it) } ?: setOf(selected)
-            val set = mutableSetOf<Int>()
-            var inside = false
-            lines.forEachIndexed { i, line ->
-                if (line.isEmptyMarker) {
-                    inside = line.blockId in ids
-                } else if (inside) {
-                    set += i
-                }
+            lines.indices.filterTo(mutableSetOf()) { i ->
+                !lines[i].isEmptyMarker && lines[i].blockId in ids
             }
-            set
         }
     }
 
@@ -153,7 +147,7 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
                             .width((widest * 7.8f + 68).dp.coerceAtLeast(420.dp))
                             // C2：点代码行反选产生它的积木（代码 → 画布）
                             .then(
-                                line.blockId?.let { id -> Modifier.clickable { state.repo.select(id) } } ?: Modifier
+                                line.blockId?.let { id -> Modifier.clickable { state.locateOnCanvas(id) } } ?: Modifier
                             )
                             .background(if (isHl) P.codeHl else Color.Transparent)
                             .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
@@ -242,52 +236,34 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Badge(state.runStatus, badgeKindOf(state.runStatusLevel))
-                if (state.running) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Badge(state.runStatus, badgeKindOf(state.runStatusLevel))
                     Text(
-                        "正在真机执行并同步日志…",
-                        fontSize = 11.sp,
-                        color = P.textDim,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else if (deviceReady) {
-                    val devLabel = state.deviceInfo?.let { info ->
-                        listOf(info.manufacturer, info.model).filter { it.isNotBlank() }.joinToString(" ")
-                    }.orEmpty().ifBlank { "真机已就绪" }
-                    Text(
-                        devLabel,
-                        fontSize = 11.sp,
-                        color = P.ok,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Text(
-                        "未连接真机",
-                        fontSize = 11.sp,
-                        color = P.warn,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        when {
+                            state.running -> "正在真机执行并同步日志…"
+                            deviceReady -> state.deviceInfo?.label ?: "真机已就绪"
+                            else -> "未连接真机"
+                        },
+                        fontSize = 11.sp, color = P.textDim,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                if (!deviceReady) {
-                    Text(
-                        "去连接真机 →",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = P.warn,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { state.openDeviceConnection() }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
+                if (deviceReady && state.breakpoints.isNotEmpty()) {
+                    SmallButton("运行到断点") { state.runUntilBreakpoint() }
                 }
-                // 运行 / 停止就放在运行页：点完日志就在下面，不用再去顶栏（顶栏已取消）。
                 RunStopButton(state)
             }
+        }
+
+        // 失败现场 / 断点停下 / 执行进度 / 运行历史：都只在有内容时出现，不占空位。
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            RunFailureCard(state)
+            BreakpointStopCard(state)
+            RunProgressCard(state)
+            RunHistoryCard(state)
         }
 
         if (!deviceReady) {
@@ -420,7 +396,7 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier) {
             logs = visibleLogs,
             modifier = Modifier.weight(1f),
             locate = { msg -> state.locateBlockForLog(msg) },
-            onLocate = { id -> state.repo.select(id) },
+            onLocate = { id -> state.locateOnCanvas(id) },
             emptyHintText = when {
                 logFilter == RunLogFilter.PROBLEMS && activeLogs.isNotEmpty() ->
                     "当前没有错误或警告日志，运行一切正常。"

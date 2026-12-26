@@ -18,10 +18,12 @@ import com.autojs6.studio.runtime.Aj6KitRuntime
  */
 object CodeGen {
 
-    fun code(project: Project, markers: Boolean = false, includeKit: Boolean = true): String {
+    fun code(project: Project, markers: Boolean = false, includeKit: Boolean = true, trace: Boolean = false): String {
         val kitEnabled = usesKit(project)
-        val ctx = GenContext(project, markers, usesKit = kitEnabled)
+        val ctx = GenContext(project, markers, usesKit = kitEnabled, trace = trace)
         val parts = mutableListOf(header(project))
+        // 进度上报函数必须只有一份：跟着积木逐个插入调用，但函数体放在脚本顶部。
+        if (trace) parts += com.autojs6.studio.runtime.RunTrace.HELPER
         if (includeKit && kitEnabled) {
             parts += Aj6KitRuntime.SOURCE
         }
@@ -65,6 +67,9 @@ object CodeGen {
             var text = generateBlock(b, project, ctx)
             if (text.isEmpty()) return@mapNotNull null
             text = if (b.type == "rawJs") verbatim(text, seenVars) else degradeDuplicateLets(text, seenVars)
+            // 进度上报排在标记行之后、积木代码之前：标记行在预览里会被剔除，
+            // 真机脚本（markers=false）里只剩上报语句 + 代码，与带标记版本的行号一一对应。
+            if (ctx.trace) text = com.autojs6.studio.runtime.RunTrace.callLine(Js.idSafe(b.id)) + "\n" + text
             if (ctx.markers) "//@${Js.idSafe(b.id)}\n$text" else text
         }.joinToString("\n")
     }

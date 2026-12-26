@@ -85,6 +85,7 @@ import kotlinx.serialization.json.contentOrNull
                 autojs6Conn = "ok"
                 repo.saveDevice(targetUrl, info.label)
                 recomputeDiag()
+                resumeAfterConnect()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e // M1: cancellation must propagate, or Stop/close never takes effect
             } catch (e: Exception) {

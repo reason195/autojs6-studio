@@ -14,6 +14,22 @@ object LibraryUi {
 
 private val StudioState.library get() = ProjectLibrary(repo.storageForLibrary, repo)
 
+internal suspend fun StudioState.recentProjects(): List<LibraryEntry> =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { library.recent() }
+
+internal fun StudioState.openRecentProject(slot: String) {
+    if (!flushSave()) return
+    val err = library.switchTo(slot)
+    if (err != null) {
+        toast(err)
+        return
+    }
+    cancelProjectScopedWork()
+    refreshAll()
+    mobileSheet = MobileSheet.CANVAS
+    toast("已打开「${repo.current.name}」")
+}
+
 fun StudioState.openProjectLibrary() { LibraryUi.entries = library.list(); LibraryUi.open = true }
 fun StudioState.closeProjectLibrary() { LibraryUi.open = false }
 
@@ -31,6 +47,9 @@ private fun StudioState.afterLibraryOp(err: String?, ok: String, projectChanged:
  * aiWorkflowPlan，用户一点「写入画布」就落到了别的项目上；拾取器按 blockId 回填，也会写错项目。
  */
 internal fun StudioState.cancelProjectScopedWork() {
+    afterConnect = null
+    stepFullscreen = false
+    canvasNavigation.reset()
     if (aiAgentRunning || aiAgentJob != null) stopAiDeviceAgent()
     cancelAgentToolsJobs()
     aiWorkflowJob?.cancel()

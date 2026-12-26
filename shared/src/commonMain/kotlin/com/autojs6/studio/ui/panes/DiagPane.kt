@@ -3,6 +3,7 @@
 package com.autojs6.studio.ui.panes
 
 import com.autojs6.studio.ui.*
+import com.autojs6.studio.ui.canvas.locateOnCanvas
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -166,12 +167,7 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
                     DiagIssueCard(
                         issue = issue,
                         onLocate = { blockId ->
-                            state.repo.scopeOfBlock(blockId)?.let { targetScope ->
-                                if (state.repo.currentScope != targetScope) state.repo.setScope(targetScope)
-                            }
-                            state.repo.select(blockId)
-                            state.mobileSheet = com.autojs6.studio.ui.MobileSheet.CANVAS
-                            state.toast("已跳到对应积木，改完可切回「工作台 → 诊断」复查")
+                            if (!state.locateOnCanvas(blockId)) state.toast("对应积木已变更，请重新诊断")
                         },
                         onQuickFix = { state.applyDiagQuickFix(issue) }
                     )

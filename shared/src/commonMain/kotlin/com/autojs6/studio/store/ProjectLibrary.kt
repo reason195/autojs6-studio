@@ -45,13 +45,24 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
         return slot
     }
 
-    fun list(): List<LibraryEntry> {
+    private fun slots(): List<String> {
         val currentSlot = slotOf(repo.current)
         return runCatching { storage.librarySlots() }.getOrDefault(emptyList())
-            .filter { it != currentSlot }.mapNotNull { slot ->
-            val p = storage.libraryRead(slot)?.let { LenientProject.read(it)?.first } ?: return@mapNotNull null
-            LibraryEntry(slot, p.name, countBlocks(p), p.deviceScriptPath)
-        }.sortedBy { it.name }
+            .filter { it != currentSlot }
+    }
+
+    private fun entry(slot: String): LibraryEntry? = runCatching {
+        val p = storage.libraryRead(slot)?.let { LenientProject.read(it)?.first } ?: return null
+        LibraryEntry(slot, p.name, countBlocks(p), p.deviceScriptPath)
+    }.getOrNull()
+
+    fun list(): List<LibraryEntry> = slots().mapNotNull(::entry).sortedBy { it.name }
+
+    /** 按最近写入项目库的时间排序，只解码首页需要的几个工程。 */
+    fun recent(limit: Int = 3): List<LibraryEntry> {
+        return slots().map { it to runCatching { storage.libraryModifiedAt(it) }.getOrDefault(0L) }
+            .sortedByDescending { it.second }.asSequence()
+            .mapNotNull { entry(it.first) }.take(limit.coerceAtLeast(0)).toList()
     }
 
     private fun countBlocks(p: Project): Int {
@@ -80,6 +91,7 @@ class ProjectLibrary(private val storage: ProjectStorage, private val repo: Proj
         // 先确认目标项目已安全写到 project.json，再删库里的源槽位。
         // 反过来（先删后存）一旦磁盘满/权限失败，目标项目就永久丢了。
         return if (repo.save()) {
+            repo.setScope(com.autojs6.studio.model.Scope.Root)
             storage.libraryDelete(slot)
             null
         } else {

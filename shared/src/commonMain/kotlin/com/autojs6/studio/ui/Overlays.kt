@@ -79,7 +79,7 @@ import com.autojs6.studio.ui.panes.TinyToggle
 /** Shared modal frame: full-screen scrim + a wide elevated card with a clean header slot. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OverlayFrame(
+internal fun OverlayFrame(
     title: String,
     subtitle: String,
     onClose: () -> Unit,
@@ -97,6 +97,8 @@ private fun OverlayFrame(
                 .widthIn(max = 1100.dp)
                 .fillMaxWidth(0.94f)
                 .fillMaxHeight(0.90f)
+                // 手机上系统手势条会盖住浮层最后一行字，底部多留一点。
+                .padding(bottom = 16.dp)
                 .clickable(interactionSource = cardInteraction, indication = null, onClick = { }),
             shape = RoundedCornerShape(14.dp),
             color = Palette.card,
@@ -169,15 +171,19 @@ fun PickerOverlay(state: StudioState) {
     val s = state.pickerState
     val target = s.target
     val targetLabel = remember(target, state.repo.current) {
-        val block = target?.blockId?.let { state.repo.blockById(it) }
-        val name = block?.let { b ->
-            com.autojs6.studio.catalog.Catalog.byType(b.type)?.let { com.autojs6.studio.catalog.Catalog.cleanName(it) }
-        } ?: target?.blockId ?: ""
-        when (target?.kind) {
-            PickKind.COORD -> "拾取坐标：$name"
-            PickKind.SWIPE -> "拾取滑动起止点：$name"
-            PickKind.SELECTOR -> "拾取控件：$name"
-            null -> ""
+        if (target != null && target.blockId.isEmpty()) {
+            "画面直接生成"
+        } else {
+            val block = target?.blockId?.let { state.repo.blockById(it) }
+            val name = block?.let { b ->
+                com.autojs6.studio.catalog.Catalog.byType(b.type)?.let { com.autojs6.studio.catalog.Catalog.cleanName(it) }
+            } ?: target?.blockId ?: ""
+            when (target?.kind) {
+                PickKind.COORD -> "拾取坐标：$name"
+                PickKind.SWIPE -> "拾取滑动起止点：$name"
+                PickKind.SELECTOR -> "拾取控件：$name"
+                null -> ""
+            }
         }
     }
 
@@ -608,6 +614,9 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
 private fun PickerDetail(state: StudioState) {
     val s = state.pickerState
     val target = s.target
+
+    // v1.2.0「画面直接生成」：没有目标积木，选中的控件直接变成一块新积木
+    if (target != null && target.blockId.isEmpty()) { PickerNewBlockDetail(state); return }
 
     if (target?.kind == PickKind.SWIPE) {
         val (a, b) = s.swipePoints

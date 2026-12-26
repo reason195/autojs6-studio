@@ -48,7 +48,10 @@ import androidx.compose.ui.unit.sp
 import com.autojs6.studio.catalog.BlockDef
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.catalog.Category
-import com.autojs6.studio.catalog.Friendly
+import com.autojs6.studio.catalog.BlockSearch
+import com.autojs6.studio.ui.components.SectionTabs
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.canvas.DropTarget
 import com.autojs6.studio.ui.canvas.PaletteDragState
@@ -90,7 +93,9 @@ private fun Modifier.paletteDraggable(
 }
 
 @Composable
-fun PalettePanel(
+internal fun PalettePanel(
+    preferences: PalettePreferences,
+    onToggleFavorite: (String) -> Unit,
     onAdd: (String) -> Unit,
     modifier: Modifier = Modifier,
     drag: PaletteDragState? = null,
@@ -106,11 +111,20 @@ fun PalettePanel(
     // 默认展开首个分类，避免初见时只看到折叠标题
     val collapsed = remember { mutableStateOf(Catalog.CATS.drop(1).map { it.id }.toSet()) }
 
+    var tab by remember { mutableStateOf("popular") }
+    val shortcuts = when (tab) {
+        "favorites" -> preferences.favorites
+        "recent" -> preferences.recent
+        else -> null
+    }
+    val browsing = query.isBlank()
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(tab, query) { list.scrollToItem(0) }
     val grouped = remember(query) {
         val q = query.trim().lowercase()
         Catalog.CATS.map { cat ->
             val defs = Catalog.byCat(cat.id).filter { d ->
-                q.isEmpty() || (d.name + " " + d.type).lowercase().contains(q)
+                q.isEmpty() || BlockSearch.matches(d, q)
             }
             cat to defs
         }.filter { it.second.isNotEmpty() }
@@ -123,13 +137,18 @@ fun PalettePanel(
             SearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = if (longPressDrag) "搜索积木…" else "搜索积木（Ctrl+K）",
+                placeholder = if (longPressDrag) "搜积木，如「等一下」" else "搜索积木（Ctrl+K）",
                 modifier = Modifier.fillMaxWidth(),
                 focusRequester = searchFocus
             )
         }
-        if (query.isEmpty() && popular.isNotEmpty()) {
-            PopularRow(popular, onAdd, drag, longPressDrag, onDrop)
+        if (browsing) {
+            SectionTabs(
+                tabs = listOf("popular" to "常用", "favorites" to "收藏", "recent" to "最近"),
+                selected = tab, onSelect = { tab = it },
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+            if (shortcuts == null) PopularRow(popular, onAdd, drag, longPressDrag, onDrop)
         }
         if (grouped.isEmpty()) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -150,11 +169,24 @@ fun PalettePanel(
             }
         }
         LazyColumn(
-            Modifier.weight(1f),
+            Modifier.weight(1f), state = list,
             contentPadding = PaddingValues(vertical = 4.dp)
         ) {
-            grouped.forEach { (cat, defs) ->
-                val isCollapsed = query.isEmpty() && cat.id in collapsed.value
+            if (browsing && shortcuts != null) {
+                if (shortcuts.isEmpty()) item {
+                    EmptyHint(
+                        if (tab == "recent") "添加过的积木会显示在这里，最多保留 12 种。"
+                        else "点积木右侧的星标，就能在这里快速找到它。",
+                        Modifier.padding(12.dp)
+                    )
+                }
+                items(count = shortcuts.size, key = { "shortcut-${shortcuts[it]}" }) { idx ->
+                    val def = Catalog.byType(shortcuts[idx]) ?: return@items
+                    PaletteItem(def, Catalog.colorOf(def.cat), drag, longPressDrag, onDrop,
+                        def.type in preferences.favorites, onToggleFavorite) { onAdd(def.type) }
+                }
+            } else grouped.forEach { (cat, defs) ->
+                val isCollapsed = browsing && cat.id in collapsed.value
                 item(key = "h-${cat.id}") {
                     CategoryHeader(
                         category = cat,
@@ -167,7 +199,9 @@ fun PalettePanel(
                 }
                 if (!isCollapsed) {
                     items(count = defs.size, key = { i -> "i-${cat.id}-${defs[i].type}" }) { idx ->
-                        PaletteItem(defs[idx], cat.color, drag, longPressDrag, onDrop) { onAdd(defs[idx].type) }
+                        val def = defs[idx]
+                        PaletteItem(def, cat.color, drag, longPressDrag, onDrop,
+                            def.type in preferences.favorites, onToggleFavorite) { onAdd(def.type) }
                     }
                 }
             }
@@ -190,13 +224,6 @@ private fun PopularRow(
     onDrop: (String, DropTarget) -> Unit
 ) {
     Column(Modifier.padding(bottom = 8.dp)) {
-        Text(
-            "常用积木",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = P.textDim,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-        )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -275,6 +302,8 @@ private fun PaletteItem(
     drag: PaletteDragState?,
     longPress: Boolean,
     onDrop: (String, DropTarget) -> Unit,
+    favorite: Boolean,
+    onToggleFavorite: (String) -> Unit,
     onClick: () -> Unit
 ) {
     val c = Color(color)
@@ -285,7 +314,7 @@ private fun PaletteItem(
             .clip(RoundedCornerShape(8.dp))
             .paletteDraggable(def.type, drag, longPress, onDrop)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(start = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -306,6 +335,14 @@ private fun PaletteItem(
             if (def.slots.isNotEmpty()) {
                 Text("容器积木", fontSize = 10.5.sp, color = c.copy(alpha = 0.9f))
             }
+        }
+        Box(
+            Modifier.size(44.dp).semantics {
+                contentDescription = (if (favorite) "取消收藏" else "收藏") + Catalog.cleanName(def)
+            }.clickable { onToggleFavorite(def.type) },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(if (favorite) "★" else "☆", color = if (favorite) P.accent else P.textDim, fontSize = 18.sp)
         }
     }
 }

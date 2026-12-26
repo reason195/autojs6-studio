@@ -100,22 +100,22 @@ fun GuideOverlay(state: StudioState) {
             tryLabel = "开始（1/5）"
         ),
         GuideStep(
-            title = "先挑一个官方示例",
+            title = "先试试三块积木",
             body = listOf(
-                "连上 AutoJs6 手机后，可直接读取官方示例脚本并导入为积木；读取过一次后离线也能浏览。",
-                "挑一个最接近你想法的，不用从空白开始。"
+                "练习项目会显示一句提示，等待 1 秒，然后输出一条日志。点第一块积木就能改提示文字。",
+                "可以离线编辑。新建练习前，当前项目会先存入项目库。"
             ),
-            tryLabel = "浏览官方示例",
+            tryLabel = "新建练习项目",
             tryAction = {
                 state.dismissGuide()
-                state.openTemplates()
+                state.startPractice()
             }
         ),
         GuideStep(
-            title = "连上真机后点「运行」页的「▶ 运行」",
+            title = "连上手机，运行你的脚本",
             body = listOf(
-                "在「真机 → 连接」连上 AutoJs6 后，点「运行」页右上角的「▶ 运行」即可直接下发到真机执行。",
-                "运行页会实时显示手机控制台日志，发现报错还能一键发给 AI 诊断修复。"
+                "在「真机 → 连接」连上 AutoJs6 后，点「运行」页右上角的「运行」。手机上也能直接点画布底部的「运行」。",
+                "观察手机上弹出的提示，在运行日志里查看最后一块积木输出的文字。"
             ),
             tryLabel = "我知道了"
         ),
@@ -123,7 +123,7 @@ fun GuideOverlay(state: StudioState) {
             title = "想改成自己的？改文字就行",
             body = listOf(
                 "点画布上任意一张积木卡片，里面的文字都能直接改。",
-                "比如把「立即领取」改成你屏幕上实际看到的按钮文字即可。",
+                "在积木库里搜「等一下」或「找按钮」，点右侧星标可以收藏。",
                 "不确定按钮叫什么？点旁边的 ⌖ 图标，连着手机时能直接从屏幕上点选。"
             ),
             tryLabel = "我知道了"
@@ -132,8 +132,8 @@ fun GuideOverlay(state: StudioState) {
             title = "遇到问题怎么办？",
             body = listOf(
                 "「诊断」会提前用大白话提示哪里可能出错（比如「这个按钮可能找不到」）。",
-                "运行没通过时，看底部日志最后一行，那里写明了停在哪一步。",
-                "也可以回到「帮助」页，或者换个模板、每次少改一点再试。"
+                "点运行日志中的「定位」回到相关积木，折叠的上层分支也会展开。",
+                "选中积木点「跳过」可以暂时禁用它，再点「启用」即可恢复。"
             ),
             tryLabel = "开始使用"
         )
@@ -355,7 +355,7 @@ fun TemplateOverlay(state: StudioState) {
                                     EmptyHint("请先连接 AutoJs6 手机，再读取官方内置示例脚本（autojs6://samples/）；读取过一次后即可离线浏览。")
                                     SmallButton("去连接 AutoJs6", primary = true) {
                                         state.closeTemplates()
-                                        state.openDeviceConnection()
+                                        state.connectThen(AfterConnect.SAMPLES)
                                     }
                                 }
                             }
@@ -550,11 +550,12 @@ private fun OfficialSampleDetailPane(state: StudioState, connected: Boolean) {
 }
 
 /**
- * 快速开始首页：清爽直观的三条入口，去掉花哨厚重视觉。
+ * 快速开始按设备连接和缓存状态提供当前可用的入口。
  */
 @Composable
 fun QuickStart(state: StudioState) {
     val connected = state.deviceStatusLevel == "ok" || state.deviceInfo != null
+    val cached = state.agentTools.deviceSamples.isNotEmpty()
     val deviceLabel = state.deviceInfo?.label?.substringBefore('(')?.trim()
         ?: state.deviceStatusText.removePrefix("真机：")
 
@@ -577,7 +578,7 @@ fun QuickStart(state: StudioState) {
                 Badge("AutoJs6 Studio · 可视化自动化", BadgeKind.RUN)
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "像搭积木一样，做出你的自动化脚本",
+                    "像搭积木一样写自动化脚本",
                     fontSize = heroSize,
                     fontWeight = FontWeight.Bold,
                     color = Palette.text,
@@ -586,69 +587,74 @@ fun QuickStart(state: StudioState) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "导入官方示例、真机分步引导、或自由拼接，选一种方式立即开始。",
+                    if (connected && !compact) "选择手机上的控件，一步步生成可以重复运行的脚本。"
+                    else if (connected) "选择手机上的控件，一步步生成脚本"
+                    else "先连接手机录入操作，也可以离线练习编辑积木。",
                     fontSize = subSize,
                     color = Palette.textDim,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
                 Spacer(Modifier.height(14.dp))
 
-                if (connected) {
-                    Badge("真机已连接 · $deviceLabel", BadgeKind.OK)
-                } else {
-                    Text(
-                        "请先连接手机端 AutoJs6，即可拾取真实控件并一键下发运行",
-                        fontSize = 12.sp,
-                        color = Palette.textDim
-                    )
-                }
-
-                Spacer(Modifier.height(if (compact) 20.dp else 28.dp))
-
+                if (connected) Badge("真机已连接 · $deviceLabel", BadgeKind.OK)
+                Spacer(Modifier.height(10.dp))
                 Column(
-                    Modifier.fillMaxWidth().widthIn(max = 620.dp),
+                    Modifier.widthIn(max = 620.dp).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    QuickStartCard(
-                        icon = Icons.AutoMirrored.Filled.List,
-                        title = "从官方示例开始",
-                        tag = "最快上手",
-                        hint = "从已连接的 AutoJs6 手机读取官方示例（支持离线缓存），一键转为积木并可按需微调。",
-                        actionLabel = "浏览官方示例",
-                        // 唯一主焦点：已连真机时推荐分步搭建，否则推荐模板
-                        primary = !connected,
-                        accent = Palette.accent,
-                        cardPad = cardPad,
-                        onClick = { state.openFromQuickStart { state.openTemplates() } }
-                    )
+                    RecentProjects(state)
                     QuickStartCard(
                         icon = Icons.Filled.Build,
-                        title = "真机分步引导",
-                        tag = if (connected) "已连接 · 可开始" else "需连 AutoJs6",
-                        hint = if (connected)
-                            "读取真机当前界面，点击要操作的按钮，逐步记录并生成脚本。"
-                        else
-                            "连接 AutoJs6 后自动采集屏幕控件，一步步带你搭出可运行脚本。",
-                        actionLabel = if (connected) "开始分步搭建" else "去连接真机",
-                        primary = connected,
-                        accent = Palette.info,
-                        cardPad = cardPad,
+                        title = if (connected) "真机分步搭建" else "连接手机",
+                        tag = if (connected) "已就绪" else "真机运行",
+                        hint = if (connected) "选一个目标应用，点选页面上的按钮，记录操作并生成积木。"
+                            else "打开手机上的 AutoJs6 和 MCP 服务，导入连接配置。连接成功后自动进入分步搭建。",
+                        actionLabel = if (connected) "开始分步搭建" else "去连接 AutoJs6",
+                        primary = true, accent = Palette.accent, cardPad = cardPad,
                         onClick = { state.openFromQuickStart { state.openDeviceGuide() } }
                     )
-                    QuickStartCard(
-                        icon = Icons.Filled.Edit,
-                        title = "自由拼接画布",
-                        tag = "灵活定制",
-                        hint = "直接进入空画布，自由组合点击、等待、滑动和模块流程。",
-                        actionLabel = "进入工作台",
-                        primary = false,
-                        accent = Palette.textDim,
-                        cardPad = cardPad,
-                        onClick = { state.openFromQuickStart { } }
-                    )
+                    if (connected || cached) {
+                        QuickStartCard(
+                            icon = Icons.AutoMirrored.Filled.List,
+                            title = "浏览官方示例",
+                            tag = if (connected) "可导入" else "离线缓存",
+                            hint = if (connected) "浏览手机内置示例，预览源码并导入为可编辑的积木。"
+                                else "可浏览已缓存的示例。已保存源码的示例还能离线导入。",
+                            actionLabel = "选择示例", primary = false, accent = Palette.info, cardPad = cardPad,
+                            onClick = { state.openFromQuickStart { state.openTemplates() } }
+                        )
+                    }
+                    if (!connected && !cached) {
+                        QuickStartCard(
+                            icon = Icons.Filled.Edit, title = "我的第一个脚本", tag = "可离线编辑",
+                            hint = "用提示、等待和日志三块积木练习。当前项目会先存入项目库，连接手机后可试跑。",
+                            actionLabel = "新建练习项目", primary = false, accent = Palette.info, cardPad = cardPad,
+                            onClick = { state.openFromQuickStart { state.startPractice() } }
+                        )
+                    }
+                    Row(
+                        Modifier.widthIn(max = 360.dp).fillMaxWidth().padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            SmallButton("打开画布") {
+                                state.openFromQuickStart {
+                                    state.stepFullscreen = false
+                                    state.mobileSheet = MobileSheet.CANVAS
+                                }
+                            }
+                        }
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            SmallButton("项目库") { state.openFromQuickStart { state.openProjectLibrary() } }
+                        }
+                        if (connected || cached) {
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                SmallButton("新建练习") { state.openFromQuickStart { state.startPractice() } }
+                            }
+                        }
+                    }
                 }
-
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(8.dp))
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -678,6 +684,45 @@ fun QuickStart(state: StudioState) {
                 Spacer(Modifier.height(20.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun RecentProjects(state: StudioState) {
+    val current = state.repo.current
+    var entries by remember { mutableStateOf(emptyList<com.autojs6.studio.store.LibraryEntry>()) }
+    // 每次回到快速开始首页都重新读取：从画布/项目库返回时 createdAt 不会变，但库槽位可能已更新。
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        entries = state.recentProjects()
+    }
+    val hasCurrent = current.root.children["body"].orEmpty().isNotEmpty() || current.modules.isNotEmpty()
+    if (!hasCurrent && entries.isEmpty()) return
+    Surface(color = Palette.card, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Palette.border)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+            Text("最近项目", fontSize = 12.sp, color = Palette.textDim, modifier = Modifier.padding(vertical = 4.dp))
+            if (hasCurrent) {
+                ProjectShortcut(current.name, "继续编辑") {
+                    state.openFromQuickStart { state.mobileSheet = MobileSheet.CANVAS }
+                }
+            }
+            entries.forEach { entry ->
+                ProjectShortcut(entry.name, "${entry.blockCount} 块 · 打开") {
+                    state.openFromQuickStart { state.openRecentProject(entry.slot) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProjectShortcut(name: String, action: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 44.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(name, color = Palette.text, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
+        Text(action, color = Palette.accent, fontSize = 12.sp)
     }
 }
 
