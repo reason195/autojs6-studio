@@ -109,7 +109,7 @@ fun HelpPane(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SmallButton("5 步图文教程") { onGuide() }
-                SmallButton("打开模板库") { onTemplates() }
+                SmallButton("浏览官方示例") { onTemplates() }
             }
         }
 

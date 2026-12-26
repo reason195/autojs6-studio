@@ -13,8 +13,13 @@ import com.autojs6.studio.bridge.parseScriptRunOutcome
 import com.autojs6.studio.bridge.scriptCatalog
 import com.autojs6.studio.bridge.scriptRegisteredRun
 import com.autojs6.studio.catalog.CodeGen
+import com.autojs6.studio.importer.ImportResult
+import com.autojs6.studio.importer.OfficialSampleCacheCodec
+import com.autojs6.studio.importer.OfficialSampleCategory
+import com.autojs6.studio.importer.OfficialSamplesSupport
 import com.autojs6.studio.importer.ScriptImporter
 import com.autojs6.studio.model.AgentExportMeta
+import com.autojs6.studio.platform.nowMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +50,28 @@ class AgentToolsState {
         internal set
     var deviceSamplesStatus by mutableStateOf("")
         internal set
+    /** 官方示例是否来自离线缓存（未连接手机时也能浏览/导入）。 */
+    var deviceSamplesFromCache by mutableStateOf(false)
+        internal set
+    var deviceSamplesSavedAt by mutableStateOf(0L)
+        internal set
+    /** uri → 官方示例源码缓存，供详情预览、离线导入与 AI 参考使用。 */
+    var sampleSources by mutableStateOf<Map<String, String>>(emptyMap())
+        internal set
+    var sampleCategory by mutableStateOf(OfficialSampleCategory.ALL)
+        internal set
+    var selectedSample by mutableStateOf<McpResourceItem?>(null)
+        internal set
+    var selectedSampleSource by mutableStateOf("")
+        internal set
+    var selectedSamplePreview by mutableStateOf<ImportResult?>(null)
+        internal set
+    var sampleDetailLoading by mutableStateOf(false)
+        internal set
+    var sampleDetailStatus by mutableStateOf("")
+        internal set
+    var sampleRunningUri by mutableStateOf<String?>(null)
+        internal set
 
     var mcpPrompts by mutableStateOf<List<McpPromptItem>>(emptyList())
         internal set
@@ -57,6 +84,7 @@ class AgentToolsState {
 
     internal var catalogJob: Job? = null
     internal var samplesJob: Job? = null
+    internal var sampleDetailJob: Job? = null
     internal var promptsJob: Job? = null
 }
 
@@ -236,11 +264,67 @@ fun StudioState.updateProjectAgentMeta(
     }
 }
 
-/** 从手机端拉取官方示例目录（`autojs6://samples/`）。 */
+private const val OFFICIAL_SAMPLE_CACHE_FILE = "official_samples_cache.json"
+
+/** 从本地应用私有目录恢复上次缓存的官方示例（列表 + 源码），实现离线浏览/导入。 */
+internal fun StudioState.restoreOfficialSampleCache() {
+    if (agentTools.deviceSamples.isNotEmpty()) return
+    val cache = runCatching {
+        OfficialSampleCacheCodec.decode(platform.readTextFile(OFFICIAL_SAMPLE_CACHE_FILE))
+    }.getOrNull() ?: return
+    if (cache.samples.isEmpty()) return
+    agentTools.deviceSamples = cache.samples
+    agentTools.sampleSources = cache.sources
+    agentTools.deviceSamplesFromCache = true
+    agentTools.deviceSamplesSavedAt = cache.savedAt
+    agentTools.deviceSamplesStatus = buildString {
+        append("已加载离线缓存的 ${cache.samples.size} 个官方示例")
+        if (cache.sources.isNotEmpty()) append("（${cache.sources.size} 份源码可直接导入）")
+        append("；连接手机后可刷新")
+    }
+}
+
+private fun StudioState.persistOfficialSampleCache() {
+    val at = agentTools
+    if (at.deviceSamples.isEmpty()) return
+    val payload = runCatching {
+        OfficialSampleCacheCodec.encode(
+            samples = at.deviceSamples,
+            sources = at.sampleSources,
+            savedAt = nowMillis(),
+            deviceLabel = deviceInfo?.label.orEmpty()
+        )
+    }.getOrNull() ?: return
+    runCatching { platform.writeTextFile(OFFICIAL_SAMPLE_CACHE_FILE, payload) }
+}
+
+fun StudioState.selectOfficialSampleCategory(category: OfficialSampleCategory) {
+    agentTools.sampleCategory = category
+}
+
+fun StudioState.closeOfficialSampleDetail() {
+    agentTools.sampleDetailJob?.cancel()
+    agentTools.sampleDetailJob = null
+    agentTools.selectedSample = null
+    agentTools.selectedSampleSource = ""
+    agentTools.selectedSamplePreview = null
+    agentTools.sampleDetailLoading = false
+    agentTools.sampleDetailStatus = ""
+}
+
+private fun sampleTitle(item: McpResourceItem): String =
+    item.name.ifBlank { item.uri.substringAfterLast('/') }.removeSuffix(".js")
+
+/** 从手机端拉取官方示例目录（`autojs6://samples/`）；失败时保留已缓存的示例。 */
 fun StudioState.loadDeviceSamples() {
+    restoreOfficialSampleCache()
     applyBridgeConfig()
     if (!isBridgeConnected()) {
-        agentTools.deviceSamplesStatus = "请先连接 AutoJs6 手机"
+        agentTools.deviceSamplesStatus = if (agentTools.deviceSamples.isNotEmpty()) {
+            "未连接 AutoJs6 手机，当前显示离线缓存的 ${agentTools.deviceSamples.size} 个官方示例"
+        } else {
+            "请先连接 AutoJs6 手机"
+        }
         return
     }
     agentTools.samplesJob?.cancel()
@@ -252,55 +336,148 @@ fun StudioState.loadDeviceSamples() {
             val all = withContext(Dispatchers.Default) { bridge.listResources() }
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             val samples = all.filter { it.uri.startsWith("autojs6://samples/") && !it.uri.contains("{") }
-            agentTools.deviceSamples = samples
-            agentTools.deviceSamplesStatus = if (samples.isEmpty()) {
-                "真机未暴露 autojs6://samples/ 示例资源（请确认 MCP 服务器版本 ≥ 1.4）"
-            } else {
-                "✓ 已加载 ${samples.size} 个真机官方示例，点击即可导入画布"
+            if (samples.isEmpty()) {
+                agentTools.deviceSamplesStatus = if (agentTools.deviceSamples.isNotEmpty()) {
+                    "真机未暴露 autojs6://samples/ 示例资源，继续使用离线缓存的 ${agentTools.deviceSamples.size} 个示例"
+                } else {
+                    "真机未暴露 autojs6://samples/ 示例资源（请确认 MCP 服务器版本 ≥ 1.4）"
+                }
+                return@launch
             }
+            val allowedUris = samples.map { it.uri }.toSet()
+            agentTools.sampleSources = agentTools.sampleSources.filterKeys { it in allowedUris }
+            agentTools.deviceSamples = samples
+            agentTools.deviceSamplesFromCache = false
+            agentTools.deviceSamplesSavedAt = nowMillis()
+            persistOfficialSampleCache()
+            agentTools.deviceSamplesStatus = "✓ 已加载 ${samples.size} 个真机官方示例（已缓存，离线可用）"
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
-            agentTools.deviceSamplesStatus = "读取失败：${e.message ?: e::class.simpleName}"
+            val msg = e.message ?: e::class.simpleName ?: "未知错误"
+            agentTools.deviceSamplesStatus = if (agentTools.deviceSamples.isNotEmpty()) {
+                "读取失败：$msg（已显示离线缓存的 ${agentTools.deviceSamples.size} 个示例）"
+            } else {
+                "读取失败：$msg"
+            }
         } finally {
             if (normUrl(bridgeUrl) == targetNorm) agentTools.deviceSamplesLoading = false
         }
     }
 }
 
-/** 读取真机官方示例并通过 Rhino AST 导入到画布。 */
-fun StudioState.importDeviceSample(item: McpResourceItem) {
+/** 打开官方示例详情：优先用缓存源码做导入预览，未缓存时从真机读取并缓存。 */
+fun StudioState.openOfficialSampleDetail(item: McpResourceItem) {
+    agentTools.sampleDetailJob?.cancel()
+    agentTools.selectedSample = item
+    agentTools.selectedSampleSource = ""
+    agentTools.selectedSamplePreview = null
+    agentTools.sampleDetailStatus = ""
+    val cached = agentTools.sampleSources[item.uri]
+    if (!cached.isNullOrBlank()) {
+        val title = sampleTitle(item)
+        agentTools.selectedSampleSource = cached
+        agentTools.selectedSamplePreview = ScriptImporter.import(cached, title)
+        agentTools.sampleDetailStatus = "已使用缓存源码（${cached.length} 字符）"
+        return
+    }
     applyBridgeConfig()
     if (!isBridgeConnected()) {
-        toast("请先连接 AutoJs6 手机")
+        agentTools.sampleDetailStatus = "当前未连接手机，且该示例源码尚未缓存，无法预览"
+        return
+    }
+    val targetNorm = normUrl(bridgeUrl)
+    agentTools.sampleDetailLoading = true
+    agentTools.sampleDetailStatus = "正在读取示例源码…"
+    agentTools.sampleDetailJob = scope.launch {
+        try {
+            val text = withContext(Dispatchers.Default) { bridge.readResource(item.uri) }
+            if (normUrl(bridgeUrl) != targetNorm) return@launch
+            if (agentTools.selectedSample?.uri != item.uri) return@launch
+            if (text.isBlank()) {
+                agentTools.sampleDetailStatus = "示例内容为空：${item.uri}"
+                return@launch
+            }
+            val title = sampleTitle(item)
+            val res = withContext(Dispatchers.Default) { ScriptImporter.import(text, title) }
+            if (normUrl(bridgeUrl) != targetNorm) return@launch
+            if (agentTools.selectedSample?.uri != item.uri) return@launch
+            agentTools.selectedSampleSource = text
+            agentTools.selectedSamplePreview = res
+            agentTools.sampleSources = agentTools.sampleSources + (item.uri to text)
+            persistOfficialSampleCache()
+            agentTools.sampleDetailStatus = "✓ 已读取 ${text.length} 字符（已缓存供离线使用）"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (normUrl(bridgeUrl) != targetNorm) return@launch
+            if (agentTools.selectedSample?.uri == item.uri) {
+                agentTools.sampleDetailStatus = "读取失败：${e.message ?: e::class.simpleName}"
+            }
+        } finally {
+            if (normUrl(bridgeUrl) == targetNorm) agentTools.sampleDetailLoading = false
+        }
+    }
+}
+
+/** 读取真机官方示例并通过 Rhino AST 导入到画布；runAfterImport=true 时导入后立即在真机运行。 */
+fun StudioState.importDeviceSample(item: McpResourceItem, runAfterImport: Boolean = false) {
+    applyBridgeConfig()
+    val cached = agentTools.sampleSources[item.uri]
+    if (cached.isNullOrBlank() && !isBridgeConnected()) {
+        val msg = "请先连接 AutoJs6 手机，或先在线读取一次该示例以缓存源码"
+        agentTools.deviceSamplesStatus = msg
+        toast(msg)
         return
     }
     agentTools.samplesJob?.cancel()
     val targetNorm = normUrl(bridgeUrl)
     agentTools.deviceSamplesLoading = true
-    agentTools.deviceSamplesStatus = "正在导入示例 ${item.name.ifBlank { item.uri }}…"
+    agentTools.sampleRunningUri = if (runAfterImport) item.uri else null
+    agentTools.deviceSamplesStatus = if (runAfterImport) {
+        "正在导入并运行示例 ${item.name.ifBlank { item.uri }}…"
+    } else {
+        "正在导入示例 ${item.name.ifBlank { item.uri }}…"
+    }
     agentTools.samplesJob = scope.launch {
         try {
-            val text = withContext(Dispatchers.Default) { bridge.readResource(item.uri) }
-            if (normUrl(bridgeUrl) != targetNorm) return@launch
+            val text = cached?.takeIf { it.isNotBlank() } ?: withContext(Dispatchers.Default) {
+                bridge.readResource(item.uri)
+            }
+            if (cached.isNullOrBlank() && normUrl(bridgeUrl) != targetNorm) return@launch
             if (text.isBlank()) {
                 agentTools.deviceSamplesStatus = "示例内容为空：${item.uri}"
                 return@launch
             }
-            val title = item.name.ifBlank { item.uri.substringAfterLast('/') }.removeSuffix(".js")
+            if (cached.isNullOrBlank()) {
+                agentTools.sampleSources = agentTools.sampleSources + (item.uri to text)
+                persistOfficialSampleCache()
+            }
+            val title = sampleTitle(item)
             val res = withContext(Dispatchers.Default) { ScriptImporter.import(text, title) }
-            if (normUrl(bridgeUrl) != targetNorm) return@launch
+            if (cached.isNullOrBlank() && normUrl(bridgeUrl) != targetNorm) return@launch
             repo.setProjectDirect(res.project)
-            agentTools.deviceSamplesStatus = "✓ 已导入「$title」（${res.mappedCount} 个积木 / ${res.moduleCount} 个模块）"
+            agentTools.deviceSamplesStatus = "✓ 已导入「$title」（${res.mappedCount} 个积木 / ${res.moduleCount} 个模块 / ${res.rawCount} 段保留 JS）"
             toast("已从真机导入示例「$title」")
+            if (runAfterImport) {
+                if (isBridgeConnected()) {
+                    closeOfficialSampleDetail()
+                    runOnDevice()
+                } else {
+                    agentTools.deviceSamplesStatus = "✓ 已导入「$title」，但当前未连接手机，无法运行"
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (normUrl(bridgeUrl) != targetNorm) return@launch
+            if (cached.isNullOrBlank() && normUrl(bridgeUrl) != targetNorm) return@launch
             agentTools.deviceSamplesStatus = "导入失败：${e.message ?: e::class.simpleName}"
         } finally {
-            if (normUrl(bridgeUrl) == targetNorm) agentTools.deviceSamplesLoading = false
+            if (normUrl(bridgeUrl) == targetNorm) {
+                agentTools.deviceSamplesLoading = false
+                agentTools.sampleRunningUri = null
+            }
         }
     }
 }

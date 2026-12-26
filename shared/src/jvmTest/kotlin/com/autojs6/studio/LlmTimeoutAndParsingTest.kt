@@ -273,6 +273,13 @@ class LlmTimeoutAndParsingTest {
     }
 
     @Test
+    fun jsonExtractionSkipsLeadingEmptyObjectAndPicksPayload() {
+        val raw = "示例格式：{}。正式返回：{\"action\":\"click_node\",\"nodeRef\":\"#n12\",\"thought\":\"点击领豆\"}\n如需修改请返回 {}"
+        val json = LlmClient.extractJsonObjectText(raw)
+        assertTrue(json.contains("\"nodeRef\":\"#n12\""), "应跳过前置空对象并选中含 action 的 JSON：$json")
+    }
+
+    @Test
     fun jsonExtractionStopsAtFirstBalancedObject() {
         // 模型在 JSON 后补一句带花括号的说明，不能把说明截进 JSON。
         val raw = "说明：先执行下面计划。\n{\"steps\":[{\"text\":\"包含 } 和 { 的字符串\"}]}\n如需修改请返回 {}"

@@ -20,3 +20,6 @@ data class LocalTimeParts(
 )
 
 expect fun nowLocal(): LocalTimeParts
+
+/** Thread-safe monotonically increasing sequence for collision-free IDs. */
+expect fun nextUniqueSeq(): Long

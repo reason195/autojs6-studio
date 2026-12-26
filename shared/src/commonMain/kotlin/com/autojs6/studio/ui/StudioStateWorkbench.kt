@@ -1544,9 +1544,11 @@ import kotlinx.serialization.json.put
     fun StudioState.deleteSavedDevice(url: String) {
         if (url.isBlank()) return
         repo.removeDevice(url)
-        // 被删设备的令牌也要一并抹掉：否则重新添加同地址时旧令牌会“自动回来”，
-        // 也会继续留在令牌文件里。
-        bridge.setAuthFor(url, "")
+        // 被删设备的令牌也要一并抹掉；若 ProxyPin 仍引用同一 URL，则保留共用认证表中的令牌。
+        val sharedWithProxyPin = repo.current.bridge.proxyPinDevices.any { normUrl(it.url) == normUrl(url) }
+        if (!sharedWithProxyPin) {
+            bridge.setAuthFor(url, "")
+        }
         if (normUrl(url) == normUrl(bridgeUrl)) {
             val next = repo.current.bridge.devices.firstOrNull()?.url
             bridgeUrl = next?.takeIf { it.isNotBlank() } ?: com.autojs6.studio.config.AppConfig.defaultUrl

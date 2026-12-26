@@ -2,6 +2,7 @@ package com.autojs6.studio.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import com.autojs6.studio.platform.nextUniqueSeq
 import com.autojs6.studio.platform.nowMillis
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -175,10 +176,10 @@ data class Project(
  * parity fixture normalises, without any shared mutable state.
  */
 object Ids {
-    fun next(): String = "b_" + nowMillis().toString(36) + "_" + Random.nextInt(1, 1_000_000_000)
+    fun next(): String = "b_" + nowMillis().toString(36) + "_" + nextUniqueSeq()
 
     fun nextWith(prefix: String): String =
-        prefix + "_" + nowMillis().toString(36) + "_" + Random.nextInt(1, 1_000_000_000)
+        prefix + "_" + nowMillis().toString(36) + "_" + nextUniqueSeq()
 
     fun randomHex(len: Int = 8): String =
         (1..len).map { "0123456789abcdef"[Random.nextInt(16)] }.joinToString("")

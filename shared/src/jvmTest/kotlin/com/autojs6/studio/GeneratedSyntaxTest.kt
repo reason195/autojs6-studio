@@ -68,7 +68,12 @@ class GeneratedSyntaxTest {
 
     @Test
     fun `module function bodies parse`() {
-        val base = Templates.byId("generalSignWithGuard")!!.build()
+        val base = Samples.emptyProject("ModuleParseTest").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                newBlock("launchAndWait", mapOf("pkg" to ParamValue.Text("com.example.app"))),
+                newBlock("dismissPopups")
+            ))))
+        }
         val extra = StudioModule(
             id = "m2",
             name = "带参数模块",

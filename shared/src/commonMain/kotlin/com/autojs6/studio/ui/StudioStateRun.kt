@@ -11,6 +11,7 @@ import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.platform.nowMillis
 import com.autojs6.studio.runtime.RunResult
 import com.autojs6.studio.runtime.after
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -153,7 +154,10 @@ import kotlinx.coroutines.launch
                 suspend fun pullTail() {
                     val page = runSuspendCatching { bridge.consoleTailPage(lines = 120, sinceId = sinceId) }.getOrNull() ?: return
                     if (page.entries.isNotEmpty()) emitEntries(page.entries)
-                    page.nextSinceId?.let { if (sinceId == null || it > sinceId!!) sinceId = it }
+                    page.nextSinceId?.let { next ->
+                        val cur = sinceId
+                        if (cur == null || next > cur) sinceId = next
+                    }
                 }
 
                 val poller = launch {
@@ -166,7 +170,7 @@ import kotlinx.coroutines.launch
                 val outcome = try {
                     bridge.runScriptStructured(script, name)
                 } finally {
-                    poller.cancel()
+                    poller.cancelAndJoin()
                 }
                 activeExecutionId = outcome.executionId
                 pullTail()

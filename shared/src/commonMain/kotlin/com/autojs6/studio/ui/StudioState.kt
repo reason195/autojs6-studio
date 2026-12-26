@@ -505,6 +505,11 @@ class StudioState(
 
     internal var disposed = false
 
+    init {
+        // 启动时恢复离线缓存的官方示例列表与源码，供官方示例弹窗与 AI 参考直接使用。
+        runCatching { restoreOfficialSampleCache() }
+    }
+
     /**
      * Releases the coroutine scope and the HTTP client.
      *

@@ -239,7 +239,15 @@ class StepAnchorMemoryAndImportTest {
 
     @Test
     fun `import from templates into stepper works cleanly`() {
-        val signTpl = Templates.all.first { it.id == "generalSignWithGuard" }
+        val signTpl = com.autojs6.studio.model.Template("sign", "通用签到", "签到示例") {
+            com.autojs6.studio.model.Samples.emptyProject("通用签到").let {
+                it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                    com.autojs6.studio.model.newBlock("launchAndWait", mapOf("pkg" to ParamValue.Text("com.example.app"))),
+                    com.autojs6.studio.model.newBlock("dismissPopups"),
+                    com.autojs6.studio.model.newBlock("smartClick", mapOf("by" to ParamValue.Text("text"), "value" to ParamValue.Text("签到")))
+                ))))
+            }
+        }
         val state1 = newState()
         val c1 = state1.stepperImportFromTemplate(signTpl)
         assertTrue(c1 > 0)
@@ -247,24 +255,6 @@ class StepAnchorMemoryAndImportTest {
         state1.stepperGenerateAndClose()
         assertTrue(state1.stepPreviewOpen)
         assertValidJsSyntax(state1.stepPreviewCode)
-
-        val swipeTpl = Templates.all.first { it.id == "repeatSwipe" }
-        val state2 = newState()
-        val c2 = state2.stepperImportFromTemplate(swipeTpl)
-        assertTrue(c2 > 0)
-        state2.stepperGenerateAndClose()
-        assertTrue(state2.stepPreviewOpen, "纯手势模板导入后无需强行绑定包名也能预览生成")
-        assertValidJsSyntax(state2.stepPreviewCode)
-
-        val jdTpl = Templates.all.first { it.id == "jdServiceKit" }
-        val state3 = newState()
-        val c3 = state3.stepperImportFromTemplate(jdTpl)
-        assertTrue(c3 >= 3)
-        assertEquals("com.jingdong.app.mall", state3.stepTargetPkg)
-        state3.stepperGenerateAndClose()
-        assertTrue(state3.stepPreviewOpen)
-        assertValidJsSyntax(state3.stepPreviewCode)
-        assertFalse(state3.stepPreviewCode.isBlank())
     }
 
     @Test

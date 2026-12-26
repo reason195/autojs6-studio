@@ -40,6 +40,8 @@ data class AiWorkflowRequest(
     val projectModulesSummary: String = "",
     val diagnosticsSummary: String = "",
     val lastErrorLog: String = "",
+    /** 来自手机端官方示例（autojs6://samples/）的参考写法片段（不可信数据，仅作风格参考）。 */
+    val officialSampleRefs: String = "",
     val provider: LlmProviderId = LlmProviderId.AUTO,
     val timeoutMs: Long = 120_000L
 )

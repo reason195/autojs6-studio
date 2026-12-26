@@ -53,23 +53,29 @@ class Aj6KitIntegrationTest {
 
     @Test
     fun nonKitProjectDoesNotInjectAj6Kit() {
-        val hello = Templates.byId("hello")!!.build()
+        val hello = Samples.emptyProject("普通脚本").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                newBlock("toast", mapOf("text" to com.autojs6.studio.model.ParamValue.Text("hi")))
+            ))))
+        }
         val code = CodeGen.code(hello)
-        assertFalse(code.contains("var Kit = (function ()"), "普通模板不应注入 aj6_kit 运行时")
+        assertFalse(code.contains("var Kit = (function ()"), "普通工程不应注入 aj6_kit 运行时")
     }
 
     @Test
     fun kitTemplatesInjectRuntimeAndParseCleanly() {
-        // AutoJs6 6.8.1 升级：所有内置模板全面采用原生积木（不再内嵌 aj6_kit 运行时）
-        val tplIds = listOf("jdServiceKit", "jdJoyKit", "jdChannelKit")
-        for (id in tplIds) {
-            val tpl = Templates.byId(id)!!
-            val proj = tpl.build()
-            val code = CodeGen.code(proj)
-            assertFalse(code.contains("var Kit = (function ()"), "$id 应采用原生 6.8.1 积木，不注入 aj6_kit")
-            assertTrue(code.contains("launchAndWait(") && code.contains("smartClick("), "$id 应生成原生 launchAndWait 与 smartClick：$code")
-            JsSyntaxTestHelper.assertParses(code, "$id.js")
+        // AutoJs6 6.8.1 原生积木工程不再内嵌 aj6_kit 运行时
+        val nativeProj = Samples.emptyProject("原生 6.8.1").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                newBlock("launchAndWait", mapOf("pkg" to com.autojs6.studio.model.ParamValue.Text("com.example.app"))),
+                newBlock("dismissPopups"),
+                newBlock("smartClick", mapOf("by" to com.autojs6.studio.model.ParamValue.Text("text"), "value" to com.autojs6.studio.model.ParamValue.Text("签到")))
+            ))))
         }
+        val nativeCode = CodeGen.code(nativeProj)
+        assertFalse(nativeCode.contains("var Kit = (function ()"), "原生 6.8.1 积木不应注入 aj6_kit")
+        assertTrue(nativeCode.contains("launchAndWait(") && nativeCode.contains("smartClick("), "应生成原生 launchAndWait 与 smartClick：$nativeCode")
+        JsSyntaxTestHelper.assertParses(nativeCode, "native681.js")
 
         // 旧版兼容：显式包含 kitBoot / kitGuard / kitFinish 的遗留工程仍能正常注入 aj6_kit 并解析
         val legacyProj = Samples.emptyProject("旧版护栏").let {

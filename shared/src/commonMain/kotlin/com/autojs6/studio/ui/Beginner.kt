@@ -42,6 +42,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.autojs6.studio.importer.OfficialSampleCategory
+import com.autojs6.studio.importer.OfficialSamplesSupport
 import com.autojs6.studio.model.Template
 import com.autojs6.studio.model.Templates
 import androidx.compose.foundation.BorderStroke
@@ -96,10 +98,10 @@ fun GuideOverlay(state: StudioState) {
         GuideStep(
             title = "先挑一个现成模板",
             body = listOf(
-                "「模板库」里已经准备好了几个常用脚本，比如「打开 App 并点一个按钮」。",
+                "可从已连接的 AutoJs6 手机直接读取官方示例脚本并导入为积木。",
                 "挑一个最接近你想法的，不用从空白开始。"
             ),
-            tryLabel = "打开模板库",
+            tryLabel = "浏览官方示例",
             tryAction = {
                 state.dismissGuide()
                 state.openTemplates()
@@ -239,27 +241,38 @@ internal object TemplateFilter {
     }
 }
 
-/** Pick a ready-made script to load onto the canvas and run on a connected device. */
+/** 浏览、预览并导入 AutoJs6 官方示例（autojs6://samples/），支持离线缓存与分类搜索。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TemplateOverlay(state: StudioState) {
-    BackHandler(enabled = true) { state.closeTemplates() }
+    val at = state.agentTools
+    BackHandler(enabled = true) {
+        if (at.selectedSample != null) state.closeOfficialSampleDetail() else state.closeTemplates()
+    }
+    val connected = state.deviceInfo != null || state.deviceStatusLevel == "ok"
     var query by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(TemplateCategory.ALL) }
-    val filtered = remember(query, category) {
-        TemplateFilter.filter(Templates.all, query, category)
+    val filteredSamples = remember(at.deviceSamples, at.sampleSources, query, at.sampleCategory) {
+        OfficialSamplesSupport.filter(at.deviceSamples, at.sampleSources, query, at.sampleCategory)
+    }
+    androidx.compose.runtime.LaunchedEffect(connected) {
+        if (connected && at.deviceSamples.isEmpty() && !at.deviceSamplesLoading) {
+            state.loadDeviceSamples()
+        }
     }
     val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val selected = at.selectedSample
 
     Box(
-        Modifier.fillMaxSize().background(Palette.scrim).clickable { state.closeTemplates() },
+        Modifier.fillMaxSize().background(Palette.scrim).clickable {
+            if (selected != null) state.closeOfficialSampleDetail() else state.closeTemplates()
+        },
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(max = 720.dp)
+                .widthIn(max = 760.dp)
                 .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.88f)
+                .fillMaxHeight(0.90f)
                 .clickable(interactionSource = cardInteraction, indication = null, onClick = { }),
             shape = RoundedCornerShape(14.dp),
             color = Palette.card,
@@ -273,77 +286,246 @@ fun TemplateOverlay(state: StudioState) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("选一个现成的脚本", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                        Text("载入后连上真机 AutoJs6 即可运行；想改成自己的，改积木上的文字就行", fontSize = 11.5.sp, color = Palette.textDim)
+                        Text(
+                            if (selected != null) "官方示例详情" else "AutoJs6 官方示例",
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text
+                        )
+                        Text(
+                            if (at.deviceSamplesFromCache && at.deviceSamples.isNotEmpty()) {
+                                "当前显示离线缓存的 ${at.deviceSamples.size} 个官方示例，连接手机后可刷新"
+                            } else {
+                                "来自真机 AutoJs6 官方示例（autojs6://samples/），支持预览源码、统计映射并一键导入运行"
+                            },
+                            fontSize = 11.5.sp, color = Palette.textDim
+                        )
                     }
                     com.autojs6.studio.ui.components.ModalCloseButton(onClose = { state.closeTemplates() })
                 }
                 Divider()
 
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SearchField(query, { query = it }, "搜索模板名称或用途，如：微信、签到、滑动")
+                if (selected != null) {
+                    OfficialSampleDetailPane(state, connected)
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            SearchField(query, { query = it }, "搜索名称、路径、说明或已缓存源码")
+                        }
+                        SmallButton(
+                            if (at.deviceSamplesLoading) "读取中…" else "刷新示例",
+                            primary = true,
+                            enabled = connected && !at.deviceSamplesLoading
+                        ) { state.loadDeviceSamples() }
+                    }
                     FlowRow(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        TemplateCategory.entries.forEach { cat ->
-                            val selected = cat == category
-                            Text(
+                        OfficialSampleCategory.entries.forEach { cat ->
+                            SmallButton(
                                 cat.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) Palette.onAccent else Palette.textDim,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) Palette.accent else Palette.panelAlt)
-                                    .clickable { category = cat }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
+                                primary = at.sampleCategory == cat,
+                                enabled = !at.deviceSamplesLoading
+                            ) { state.selectOfficialSampleCategory(cat) }
                         }
                     }
-                }
-
-                LazyColumn(
-                    Modifier.weight(1f).padding(horizontal = 16.dp),
-                    contentPadding = PaddingValues(bottom = 10.dp)
-                ) {
-                    if (filtered.isEmpty()) {
-                        item {
-                            Column(
-                                Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                EmptyHint("没有找到匹配的模板，试试换个关键词或切换分类。")
-                                SmallButton("查看全部模板") {
-                                    query = ""
-                                    category = TemplateCategory.ALL
+                    LazyColumn(
+                        Modifier.weight(1f).padding(horizontal = 16.dp),
+                        contentPadding = PaddingValues(bottom = 10.dp)
+                    ) {
+                        if (at.deviceSamples.isEmpty() && !connected) {
+                            item {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    EmptyHint("请先连接 AutoJs6 手机，再读取官方内置示例脚本（autojs6://samples/）；读取过一次后即可离线浏览。")
+                                    SmallButton("去连接 AutoJs6", primary = true) {
+                                        state.closeTemplates()
+                                        state.openDeviceConnection()
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        // 用模板 id 当 key：搜索/切分类时列表内容整体变化，索引 key 会让 Compose
-                        // 整表重绑、并把滚动位置甩回顶部。
-                        items(count = filtered.size, key = { filtered[it].id }) { i ->
-                            val t = filtered[i]
-                            TemplateCard(
-                                template = t,
-                                onPick = { state.applyTemplate(t) },
-                                onEditInStepper = { state.stepperImportFromTemplate(t) }
-                            )
-                            Spacer(Modifier.height(8.dp))
+                        } else if (filteredSamples.isEmpty()) {
+                            item {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    EmptyHint(
+                                        at.deviceSamplesStatus.ifBlank {
+                                            if (query.isNotBlank() || at.sampleCategory != OfficialSampleCategory.ALL) {
+                                                "没有找到匹配的官方示例，试试换个关键词或分类。"
+                                            } else {
+                                                "点击右上角「刷新示例」从手机读取 AutoJs6 官方示例。"
+                                            }
+                                        }
+                                    )
+                                    if (query.isNotBlank() || at.sampleCategory != OfficialSampleCategory.ALL) {
+                                        SmallButton("清空筛选") {
+                                            query = ""
+                                            state.selectOfficialSampleCategory(OfficialSampleCategory.ALL)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            items(count = filteredSamples.size, key = { filteredSamples[it].uri }) { i ->
+                                val sample = filteredSamples[i]
+                                val label = sample.name.ifBlank { sample.uri.removePrefix("autojs6://samples/") }
+                                val src = at.sampleSources[sample.uri].orEmpty()
+                                val cat = OfficialSamplesSupport.classify(sample, src)
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Palette.panelAlt),
+                                    border = BorderStroke(1.dp, Palette.borderSoft)
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                                                Text(cat.label, fontSize = 10.sp, color = Palette.accent)
+                                                if (src.isNotBlank()) {
+                                                    Text("已缓存", fontSize = 10.sp, color = Palette.ok)
+                                                }
+                                            }
+                                            if (sample.description.isNotBlank()) {
+                                                Text(
+                                                    sample.description,
+                                                    fontSize = 10.5.sp,
+                                                    color = Palette.textDim,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(sample.uri.removePrefix("autojs6://samples/"), fontSize = 10.sp, color = Palette.textDim)
+                                        }
+                                        SmallButton("详情", enabled = !at.deviceSamplesLoading) {
+                                            state.openOfficialSampleDetail(sample)
+                                        }
+                                        SmallButton("导入画布", primary = true, enabled = !at.deviceSamplesLoading) {
+                                            state.importDeviceSample(sample)
+                                            state.closeTemplates()
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
                         }
                     }
                 }
 
                 Divider()
                 Text(
-                    "载入模板后，连上真机 AutoJs6 并按实际页面微调按钮文字即可运行。",
-                    fontSize = 10.5.sp, color = Palette.textDim,
+                    at.deviceSamplesStatus.ifBlank { "示例来自 AutoJs6 官方（6.8.1 为官方最终版），通过 Rhino AST 转为积木并缓存到本机。" },
+                    fontSize = 10.5.sp,
+                    color = if (at.deviceSamplesStatus.startsWith("✓")) Palette.ok else Palette.textDim,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OfficialSampleDetailPane(state: StudioState, connected: Boolean) {
+    val at = state.agentTools
+    val sample = at.selectedSample ?: return
+    val source = at.selectedSampleSource
+    val preview = at.selectedSamplePreview
+    val category = OfficialSamplesSupport.classify(sample, source)
+    val numberedSource = remember(source) {
+        if (source.isBlank()) "" else source.lines().mapIndexed { i, line ->
+            (i + 1).toString().padStart(4) + "  " + line
+        }.joinToString("\n")
+    }
+    val running = at.sampleRunningUri == sample.uri
+
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    sample.name.ifBlank { sample.uri.removePrefix("autojs6://samples/") },
+                    fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text
+                )
+                Text("${sample.uri} · ${category.label}", fontSize = 10.5.sp, color = Palette.textDim)
+            }
+            SmallButton("返回列表") { state.closeOfficialSampleDetail() }
+        }
+        if (sample.description.isNotBlank()) {
+            Text(sample.description, fontSize = 11.5.sp, color = Palette.textDim)
+        }
+        if (preview != null) {
+            Text(
+                "导入预览：${preview.mappedCount} 个积木 · ${preview.rawCount} 段保留 JS · ${preview.moduleCount} 个模块",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (preview.mappedCount > 0) Palette.ok else Palette.warn
+            )
+            if (preview.notes.isNotEmpty()) {
+                Text(
+                    "说明：" + preview.notes.take(4).joinToString("；"),
+                    fontSize = 10.5.sp,
+                    color = Palette.textDim
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallButton("复制代码", enabled = source.isNotBlank()) {
+                state.platformRef.copyToClipboard(source)
+                state.toast("已复制官方示例源码")
+            }
+            SmallButton("导入画布", primary = true, enabled = source.isNotBlank() && !at.deviceSamplesLoading) {
+                state.importDeviceSample(sample)
+                state.closeTemplates()
+            }
+            SmallButton(
+                if (running) "正在运行…" else "导入并运行",
+                enabled = source.isNotBlank() && connected && !at.deviceSamplesLoading && at.sampleRunningUri == null
+            ) {
+                state.importDeviceSample(sample, runAfterImport = true)
+            }
+        }
+        if (at.sampleDetailStatus.isNotBlank()) {
+            Text(
+                at.sampleDetailStatus,
+                fontSize = 10.5.sp,
+                color = if (at.sampleDetailStatus.startsWith("✓")) Palette.ok else Palette.textDim
+            )
+        }
+        if (at.sampleDetailLoading) {
+            EmptyHint("正在读取示例源码并做导入预览…")
+        } else if (source.isBlank()) {
+            EmptyHint(at.sampleDetailStatus.ifBlank { "暂无源码预览，请先连接手机读取该示例。" })
+        } else {
+            androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
+                Text(
+                    numberedSource,
+                    fontSize = 10.5.sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    color = Palette.text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Palette.codeBg)
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp)
                 )
             }
         }
@@ -456,7 +638,7 @@ fun QuickStart(state: StudioState) {
                         title = "从现成模板开始",
                         tag = "最快上手",
                         hint = "内置多个现成护栏脚本骨架，载入后按真机页面微调文字即可运行。",
-                        actionLabel = "打开模板库",
+                        actionLabel = "浏览官方示例",
                         // 唯一主焦点：已连真机时推荐分步搭建，否则推荐模板
                         primary = !connected,
                         accent = Palette.accent,

@@ -48,8 +48,12 @@ import kotlinx.serialization.json.put
         if (url.isBlank()) return
         val wasCurrent = url == proxyPinUrl
         repo.removeProxyPinDevice(url)
-        runCatching { bridge.setAuthFor(url, "") }
-        persistTokens()
+        // 仅当 AutoJs6 设备列表未引用同一 URL 时才清理共用认证表，避免误删 AutoJs6 令牌
+        val sharedWithAutoJs = repo.current.bridge.devices.any { normUrl(it.url) == normUrl(url) }
+        if (!sharedWithAutoJs) {
+            runCatching { bridge.setAuthFor(url, "") }
+            persistTokens()
+        }
         persistBridgeConfig()
         if (wasCurrent) {
             val remaining = repo.current.bridge.proxyPinDevices

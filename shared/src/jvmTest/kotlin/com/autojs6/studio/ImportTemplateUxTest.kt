@@ -87,18 +87,19 @@ class ImportTemplateUxTest {
 
     @Test
     fun `new practical templates generate syntactically valid guarded scripts`() {
-        val newIds = listOf("generalSignWithGuard", "generalBrowseCountdown", "deepLinkActivityTask")
-        newIds.forEach { id ->
-            val tpl = Templates.byId(id)
-            assertNotNull(tpl, "缺少新增模板: $id")
-            val project = tpl.build()
-            val code = CodeGen.code(project, markers = false)
-            assertTrue(code.isNotBlank(), "$id 生成代码为空")
-            assertContains(code, "launchAndWait(", message = "$id 应包含原生 launchAndWait 启动")
-            assertContains(code, "dismissPopups(", message = "$id 应包含原生 dismissPopups 防弹窗")
-            assertContains(code, "smartClick(", message = "$id 应包含原生 smartClick")
-            JsSyntaxTestHelper.assertParses(code, "$id.js")
+        val project = com.autojs6.studio.model.Samples.emptyProject("GuardedNative").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                com.autojs6.studio.model.newBlock("launchAndWait", mapOf("pkg" to com.autojs6.studio.model.ParamValue.Text("com.example.app"))),
+                com.autojs6.studio.model.newBlock("dismissPopups"),
+                com.autojs6.studio.model.newBlock("smartClick", mapOf("by" to com.autojs6.studio.model.ParamValue.Text("text"), "value" to com.autojs6.studio.model.ParamValue.Text("签到")))
+            ))))
         }
+        val code = CodeGen.code(project, markers = false)
+        assertTrue(code.isNotBlank(), "生成代码为空")
+        assertContains(code, "launchAndWait(", message = "应包含原生 launchAndWait 启动")
+        assertContains(code, "dismissPopups(", message = "应包含原生 dismissPopups 防弹窗")
+        assertContains(code, "smartClick(", message = "应包含原生 smartClick")
+        JsSyntaxTestHelper.assertParses(code, "guarded.js")
     }
 
     @Test

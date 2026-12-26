@@ -112,6 +112,10 @@ fun StudioApp(state: StudioState) {
 @Composable
 private fun StudioAppContent(state: StudioState) {
     var mobilePaletteSheetOpen by remember { mutableStateOf(false) }
+    // 宽屏三栏宽度提升到此处：跨 900dp 断点切换不丢，且底栏连接灯可在右栏折叠时自动展开。
+    var leftW by remember { mutableStateOf(248f) }
+    var rightW by remember { mutableStateOf(412f) }
+    val ensureRightPane = { if (rightW <= 0f) rightW = 412f }
 
     // 兼容外部触发切换到 PALETTE（例如空画布引导卡「点下方的积木」）
     LaunchedEffect(state.mobileSheet) {
@@ -160,8 +164,6 @@ private fun StudioAppContent(state: StudioState) {
                         } else {
                             Column(Modifier.weight(1f).fillMaxWidth()) {
                                 // 可拖拽三栏：左 196~340dp、右 320~560dp；拖到下限以下即折叠（画布专注），再往外拖即展开。
-                                var leftW by remember { mutableStateOf(248f) }
-                                var rightW by remember { mutableStateOf(412f) }
                                 Row(Modifier.weight(1f).fillMaxWidth()) {
                                     if (leftW > 0f) PaletteColumn(state, Modifier.width(leftW.dp).fillMaxHeight(), wideLayout = true)
                                     ResizeHandle { d -> leftW = resizePanel(leftW, d, 196f, 340f) }
@@ -171,7 +173,7 @@ private fun StudioAppContent(state: StudioState) {
                                 }
                             }
                         }
-                        StudioBottomBar(state, wide = true)
+                        StudioBottomBar(state, wide = true, onEnsureRightPane = ensureRightPane)
                     }
                 } else {
                     // 手机/窄屏布局：底部导航栏单手切换；画布占满全屏，右下角悬浮「+ 积木」唤起底部抽屉。
@@ -550,7 +552,7 @@ private fun MoreMenu(state: StudioState, wide: Boolean = false) {
                 item {
                     Divider(Modifier.padding(vertical = 6.dp, horizontal = 16.dp))
                     MenuGroupTitle("模板与工程文件")
-                    MenuActionRow("模板库", "套用现成脚本快速上手", Icons.AutoMirrored.Filled.List) {
+                    MenuActionRow("官方示例", "从已连接手机读取 AutoJs6 示例", Icons.AutoMirrored.Filled.List) {
                         open = false; state.openTemplates()
                     }
                     MenuActionRow("项目库", "切换 / 新建 / 复制 / 删除本机项目", Icons.AutoMirrored.Filled.List) {
@@ -741,7 +743,11 @@ private fun MenuActionRow(title: String, subtitle: String, icon: ImageVector, on
  * - 宽屏：项目名（内联可改）+ 双连接灯 + 撤销/重做 + 保存 + 「⋯」。
  */
 @Composable
-private fun StudioBottomBar(state: StudioState, wide: Boolean) {
+private fun StudioBottomBar(
+    state: StudioState,
+    wide: Boolean,
+    onEnsureRightPane: () -> Unit = {}
+) {
     val issueErrors = state.issues.count { it.level == Level.ERROR }
     Column(Modifier.fillMaxWidth().background(Palette.panel)) {
         Divider()
@@ -767,7 +773,7 @@ private fun StudioBottomBar(state: StudioState, wide: Boolean) {
                 )
                 Spacer(Modifier.weight(1f))
                 UndoRedoActions(state)
-                ConnectionBadges(state)
+                ConnectionBadges(state, onEnsureRightPane = onEnsureRightPane)
                 QuietTextAction("保存") { state.saveNow() }
                 MoreMenu(state, wide = true)
             }
@@ -836,10 +842,14 @@ internal fun connDotColor(level: String): Color? = when (level) {
 
 /** 宽屏底栏的两个连接灯：点 AutoJs6 去设备连接页，点 ProxyPin 去抓包页。 */
 @Composable
-private fun ConnectionBadges(state: StudioState) {
-    ConnectionBadge("AutoJs6", state.autojs6Conn) { state.openDeviceConnection() }
+private fun ConnectionBadges(state: StudioState, onEnsureRightPane: () -> Unit = {}) {
+    ConnectionBadge("AutoJs6", state.autojs6Conn) {
+        onEnsureRightPane()
+        state.openDeviceConnection()
+    }
     Spacer(Modifier.width(2.dp))
     ConnectionBadge("ProxyPin", state.proxyPinConn) {
+        onEnsureRightPane()
         state.showPane(Pane.AI)
         state.aiPaneSubTab = "traffic"
     }

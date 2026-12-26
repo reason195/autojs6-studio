@@ -5,6 +5,7 @@ import com.autojs6.studio.ai.AiWorkflowBuilder
 import com.autojs6.studio.ai.AiWorkflowRequest
 import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.config.StudioAppIds
+import com.autojs6.studio.importer.OfficialSamplesSupport
 import com.autojs6.studio.security.Redaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -45,9 +46,10 @@ fun StudioState.requestAiWorkflowGenerate(
             var pkg = stepTargetPkg
             var appName = stepTargetApp
 
-            // 勾选了读取真机画面时，尝试实时抓取一次最新前台窗口与控件树（失败容错不阻断生成）
+            // 勾选了读取真机画面时，尝试实时抓取一次最新前台窗口与控件树（失败容错不阻断生成，并给出清晰状态）
+            var screenContextNote = ""
             if (aiIncludeScreenContext && bridgeUrl.isNotBlank()) {
-                runSuspendCatching {
+                val captureRes = runSuspendCatching {
                     applyBridgeConfig()
                     val win = withContext(Dispatchers.Default) { bridge.currentWindow(timeoutMs = 5_000) }
                     if (win.packageName.isNotBlank() && !StudioAppIds.isStudio(win.packageName)) {
@@ -62,6 +64,14 @@ fun StudioState.requestAiWorkflowGenerate(
                         nodes = freshBounds
                         stepAllBoundsNodes = freshBounds
                         stepLayoutNodes = parseLayoutNodes(dump)
+                    }
+                }
+                if (captureRes.isFailure) {
+                    val cause = captureRes.exceptionOrNull()?.let { safeErrorMessage(it) } ?: "连接失败"
+                    screenContextNote = if (nodes.isNotEmpty()) {
+                        "（实时抓屏失败：$cause，已回退使用缓存控件）"
+                    } else {
+                        "（实时抓屏失败：$cause，当前无屏幕控件上下文）"
                     }
                 }
             }
@@ -118,6 +128,13 @@ fun StudioState.requestAiWorkflowGenerate(
                 projectModulesSummary = AiWorkflowBuilder.summarizeProjectModules(repo.current),
                 diagnosticsSummary = AiWorkflowBuilder.summarizeDiagnostics(repo.current),
                 lastErrorLog = if (mode == AiGenMode.FIX_CURRENT) errLogs else "",
+                officialSampleRefs = runCatching {
+                    OfficialSamplesSupport.buildAiReferences(
+                        goal = prompt,
+                        samples = agentTools.deviceSamples,
+                        sources = agentTools.sampleSources
+                    )
+                }.getOrDefault(""),
                 provider = llmProvider
             )
 
@@ -126,11 +143,12 @@ fun StudioState.requestAiWorkflowGenerate(
                 pendingAiWorkflowRequest = req
                 pendingAiWorkflowPreview = buildString {
                     appendLine("模式：${mode.label} · 通道：${llmProvider.label}")
+                    if (screenContextNote.isNotBlank()) appendLine(screenContextNote)
                     appendLine("已自动脱敏载荷（共 ${preview.length} 字符，以下为预览）：")
                     append(preview.take(1200))
                     if (preview.length > 1200) append("\n…")
                 }
-                aiWorkflowStatus = "即将发送脱敏上下文至云端大模型，请核对下方预览并点「确认生成」"
+                aiWorkflowStatus = "即将发送脱敏上下文至云端大模型，请核对下方预览并点「确认生成」$screenContextNote"
                 return@launchAiWorkflow
             }
 

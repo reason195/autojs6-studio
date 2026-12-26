@@ -96,10 +96,11 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 Text("AI 零代码脚本生成", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Text("描述需求 → 生成/控机探索 → 审阅人话步骤 → 一键写入画布", fontSize = 11.sp, color = Palette.textDim)
             }
+            val currentPlan = state.aiWorkflowPlan
             when {
                 state.aiWorkflowBusy -> Badge("规划中", BadgeKind.RUN)
                 state.aiAgentRunning -> Badge("控机中", BadgeKind.RUN)
-                state.aiWorkflowPlan != null -> Badge("${state.aiWorkflowPlan!!.steps.size} 步", BadgeKind.OK)
+                currentPlan != null -> Badge("${currentPlan.steps.size} 步", BadgeKind.OK)
             }
         }
 

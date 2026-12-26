@@ -25,7 +25,12 @@ class CodeGenTest {
 
         val repo = ProjectRepo(MemoryProjectStorage())
         repo.load()
-        repo.setProjectDirect(Templates.byId("generalSignWithGuard")!!.build())
+        repo.setProjectDirect(Samples.emptyProject("MarkerTest").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                newBlock("toast", mapOf("text" to ParamValue.Text("hi"))),
+                newBlock("sleep", mapOf("ms" to ParamValue.Num(1000.0)))
+            ))))
+        })
         val marked = CodeGen.code(repo.current, markers = true)
         assertTrue(marked.lines().any { it.matches(Regex("""//@b_[a-z0-9_]+""")) })
     }
@@ -147,7 +152,12 @@ class StoreTest {
         val storage = MemoryProjectStorage()
         val repo = ProjectRepo(storage)
         repo.load()
-        repo.setProjectDirect(Templates.byId("generalSignWithGuard")!!.build())
+        repo.setProjectDirect(Samples.emptyProject("MarkerTest").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                newBlock("toast", mapOf("text" to ParamValue.Text("hi"))),
+                newBlock("sleep", mapOf("ms" to ParamValue.Num(1000.0)))
+            ))))
+        })
         repo.addModule("示例子流程")
         repo.addBlock("log")
         val before = repo.current

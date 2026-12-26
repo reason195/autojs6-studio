@@ -634,8 +634,8 @@ private fun StepImportMenuButton(state: StudioState, label: String = "导入 ▾
             DropdownMenuItem(
                 text = {
                     Column {
-                        Text("从模板库导入", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = P.text)
-                        Text("打开模板库，点「进分步编辑」导入", fontSize = 10.5.sp, color = P.textDim)
+                        Text("从官方示例导入", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = P.text)
+                        Text("从已连接手机读取 AutoJs6 官方示例", fontSize = 10.5.sp, color = P.textDim)
                     }
                 },
                 onClick = {

@@ -24,9 +24,9 @@ import com.autojs6.studio.ui.Palette as P
 import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.components.StudioCard
 import com.autojs6.studio.ui.fetchMcpPrompt
-import com.autojs6.studio.ui.importDeviceSample
 import com.autojs6.studio.ui.loadDeviceSamples
 import com.autojs6.studio.ui.loadMcpPrompts
+import com.autojs6.studio.ui.openOfficialSampleDetail
 
 /**
  * AutoJs6 MCP v1.4.0 扩展资源与提示词卡片（`autojs6://samples/` + `prompts/list`）。
@@ -40,18 +40,28 @@ internal fun HelpDeviceExtrasSection(state: StudioState) {
         HelpItem("直连真机读取官方内置示例并通过 Rhino AST 一键转为可视化积木：")
         Spacer(Modifier.height(4.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallButton("打开官方示例面板", primary = true) {
+                state.openTemplates()
+            }
             SmallButton(
-                if (at.deviceSamplesLoading) "读取中…" else "加载真机示例",
-                primary = true,
+                if (at.deviceSamplesLoading) "读取中…" else "刷新真机示例",
                 enabled = (state.deviceInfo != null || state.deviceStatusLevel == "ok") && !at.deviceSamplesLoading
             ) { state.loadDeviceSamples() }
         }
+        if (at.deviceSamplesFromCache && at.deviceSamples.isNotEmpty()) {
+            Text(
+                "已离线缓存 ${at.deviceSamples.size} 个示例（${at.sampleSources.size} 份源码），未连接手机也可预览和导入已缓存源码。",
+                fontSize = 10.5.sp,
+                color = P.textDim
+            )
+        }
         if (at.deviceSamples.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                at.deviceSamples.take(24).forEach { sample ->
+                at.deviceSamples.take(12).forEach { sample ->
                     val label = sample.name.ifBlank { sample.uri.removePrefix("autojs6://samples/") }
                     SmallButton(label, enabled = !at.deviceSamplesLoading) {
-                        state.importDeviceSample(sample)
+                        state.openTemplates()
+                        state.openOfficialSampleDetail(sample)
                     }
                 }
             }

@@ -47,6 +47,7 @@ import com.autojs6.studio.ui.updateProjectAgentMeta
 internal fun DeviceRegisteredScriptsSection(state: StudioState) {
     val at = state.agentTools
     var expanded by remember { mutableStateOf(false) }
+    var helpOpen by remember { mutableStateOf(false) }
     var argsDraft by remember { mutableStateOf("{}") }
     val curMeta = state.repo.current.agentMeta
 
@@ -56,7 +57,19 @@ internal fun DeviceRegisteredScriptsSection(state: StudioState) {
         expanded = expanded,
         onToggle = { expanded = !expanded }
     ) {
-        Text("当前工程 @agent 发布设置（自动在脚本首部输出标准 JSDoc 清单）：", fontSize = 11.sp, color = P.textDim)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                "当前工程 @agent 发布设置（自动在脚本首部输出标准 JSDoc 清单）：",
+                fontSize = 11.sp,
+                color = P.textDim,
+                modifier = Modifier.weight(1f)
+            )
+            SmallButton("使用说明", primary = false) { helpOpen = true }
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val enabled = curMeta?.enabled == true
             SmallButton(if (enabled) "✓ 已开启 @agent 头" else "开启 @agent 头", primary = enabled) {
@@ -153,6 +166,38 @@ internal fun DeviceRegisteredScriptsSection(state: StudioState) {
                     .padding(8.dp)
             )
         }
+    }
+
+    if (helpOpen) {
+        AlertDialog(
+            onDismissRequest = { helpOpen = false },
+            title = { Text("使用说明 · @agent 已登记脚本") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "在脚本开头加上 /** @agent ... */ 清单后，它就变成带说明书和风险分级的受控脚本，AI / MCP 客户端可按清单传参安全调用，比逐步看图猜坐标更稳更快。",
+                        fontSize = 11.5.sp,
+                        color = P.text
+                    )
+                    Text("使用步骤：", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = P.text)
+                    Text("1. 开启：点击「开启 @agent 头」，选择风险等级（只读 / 常规 / 敏感必确认）。", fontSize = 11.sp, color = P.textDim)
+                    Text("2. 填写：在 @description 中用一句话写清脚本用途（导出时会自动写入 JS 首部）。", fontSize = 11.sp, color = P.textDim)
+                    Text("3. 推送：通过设备脚本面板将当前脚本推送到手机 AutoJs6 工作区。", fontSize = 11.sp, color = P.textDim)
+                    Text("4. 调用：点击「拉取目录」发现手机端脚本，需要参数时填入 JSON，再点「运行」。", fontSize = 11.sp, color = P.textDim)
+                    Text(
+                        "提示：敏感(sensitive) 脚本运行前会强制弹窗确认；若提示未发现脚本，请先确认已推送带 @agent 头的 .js 文件。",
+                        fontSize = 11.sp,
+                        color = P.info
+                    )
+                }
+            },
+            confirmButton = {
+                SmallButton("知道了", primary = true) { helpOpen = false }
+            }
+        )
     }
 
     val pending = at.pendingConfirmScript

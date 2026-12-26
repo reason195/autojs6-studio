@@ -3,40 +3,15 @@ package com.autojs6.studio
 import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.catalog.Friendly
 import com.autojs6.studio.model.Templates
-import com.autojs6.studio.model.TreeOps
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class TemplateTest {
 
     @Test
-    fun `every template generates runnable code`() {
-        Templates.all.forEach { t ->
-            val project = t.build()
-            val code = CodeGen.code(project)
-            assertTrue(code.isNotBlank(), "${t.id} produced no code")
-            assertTrue(
-                TreeOps.count(project.root.children["body"].orEmpty()) > 0,
-                "${t.id} has no blocks"
-            )
-            JsSyntaxTestHelper.assertParses(code, "${t.id}.js")
-        }
-    }
-
-    @Test
-    fun `hello template opens wechat and toasts`() {
-        val code = CodeGen.code(Templates.byId("hello")!!.build())
-        assertContains(code, "com.tencent.mm")
-        assertContains(code, "toast(\"脚本开始啦\")")
-    }
-
-    @Test
-    fun `repeat template wraps swipe in a loop`() {
-        val code = CodeGen.code(Templates.byId("repeatSwipe")!!.build())
-        assertContains(code, "for (let i = 0; i < 10; i++)")
-        assertContains(code, "swipe(device.width / 2")
+    fun `built-in templates are empty in favor of official AutoJs6 samples`() {
+        assertTrue(Templates.all.isEmpty())
     }
 
     @Test

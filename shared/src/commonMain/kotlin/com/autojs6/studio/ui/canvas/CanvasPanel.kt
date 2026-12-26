@@ -228,7 +228,7 @@ fun CanvasPanel(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     SmallButton("+ 添加积木", primary = true) { onShowPalette() }
-                    SmallButton("浏览模板库") { onTemplates() }
+                    SmallButton("浏览官方示例") { onTemplates() }
                     SmallButton("快速开始") { onShowGuide() }
                 }
             }

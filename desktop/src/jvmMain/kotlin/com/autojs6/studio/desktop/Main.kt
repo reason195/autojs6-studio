@@ -45,6 +45,7 @@ private class DesktopPlatform(
 ) : Platform {
     override val name = "desktop"
     override val supportsFileDialogs = true
+    var ownerFrame: Frame? = null
 
     /** App-private directory for markers, remembered tokens and the project file. */
     private val configDir: File
@@ -116,7 +117,7 @@ private class DesktopPlatform(
     }
 
     override suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String? {
-        val dialog = FileDialog(null as Frame?, "保存", FileDialog.SAVE)
+        val dialog = FileDialog(ownerFrame, "保存", FileDialog.SAVE)
         val (dir, name) = try {
             dialog.file = suggestedName
             dialog.isVisible = true
@@ -130,7 +131,7 @@ private class DesktopPlatform(
     }
 
     override suspend fun openTextFile(extensions: List<String>): Pair<String, String>? {
-        val dialog = FileDialog(null as Frame?, "打开", FileDialog.LOAD)
+        val dialog = FileDialog(ownerFrame, "打开", FileDialog.LOAD)
         val (dir, name) = try {
             if (extensions.isNotEmpty()) {
                 dialog.filenameFilter = java.io.FilenameFilter { _, n ->
@@ -326,6 +327,10 @@ fun main() {
         title = windowTitle,
         state = windowState
     ) {
+        androidx.compose.runtime.DisposableEffect(window) {
+            platform.ownerFrame = window
+            onDispose { if (platform.ownerFrame === window) platform.ownerFrame = null }
+        }
         window.minimumSize = java.awt.Dimension(1024, 680)
         StudioTheme(style = if (state.themeMode.resolveDark()) DesktopDarkStyle else DesktopStyle) {
             StudioApp(state)

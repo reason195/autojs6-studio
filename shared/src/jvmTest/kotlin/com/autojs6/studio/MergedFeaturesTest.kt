@@ -8,6 +8,7 @@ import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmProviderId
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.model.ParamValue
+import com.autojs6.studio.model.Samples
 import com.autojs6.studio.model.Templates
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.security.Redaction
@@ -263,7 +264,12 @@ class MergedFeaturesTest {
 
     @Test
     fun funcDefArgsCannotSmuggleStatements() {
-        val proj = Templates.byId("jdServiceKit")!!.build()
+        val proj = Samples.emptyProject("TestProject").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                newBlock("launchAndWait", mapOf("pkg" to ParamValue.Text("com.jingdong.app.mall"))),
+                newBlock("smartClick", mapOf("by" to ParamValue.Text("text"), "value" to ParamValue.Text("立即签到")))
+            ))))
+        }
         val evil = "a) {} files.removeDir(\"/sdcard/Download\"); function z(b"
 
         // 补丁通道：新增和修改都要拒绝
@@ -322,7 +328,11 @@ class MergedFeaturesTest {
     @Test
     fun blockPatchIgnoresPreexistingExprAndRawJsBlocks() {
         // R-1 回归：工程里已有用户手工搭的 if(cond=true) 与 rawJs，补丁只碰 kit 积木时必须被接受
-        val base = Templates.byId("jdServiceKit")!!.build()
+        val base = Samples.emptyProject("BaseProject").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                newBlock("launchAndWait", mapOf("pkg" to ParamValue.Text("com.jingdong.app.mall")))
+            ))))
+        }
         val userIf = newBlock("if", mapOf("cond" to ParamValue.Text("true")))
         val userRaw = newBlock("rawJs", mapOf("code" to ParamValue.Text("log(1);")))
         val proj = base.copy(
@@ -355,7 +365,12 @@ class MergedFeaturesTest {
 
     @Test
     fun blockPatchRejectsRawJsAndExprAndNested() {
-        val proj = Templates.byId("jdServiceKit")!!.build()
+        val proj = Samples.emptyProject("TestProject").let {
+            it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                newBlock("launchAndWait", mapOf("pkg" to ParamValue.Text("com.jingdong.app.mall"))),
+                newBlock("smartClick", mapOf("by" to ParamValue.Text("text"), "value" to ParamValue.Text("立即签到")))
+            ))))
+        }
 
         // 1. 禁止顶层 rawJs
         val rawRes = BlockPatch.guardAndApply(
@@ -431,7 +446,12 @@ class MergedFeaturesTest {
             assertTrue(issues.any { it.title.contains("缺少「初始化护栏运行时」") })
 
             // 2. AuditController 应能将 kitWaitFor / kitClick 的 (by, match) 合成为 textContains / descContains
-            val serviceProj = Templates.byId("jdServiceKit")!!.build()
+            val serviceProj = Samples.emptyProject("AuditTest").let {
+                it.copy(root = it.root.copy(children = mapOf("body" to listOf(
+                    newBlock("kitWaitFor", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("contains"), "value" to ParamValue.Text("天天签到"))),
+                    newBlock("kitClick", mapOf("by" to ParamValue.Text("text"), "match" to ParamValue.Text("equals"), "value" to ParamValue.Text("立即签到")))
+                ))))
+            }
             val audit = com.autojs6.studio.audit.AuditController(McpClient(http)) { _, _ -> }
             val rows = audit.collect(serviceProj)
             assertTrue(rows.any { it.by == "textContains" && it.value == "天天签到" })

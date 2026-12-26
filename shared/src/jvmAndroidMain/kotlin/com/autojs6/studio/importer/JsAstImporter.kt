@@ -557,19 +557,25 @@ private class JsAstImporter(
             "toast" -> strLiteral(args.singleOrNull())?.let { t ->
                 return newBlock("toast", mapOf("text" to ParamValue.Text(t)))
             }
-            "log" -> {
+            "log", "print", "console.log", "console.info", "console.warn", "console.error" -> {
                 val arg = args.singleOrNull()
                 if (arg != null) {
                     val lit = strLiteral(arg)
-                    return if (lit != null) {
-                        newBlock("log", mapOf("text" to ParamValue.Text(lit)))
+                    if (lit != null) {
+                        return newBlock("log", mapOf("text" to ParamValue.Text(lit)))
                     } else if (arg is StringLiteral) {
                         // 含反斜杠转义的字符串字面量保持局部 rawJs，避免经由 logExpr 重新格式化引号
-                        null
+                        return null
                     } else {
                         val e = rawExpr(arg)
-                        if (e.isNotBlank()) newBlock("logExpr", mapOf("expr" to ParamValue.Text(e))) else null
+                        return if (e.isNotBlank()) newBlock("logExpr", mapOf("expr" to ParamValue.Text(e))) else null
                     }
+                } else if (args.isNotEmpty()) {
+                    // console.log("a", x) 这类多参数调用：表达式保留为 logExpr 输出全部参数
+                    val e = args.joinToString(", ") { rawExpr(it) }
+                    return if (e.isNotBlank()) newBlock("logExpr", mapOf("expr" to ParamValue.Text(e))) else null
+                } else {
+                    return null
                 }
             }
             "app.launchPackage" -> strLiteral(args.singleOrNull())?.let { pkg ->

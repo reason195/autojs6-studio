@@ -85,7 +85,7 @@ object ScriptImporter {
         Rule(Regex("""^\s*toast\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
             listOf(newBlock("toast", mapOf("text" to ParamValue.Text(m.groupValues[2]))))
         },
-        Rule(Regex("""^\s*log\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
+        Rule(Regex("""^\s*(?:log|print|console\.(?:log|info|warn|error))\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
             listOf(newBlock("log", mapOf("text" to ParamValue.Text(m.groupValues[2]))))
         },
         Rule(Regex("""^\s*toastLog\(\s*(['"`])(.*?)\1\s*\)\s*;?\s*$""")) { m ->
