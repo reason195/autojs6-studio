@@ -41,7 +41,8 @@ class GenContext(
     val markers: Boolean = false,
     val usesKit: Boolean = false,
     /** 在每个积木前插入进度上报（见 [com.autojs6.studio.runtime.RunTrace]），只用于真机调试运行。 */
-    val trace: Boolean = false
+    val trace: Boolean = false,
+    val watch: Boolean = false
 ) {
     private var counter = 0
 
@@ -103,9 +104,22 @@ class GenContext(
 
     fun has(block: Block, slot: String): Boolean = !block.children[slot].isNullOrEmpty()
 
-    fun body(block: Block, slot: String, level: Int): String = Js.indentLines(
-        CodeGen.generateList(block.children[slot].orEmpty(), project, this), level
-    )
+    fun body(block: Block, slot: String, level: Int): String {
+        val body = CodeGen.generateList(block.children[slot].orEmpty(), project, this)
+        // 循环变量与捕获的异常只在对应的子作用域内可见。
+        val local = if (watch && (block.type == "forRange" || block.type == "forOf" ||
+                block.type == "tryCatch" && slot == "catch")) watchLine(block) else ""
+        return Js.indentLines(if (local.isEmpty()) body else "$local\n$body", level)
+    }
+
+    internal fun watchLine(block: Block): String {
+        if (block.type in setOf("funcCall", "funcDef", "timerLap")) return ""
+        val key = Diagnose.identifierParams[block.type]?.singleOrNull() ?: return ""
+        val name = str(block, key).trim()
+        if (!Diagnose.isJsIdentifier(name) || name == "Kit" || name == "\$kit") return ""
+        val prefix = quote(com.autojs6.studio.runtime.RunTrace.VALUE_PREFIX + Js.idSafe(block.id) + "|")
+        return """try { if (typeof $name === "number" || typeof $name === "boolean") console.log($prefix + $name); } catch (_) {}"""
+    }
 
     /** Selector expression for a UI block: an explicit `expr` wins, then by/value. */
     fun selector(block: Block): String {

@@ -39,11 +39,16 @@ class ProjectVersionStore(private val platform: Platform, private val path: Stri
     fun load(): Map<String, List<ProjectVersion>> {
         val raw = runCatching { platform.readTextFile(path) }.getOrNull() ?: return emptyMap()
         val saved = runCatching { Json.decodeFromString<SavedVersions>(raw) }.getOrNull() ?: return emptyMap()
-        return saved.projects.filterValues { it.isNotEmpty() }
+        // 旧版没有记录执行范围，无法证明是完整运行。保留手动恢复能力。
+        return saved.projects.filterValues { it.isNotEmpty() }.mapValues { (_, entries) ->
+            if (saved.version != 1) entries else entries.map {
+                it.copy(status = "legacy", label = "旧版存档（范围未知）")
+            }
+        }
     }
 
     fun save(projects: Map<String, List<ProjectVersion>>): Boolean = runCatching {
-        platform.writeTextFile(path, Json.encodeToString(SavedVersions(projects = projects)))
+        platform.writeTextFile(path, Json.encodeToString(SavedVersions(version = 2, projects = projects)))
     }.getOrDefault(false)
 
     companion object {
@@ -59,7 +64,8 @@ class ProjectVersionStore(private val platform: Platform, private val path: Stri
  */
 fun Map<String, List<ProjectVersion>>.withVersion(key: String, version: ProjectVersion): Map<String, List<ProjectVersion>> {
     val existing = this[key].orEmpty()
-    if (existing.firstOrNull()?.projectJson == version.projectJson) return this
+    val head = existing.firstOrNull()
+    if (head?.projectJson == version.projectJson && (head.status == version.status || head.status == "ok")) return this
     val next = this + (key to (listOf(version) + existing).take(VERSION_LIMIT))
     if (next.size <= VERSION_PROJECT_LIMIT) return next
     val newest = next.mapValues { (_, versions) -> versions.maxOfOrNull { it.at } ?: 0L }
@@ -74,4 +80,4 @@ fun Map<String, List<ProjectVersion>>.withoutVersions(key: String): Map<String, 
 
 /** 最近一次"运行成功"的版本；失败运行留下的版本不算，回退它等于把坏代码当好的。 */
 fun Map<String, List<ProjectVersion>>.latestSuccess(key: String): ProjectVersion? =
-    this[key].orEmpty().firstOrNull { it.status == "ok" }
+    this[key].orEmpty().firstOrNull { it.status == "ok" && it.label != "手动存档" }

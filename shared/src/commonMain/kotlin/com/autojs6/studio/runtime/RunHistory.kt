@@ -32,7 +32,9 @@ data class RunRecord(
     val failedStep: Int = 0,
     val error: String? = null,
     val timings: List<RunStepTiming> = emptyList(),
-    val logs: List<RunLogLine> = emptyList()
+    val logs: List<RunLogLine> = emptyList(),
+    val device: String = "",
+    val scheduled: Boolean = false
 ) {
     val ok: Boolean get() = status == "finished" || status == "exited"
 
@@ -40,6 +42,7 @@ data class RunRecord(
         get() = when {
             ok -> "成功"
             status == "cancelled" -> "已停止"
+            status == "skipped" -> "未执行"
             status == "unknown" -> "未确认"
             else -> "失败"
         }

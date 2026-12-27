@@ -91,7 +91,7 @@ import com.autojs6.studio.ui.panes.SmallButton
 
 /** Blocks that can have a param picked from the device, and which kind of pick it is. */
 private fun pickKindFor(block: Block, param: ParamDef): PickKind? {
-    if (param.key == "value" && block.type in setOf("clickNode", "longClickNode", "setTextNode", "nodeTextVar", "existsVar", "scrollNode")) {
+    if (param.key == "value" && block.type in setOf("waitText", "expectText", "clickNode", "longClickNode", "setTextNode", "nodeTextVar", "existsVar", "scrollNode")) {
         return PickKind.SELECTOR
     }
     if (block.type == "coordClick" && (param.key == "x" || param.key == "y")) return PickKind.COORD
@@ -156,11 +156,11 @@ internal fun CanvasPanel(
     if (drag != null) {
         DisposableEffect(drag, rootId) { onDispose { drag.unregisterContainer(rootId, "body") } }
     }
-    val target = drag?.target
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val headers = (if (module != null) 1 else 0) + (if (activeRepeated != null && onExtractRepeated != null) 1 else 0)
     navigation.ScrollToRequest(list, body, headers)
     // 画布的实际宽度：够宽时操作条常驻在参数右侧（见 BlockBody），放不下就退回「选中后底部展开」。
+    val gap = com.autojs6.studio.ui.LocalEditor.current.workspace.spacing.gap
     val canvasDensity = LocalDensity.current
     var canvasWidth by remember { mutableStateOf(0.dp) }
     LazyColumn(
@@ -170,14 +170,14 @@ internal fun CanvasPanel(
                 drag.registerContainer(DropContainer(rootId, "body", body.size, it.boundsInRoot()))
             } else Modifier)
             .then(
-                if (drag?.active == true && target?.parentId == rootId)
+                if (drag?.active == true && drag.target?.parentId == rootId)
                     Modifier.border(1.5.dp, P.accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                 else Modifier
             )
             .then(dotModifier),
         state = list,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 84.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(gap.dp)
     ) {
         if (module != null) {
             item(key = "module-header") {
@@ -288,6 +288,7 @@ internal fun CanvasPanel(
 /** 拖拽积木时的落地高亮指示线。 */
 @Composable
 private fun DropLine(drag: PaletteDragState?, parentId: String, slot: String, index: Int) {
+    if (drag?.active != true) InsertionButton(parentId, slot, index)
     val t = drag?.target ?: return
     if (!drag.active || t.parentId != parentId || t.slot != slot || t.index != index) return
     Box(
@@ -394,7 +395,7 @@ private fun BlockCard(
                 .clickable {
                     if (onToggleMulti != null) onToggleMulti(block.id) else repo.select(block.id)
                 }
-                .padding(horizontal = 13.dp, vertical = 11.dp)
+                .padding(horizontal = 13.dp, vertical = (5 + com.autojs6.studio.ui.LocalEditor.current.workspace.spacing.gap).dp)
         ) {
             // 标题行：干净清爽，长标题不再被右侧按钮挤断
             Row(
@@ -549,7 +550,7 @@ private fun BlockCard(
                     BlockActionBar(block, repo, onCommit, block.id in breakpoints, onToggleBreakpoint, onRunBlock, onAskAiAboutBlock, quiet = !selected)
                 }) else null
             if (def.params.isNotEmpty() || bar != null) {
-                BlockBody(selected, actions = bar, params = { ParamRow(block, def.params, repo, onPick, onCommit) }) {
+                BlockBody(selected && !useInspector(), actions = bar, params = { ParamRow(block, def.params, repo, onPick, onCommit) }) {
                     if (summaryChips.isNotEmpty()) BlockSummaryRow(summaryChips, accent = accent)
                 }
             }
@@ -580,14 +581,6 @@ private fun BlockCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(slotDef.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = P.textDim)
-                    if (kids.isEmpty() && !hot) {
-                        Text(
-                            "暂无子积木（可拖入此处）",
-                            fontSize = 11.sp,
-                            color = P.textDim.copy(alpha = 0.65f),
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
-                    }
                     kids.forEachIndexed { k, kid ->
                         DropLine(drag, block.id, slotDef.key, k)
                         BlockCard(
@@ -623,7 +616,7 @@ private fun DragDotsGlyph(color: Color) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ParamRow(
+internal fun ParamRow(
     block: Block,
     params: List<ParamDef>,
     repo: ProjectRepo,

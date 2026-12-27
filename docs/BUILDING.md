@@ -133,8 +133,8 @@ sdk.dir=C\:\\Users\\<你>\\AppData\\Local\\Android\\Sdk
 
 ```bash
 A6STUDIO_SCREENSHOT=/tmp/shot.png ./gradlew :desktop:run
-# 可加 A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help
-#   与 A6STUDIO_SCREENSHOT_ACTION=guide|guide-connected|practice|templates|library|audit|recorder|run|step
+# 可加 A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help|screen|properties
+#   与 A6STUDIO_SCREENSHOT_ACTION=guide|guide-connected|practice|templates|library|audit|recorder|run|step|inspector|commands|flow|starters|review
 #   主题：A6STUDIO_SCREENSHOT_THEME=dark|light
 # 窄屏（手机）布局：A6STUDIO_WIDTH=760 A6STUDIO_HEIGHT=900
 ```
@@ -264,6 +264,13 @@ A6_MCP_TOKEN=<令牌> A6_USB_LIVE=1   ./gradlew :shared:jvmTest --tests "com.aut
 
 - 拾取器（截图叠热区与框选下钻）、体检一键修好、录制「读取并生成」的端到端真机交互，目前主要通过 `legacy-web/tests/mock-mcp.mjs` 夹具与纯逻辑单测覆盖。
 - macOS / Linux 安装包构建（需对应系统环境）、Android release 签名。
+
+**v1.3.1 新增内容的验证情况（2026-12-27）**
+
+- 单独复验桌面单实例文件交接，1 项通过。JVM 共 616 项，失败 0，错误 0，跳过 0。桌面 Kotlin 编译与 Android debug APK 构建均通过。
+- 桌面离屏截图已生成并检查尺寸、内容分布和亮暗差异，覆盖 1280×860 浅色及深色、760×900 窄屏、360 像素模板与画布。未逐项目视验证。360 像素属性抽屉截图和普通画布相同，抽屉显示未验证。
+- 未验证 Android 真机安装、360dp 布局、系统栏、返回键和权限弹窗。ADB 未发现已连接设备。
+- 多设备兼容性、执行范围、同步和定时任务使用本地模拟 MCP 测试。实际多机运行、真机画面操作、系统后台行为、外部 AI 模型调用及正式安装包未验证。
 
 **v1.3.0 新增内容的验证情况（2026-12-27）：**
 

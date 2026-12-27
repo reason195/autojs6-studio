@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -149,6 +150,7 @@ private fun ActionPill(icon: ImageVector, label: String, danger: Boolean = false
     val tint = if (danger) P.err else P.textDim
     Row(
         Modifier
+            .heightIn(min = if (com.autojs6.studio.ui.LocalEditor.current.platformRef.name == "android") 44.dp else 26.dp)
             .hoverable(interaction)
             .clip(RoundedCornerShape(7.dp))
             .background(pillBackground(tint, danger, pressed, hovered))
@@ -170,6 +172,7 @@ private fun TextPill(label: String, active: Boolean = false, onClick: () -> Unit
     val tint = if (active) P.err else P.textDim
     Row(
         Modifier
+            .heightIn(min = if (com.autojs6.studio.ui.LocalEditor.current.platformRef.name == "android") 44.dp else 26.dp)
             .hoverable(interaction)
             .clip(RoundedCornerShape(7.dp))
             .background(pillBackground(tint, danger = false, pressed = pressed, hovered = hovered))

@@ -100,6 +100,7 @@ import kotlinx.serialization.json.put
     }
 
     fun StudioState.updateBridgeToken(token: String) {
+        if (token != bridgeToken && schedule != null) cancelSchedule("设备凭据已变更，计划已取消")
         bridgeToken = token
         try {
             bridge.setAuthFor(bridgeUrl, token)

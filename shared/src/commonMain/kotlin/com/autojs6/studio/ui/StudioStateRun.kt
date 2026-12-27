@@ -134,20 +134,15 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
      * 真机脚本没有"挂起"通道，这里是从头重新下发、裁到下一个断点——前面的步骤会再执行一次。
      * 界面文案必须把这一点写清楚，不能让人以为脚本在手机上停着。
      */
+    internal fun StudioState.nextBreakpointPlan(): RunPlan? {
+        val stopped = runStoppedAtBreakpointId ?: return null
+        return PartialRun.untilFirstBreakpoint(repo.current, breakpoints, after = stopped)
+    }
+
     fun StudioState.continueToNextBreakpoint() {
-        val stopped = runStoppedAtBreakpointId
-        val remaining = if (stopped == null) breakpoints else breakpoints - stopped
-        if (remaining.isEmpty()) {
-            appendDevice("info", "后面没有断点了，本次完整运行")
-            runStoppedAtBreakpointId = null
-            run()
-            return
-        }
-        val plan = PartialRun.untilFirstBreakpoint(repo.current, remaining)
+        val plan = nextBreakpointPlan()
         if (plan == null) {
-            toast("断点已不在当前工程里，已改为完整运行")
-            runStoppedAtBreakpointId = null
-            run()
+            toast("没有后续断点，如需从头执行全部步骤，请选完整运行")
             return
         }
         runPlan(plan, stoppedAtBreakpoint = plan.blockId)
@@ -206,6 +201,10 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
         if (!running || stopPending) return
         if (!runSubmitted) {
             // 尚在读取日志游标，没有脚本发往手机。作废代次，避免未启动的任务跳过 finally。
+            if (scheduledRunPending) {
+                recordSkippedSchedule(repo.current, deviceInfo?.label.orEmpty(), "已取消定时下发")
+                scheduledRunPending = false
+            }
             ++runToken
             runJob?.cancel()
             running = false
@@ -300,11 +299,14 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
      * 与每块耗时，结束后把本次执行写进本项目运行历史（只存本机）。停止 / 报错 / 断点停止都走
      * 同一个 finally，保证界面不会卡在"运行中"。
      */
-    private fun StudioState.startRun(plan: RunPlan, stoppedAtBreakpoint: String? = null) {
+    internal fun StudioState.startRun(plan: RunPlan, stoppedAtBreakpoint: String? = null, scheduled: Boolean = false) {
         if (running) return
+        if (schedule != null) cancelSchedule("已另行运行，计划已取消")
+        lastRun = null
         val token = ++runToken
         val logMark = deviceLog.lastOrNull() // 运行后诊断只看本次运行的日志
         running = true
+        scheduledRunPending = scheduled
         activeExecutionId = null
         stopPending = false
         runSubmitted = false
@@ -317,17 +319,21 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
         runFailedBlockId = null
         runFailedBlockLabel = ""
         runFailureText = null
-        runStoppedAtBreakpointId = stoppedAtBreakpoint
+        runStoppedAtBreakpointId = null
         runScopeKind = plan.kind
         runPlanLabel = plan.label
         val projectSnapshot = plan.project
+        val owner = projectKey(projectSnapshot)
+        val deviceLabel = deviceInfo?.label.orEmpty()
         val name = com.autojs6.studio.bridge.sanitizeTempScriptName(
             "studio_${nowMillis().toString(36)}_${kotlin.random.Random.nextInt().toUInt().toString(36)}_${projectSnapshot.name}"
         )
         runName = name
         val trace = runDebug.trace
-        val script = CodeGen.code(projectSnapshot, trace = trace)
-        val markedScript = CodeGen.code(projectSnapshot, markers = true, trace = trace)
+        watchValues = emptyMap()
+        val watch = watchEnabled
+        val script = CodeGen.code(projectSnapshot, trace = trace, watch = watch)
+        val markedScript = CodeGen.code(projectSnapshot, markers = true, trace = trace, watch = watch)
         var stepCount = 0
         val encodedBytes = estimateJsonStringBytes(script)
         val chunked = encodedBytes > BRIDGE_SAFE_CHUNK_BYTES
@@ -356,7 +362,7 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
         runJob = scope.launch {
             var finalStatus = "finished"
             var finalError: String? = null
-            var stoppedByUser = false
+            var missingControl: String? = null
             try {
                 if (chunked) {
                     val approxKb = (encodedBytes / 1024).coerceAtLeast(1)
@@ -387,9 +393,17 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
                 fun emitEntries(entries: List<ConsoleTailEntry>) {
                     entries.forEach { entry ->
                         if (entry.id != null && !emittedIds.add(entry.id)) return@forEach
+                        if (inspectValue(entry.message)) return@forEach
                         RunTrace.parse(entry.message)?.let { step ->
                             onStep(step)
                             return@forEach
+                        }
+                        val current = runTraceBlockId
+                        if (current != null && missingControl == null &&
+                            missingTarget(projectSnapshot, current, entry.message)) {
+                            missingControl = entry.message
+                            runFailedBlockId = current
+                            runFailedBlockLabel = PartialRun.blockName(projectSnapshot, current)
                         }
                         appendDevice(entry.level, entry.message)
                     }
@@ -554,13 +568,22 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
                     activeExecutionId = null
                     stopPending = false
                     runSubmitted = false
+                    scheduledRunPending = false
                     running = false
                     runTraceBlockId = null
                     val runLogs = deviceLog.after(logMark)
-                    val hadErr = finalStatus == "error" || runLogs.any { it.level == "error" }
+                    val hadErr = finalStatus == "error" || missingControl != null || runLogs.any { it.level == "error" }
+                    if (finalStatus == "finished" && hadErr) {
+                        runStatusLevel = "err"
+                        runStatus = "执行结束 · 有错误"
+                        runFailureText = missingControl ?: runLogs.lastOrNull { it.level == "error" }?.msg
+                    } else if (finalStatus == "finished" && plan.partial) {
+                        runStatus = if (stoppedAtBreakpoint == null) "局部试跑完成" else "已运行到断点前"
+                        if (owner == projectKey(repo.current)) runStoppedAtBreakpointId = stoppedAtBreakpoint
+                    }
                     lastRun = RunResult(
                         status = if (hadErr && finalStatus == "finished") "error" else finalStatus,
-                        error = finalError ?: runLogs.lastOrNull { it.level == "error" }?.msg,
+                        error = finalError ?: missingControl ?: runLogs.lastOrNull { it.level == "error" }?.msg,
                         logs = runLogs.takeLast(120),
                         code = script
                     )
@@ -570,7 +593,9 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
                         RunRecord(
                             at = runStartedAt,
                             status = lastRun?.status ?: finalStatus,
-                            mode = plan.label,
+                            mode = if (scheduled) "定时 · ${plan.label}" else plan.label,
+                            scheduled = scheduled,
+                            device = deviceLabel,
                             durationMs = (nowMillis() - runStartedAt).coerceAtLeast(0),
                             steps = stepCount,
                             failedBlockId = runFailedBlockId,
@@ -583,12 +608,34 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
                         )
                     )
                     runHistoryStore.save(runHistoryMap)
+                    if (scheduled) {
+                        scheduleNote = if (lastRun?.ok == true) "定时运行完成" else "定时任务未成功，请查看运行历史"
+                        if (lastRun?.ok != true) scheduleAlert = scheduleNote
+                        toast(scheduleNote)
+                    }
                     // v1.2.0：运行成功后自动存一版工程快照，可一键回退（失败的运行不存档）。
-                    runCatching { captureRunVersion(projectSnapshot, ok = lastRun?.status == "finished", steps = stepCount) }
+                    if (!plan.partial && lastRun?.status == "finished") {
+                        runCatching { captureRunVersion(projectSnapshot, ok = true, steps = com.autojs6.studio.model.TreeOps.count(projectSnapshot.root.children["body"].orEmpty())) }
+                    }
                     recomputeDiag()
                 }
             }
         }
+    }
+
+    private fun missingTarget(project: com.autojs6.studio.model.Project, id: String, message: String): Boolean {
+        val prefix = when {
+            message.startsWith("未找到输入框: ") -> "未找到输入框: "
+            message.startsWith("未找到控件: ") -> "未找到控件: "
+            message.startsWith(com.autojs6.studio.runtime.RunLogMarkers.WAIT_TIMEOUT) ->
+                com.autojs6.studio.runtime.RunLogMarkers.WAIT_TIMEOUT
+            else -> return false
+        }
+        val block = com.autojs6.studio.model.TreeOps.find(project.root.children["body"].orEmpty(), id)
+            ?: project.modules.firstNotNullOfOrNull { com.autojs6.studio.model.TreeOps.find(it.children["body"].orEmpty(), id) }
+            ?: return false
+        return block.type in setOf("clickNode", "longClickNode", "waitText", "setTextNode") &&
+            block.params["value"]?.asText() == message.removePrefix(prefix)
     }
 
     /** 历史回看：把某次运行记录的日志铺到日志面板（不改写记录本身）。 */

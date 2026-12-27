@@ -37,6 +37,12 @@ import com.autojs6.studio.ui.continueToNextBreakpoint
 import com.autojs6.studio.ui.retryPickFailedBlock
 import com.autojs6.studio.ui.restoreLatestSuccessful
 import com.autojs6.studio.ui.run
+import com.autojs6.studio.ui.runBlockOnly
+import com.autojs6.studio.ui.runFromBlock
+import com.autojs6.studio.ui.nextBreakpointPlan
+import com.autojs6.studio.ui.openAiFixCurrentProject
+import com.autojs6.studio.ui.openScreenEditor
+import com.autojs6.studio.ui.canRepairSelector
 import com.autojs6.studio.ui.setFollowRun
 import com.autojs6.studio.ui.setRunTrace
 import com.autojs6.studio.ui.toggleBreakpoint
@@ -49,6 +55,7 @@ import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.StudioCard
 
 /** 失败现场：报错文字 + 失败积木 + 三个最常用的下一步动作。 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun RunFailureCard(state: StudioState) {
     if (state.running) return
@@ -83,13 +90,22 @@ internal fun RunFailureCard(state: StudioState) {
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (state.runFailedBlockId != null) {
-                SmallButton("定位积木") { state.runFailedBlockId?.let { state.locateOnCanvas(it) } }
+        val id = state.runFailedBlockId
+        val local = id != null && state.repo.scopeOfBlock(id) == com.autojs6.studio.model.Scope.Root
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (id != null) {
+                SmallButton("定位积木") { state.locateOnCanvas(id) }
+                if (state.canRepairSelector(id)) SmallButton("查找相似控件", primary = true) { state.openScreenEditor(id) }
                 SmallButton("重新拾取") { state.retryPickFailedBlock() }
+                if (local) {
+                    SmallButton("仅试跑失败块") { state.runBlockOnly(id) }
+                    SmallButton("从失败块开始") { state.runFromBlock(id) }
+                }
             }
-            SmallButton("重试运行", primary = true) { state.run() }
+            SmallButton("AI 辅助修复") { state.openAiFixCurrentProject() }
+            SmallButton("从头完整运行") { state.run() }
         }
+        if (local) Text("局部试跑会跳过前置步骤，请先确认页面和变量。", fontSize = 11.sp, color = P.textDim)
     }
 }
 
@@ -106,7 +122,7 @@ internal fun BreakpointStopCard(state: StudioState) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("已在断点前停下", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = P.warn)
             Spacer(Modifier.width(8.dp))
-            Badge("已暂停", BadgeKind.WARN)
+            Badge("本次已结束", BadgeKind.WARN)
         }
         Text(
             "断点：${PartialRun.blockName(state.repo.current, stopped)}",
@@ -122,7 +138,9 @@ internal fun BreakpointStopCard(state: StudioState) {
             lineHeight = 16.sp
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SmallButton("运行到下一个断点", primary = true) { state.continueToNextBreakpoint() }
+            if (state.nextBreakpointPlan() != null) {
+                SmallButton("从头到下个断点", primary = true) { state.continueToNextBreakpoint() }
+            }
             SmallButton("完整运行") { state.run() }
             SmallButton("取消这个断点") {
                 state.toggleBreakpoint(stopped)
@@ -249,7 +267,7 @@ internal fun RunHistoryCard(state: StudioState) {
             }
         }
         if (expanded) {
-            history.take(5).forEachIndexed { i, record ->
+            history.forEachIndexed { i, record ->
                 if (i > 0) Divider()
                 RunHistoryRow(record, onLocate = {
                     record.failedBlockId?.let { state.locateOnCanvas(it) }
@@ -301,6 +319,8 @@ private fun RunHistoryRow(record: RunRecord, onLocate: () -> Unit, onLogs: () ->
                 modifier = Modifier.clickable { onLogs() }.padding(horizontal = 4.dp, vertical = 2.dp)
             )
         }
+        Text(listOf(record.device, record.mode).filter { it.isNotBlank() }.joinToString(" · "),
+            fontSize = 11.sp, color = P.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (record.failedBlockLabel.isNotEmpty()) {
             Text(
                 "失败：${record.failedBlockLabel}" + if (record.failedStep > 0) "（第 ${record.failedStep} 块）" else "",

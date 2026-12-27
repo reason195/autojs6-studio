@@ -454,9 +454,10 @@ class ProjectRepo(private val storage: ProjectStorage) {
         _projectState = withBody(body)
     }
 
-    fun addBlock(type: String, parentId: String? = null, slot: String = "body", index: Int? = null): Block {
+    fun addBlock(type: String, parentId: String? = null, slot: String = "body", index: Int? = null,
+                 overrides: Map<String, com.autojs6.studio.model.ParamValue> = emptyMap()): Block {
         snapshot("添加积木")
-        val blk = newBlock(type)
+        val blk = newBlock(type, overrides)
 
         // Default insertion point: inside the selected container, after the selected block,
         // otherwise at the end of the current scope.

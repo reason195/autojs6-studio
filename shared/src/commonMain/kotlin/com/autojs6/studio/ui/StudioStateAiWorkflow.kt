@@ -29,12 +29,16 @@ internal fun aiBlockFocusPrompt(block: com.autojs6.studio.model.Block): String {
         "先说明问题与修改理由，结果必须通过现有积木白名单校验。"
 }
 
+internal fun StudioState.openAiAssistant() {
+    aiPaneSubTab = "ai"
+    showPane(Pane.AI)
+}
+
 /** 将画布当前选中的积木作为焦点带入 AI 修复工作台。 */
 fun StudioState.openAiAssistantForBlock(block: com.autojs6.studio.model.Block) {
     aiWorkflowMode = AiGenMode.FIX_CURRENT
     aiWorkflowPrompt = aiBlockFocusPrompt(block)
-    aiPaneSubTab = "ai"
-    showPane(Pane.AI)
+    openAiAssistant()
 }
 
 /** 将当前诊断转为修复请求；上下文内容在真正生成时仍经过原有脱敏/云端确认门禁。 */
@@ -51,8 +55,7 @@ internal fun aiIssueFocusPrompt(issue: com.autojs6.studio.diagnose.Issue): Strin
 fun StudioState.openAiAssistantForIssue(issue: com.autojs6.studio.diagnose.Issue) {
     aiWorkflowMode = AiGenMode.FIX_CURRENT
     aiWorkflowPrompt = aiIssueFocusPrompt(issue)
-    aiPaneSubTab = "ai"
-    showPane(Pane.AI)
+    openAiAssistant()
 }
 
 /**
@@ -65,7 +68,10 @@ fun StudioState.requestAiWorkflowGenerate(
     rawPrompt: String = aiWorkflowPrompt,
     mode: AiGenMode = aiWorkflowMode
 ) {
-    if (aiWorkflowBusy) return
+    if (anyAiBusy()) return
+    cancelAiWorkflowCloudSend()
+    aiWorkflowPlan = null
+    aiWorkflowPlanBaseline = com.autojs6.studio.model.LenientProject.encode(repo.current)
     val prompt = rawPrompt.trim().ifBlank {
         when (mode) {
             AiGenMode.FIX_CURRENT -> "分析当前脚本报错与真机屏幕控件，修复找不到的选择器并补全弹窗/等待护栏"
@@ -152,6 +158,7 @@ fun StudioState.requestAiWorkflowGenerate(
             }.trim()
             aiLastFixErrorLog = errLogs
 
+            if (!workflowProjectUnchanged()) return@launchAiWorkflow
             val req = AiWorkflowRequest(
                 prompt = prompt,
                 mode = mode,
@@ -205,9 +212,9 @@ fun StudioState.requestAiWorkflowGenerate(
 
 fun StudioState.confirmAiWorkflowCloudSend() {
     val req = pendingAiWorkflowRequest ?: return
-    if (aiWorkflowBusy) return
-    val config = pendingAiWorkflowConfig ?: llmConfig
-    val provider = pendingAiWorkflowProvider ?: llmProvider
+    if (anyAiBusy() || !workflowProjectUnchanged()) return
+    val config = pendingAiWorkflowConfig ?: return
+    val provider = pendingAiWorkflowProvider ?: return
     pendingAiWorkflowRequest = null
     pendingAiWorkflowConfig = null
     pendingAiWorkflowProvider = null
@@ -253,6 +260,13 @@ fun StudioState.cancelAiWorkflowCloudSend() {
     aiWorkflowStatus = "已取消发送云端"
 }
 
+private fun StudioState.workflowProjectUnchanged(): Boolean {
+    if (aiWorkflowPlanBaseline == com.autojs6.studio.model.LenientProject.encode(repo.current)) return true
+    cancelAiWorkflowCloudSend()
+    aiWorkflowStatus = "工程已变化，请重新生成 AI 方案"
+    return false
+}
+
 private suspend fun StudioState.executeAiWorkflowGenerate(
     req: AiWorkflowRequest,
     config: com.autojs6.studio.ai.LlmConfig = llmConfig,
@@ -276,9 +290,9 @@ private suspend fun StudioState.executeAiWorkflowGenerate(
         toast("外部模型调用失败")
         return
     }
+    if (!workflowProjectUnchanged()) return
     aiWorkflowPlan = plan
     aiWorkflowPlanMode = req.mode
-    aiWorkflowPlanBaseline = com.autojs6.studio.model.LenientProject.encode(repo.current)
     aiWorkflowStatus = "✓ ${plan.routingNote}（共 ${plan.steps.size} 步，审阅后写入画布）"
     aiWorkflowSessionEntryId = recordAiSession(
         kind = "workflow_generate",
@@ -302,6 +316,10 @@ fun StudioState.applyAiWorkflowPlan(replaceCurrent: Boolean) {
 /** 按明确模式（全新替换 / 末尾追加 / 修复当前工程并保留模块）将 AI 蓝图写入画布。 */
 fun StudioState.applyAiWorkflowPlan(mode: AiGenMode) {
     val plan = aiWorkflowPlan ?: return
+    if (running || anyAiBusy()) {
+        toast("请等待运行或 AI 任务结束再应用方案")
+        return
+    }
     // 方案是针对生成那一刻的工程算的；若期间用户改过画布，直接套用可能覆盖或错接步骤。
     val baseline = aiWorkflowPlanBaseline
     if (baseline != null && baseline != com.autojs6.studio.model.LenientProject.encode(repo.current)) {
@@ -327,6 +345,8 @@ fun StudioState.applyAiWorkflowPlan(mode: AiGenMode) {
     }
     repo.snapshot(snapLabel)
     repo.setProjectDirect(res.project)
+    aiWorkflowPlan = null
+    aiWorkflowPlanBaseline = null
     refreshAll()
     val patchId = com.autojs6.studio.ai.AiSessionLog.newPatchIdForCount(res.addedCount)
     if (aiWorkflowSessionEntryId != null) {
@@ -359,7 +379,7 @@ fun StudioState.applyAiWorkflowPlan(mode: AiGenMode) {
     showPane(Pane.RUN)
 }
 
-/** 一键把当前运行/真机报错交由 AI 诊断并生成修复方案。 */
+/** 先让用户检查失败线索及上下文选项，点生成后再采集、发送。 */
 fun StudioState.openAiFixCurrentProject() {
     val activeLogs = deviceLog
     val firstErr = activeLogs.lastOrNull { entry ->
@@ -373,18 +393,21 @@ fun StudioState.openAiFixCurrentProject() {
         val hintText = it.hint.ifBlank { it.plainReason }
         if (hintText.isNotBlank()) "${it.title}：$hintText" else it.title
     }.orEmpty()
-    val clue = firstErr.ifBlank { firstDiag }
-
-    aiPaneSubTab = "ai"
+    val clue = com.autojs6.studio.security.Redaction.redactAndTruncate(
+        runFailureText.orEmpty().ifBlank { firstErr }.ifBlank { firstDiag }, 120
+    )
+    if (!aiWorkflowBusy) {
+        cancelAiWorkflowCloudSend()
+        aiWorkflowPlan = null
+        aiWorkflowStatus = "检查下方需求和上下文选项，点「诊断并修复当前脚本」生成方案"
+    }
     aiWorkflowMode = AiGenMode.FIX_CURRENT
     aiWorkflowPrompt = if (clue.isNotBlank()) {
         "修复当前脚本报错「${clue.take(120)}」，保留原有正常步骤和模块，结合真机当前页面控件修正失败节点"
     } else {
         "检查当前工程积木与真机当前页面控件，修复找不到节点或执行失败的步骤并保留原有模块"
     }
-    showPane(Pane.AI)
-    mobileSheet = MobileSheet.PANE
-    requestAiWorkflowGenerate(aiWorkflowPrompt, AiGenMode.FIX_CURRENT)
+    openAiAssistant()
 }
 
 // ---- ProxyPin 1.4+ 全链路 MCP 深度能力 ----

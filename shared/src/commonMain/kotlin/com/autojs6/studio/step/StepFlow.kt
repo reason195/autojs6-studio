@@ -14,6 +14,7 @@ import com.autojs6.studio.model.newBlock
  *
  * 每一步都既能回放（真机点击）又能落成积木（生成脚本），两种用途共用一份数据。
  */
+@kotlinx.serialization.Serializable
 sealed interface StepEntry {
     val id: String
     val label: String
@@ -26,6 +27,7 @@ sealed interface StepEntry {
  * 选节点时记住的一条候选锚点方案：
  * 选错锚点后可在「⑤ 审查生成」页直接原地切换，无需返回重录整套流程。
  */
+@kotlinx.serialization.Serializable
 data class SavedAnchorOption(
     val title: String,
     val strategy: String,
@@ -44,6 +46,7 @@ data class SavedAnchorOption(
 }
 
 /** 用户点了识别列表里的某个可点按钮：真实点击它，并记下「点这个按钮」。 */
+@kotlinx.serialization.Serializable
 data class NodeTapStep(
     override val id: String,
     val by: String,   // "text" | "desc"
@@ -528,6 +531,7 @@ fun projectToStepEntries(project: Project, sourceName: String = ""): ImportedSte
 }
 
 /** 用户插的一条模板动作（等待 / 关弹窗 / 等倒计时 / 检测跳 App），可扩展。 */
+@kotlinx.serialization.Serializable
 data class TemplateStep(
     override val id: String,
     val templateId: String,

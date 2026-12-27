@@ -264,6 +264,7 @@ private class DesktopPlatform(
  *  - `A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help`
  *  - `A6STUDIO_SCREENSHOT_ACTION=guide|guide-connected|practice|templates|library|audit|recorder|run|step`
  *  - `A6STUDIO_SCREENSHOT_THEME=dark|light`
+ *  - `A6STUDIO_SCREENSHOT_FRAMES=1..8`（可选，保存 `-frame0..N.png` 并保留最终路径）
  */
 private fun runScreenshot(path: String) {
     val width = System.getenv("A6STUDIO_WIDTH")?.toIntOrNull()?.coerceIn(320, 4000) ?: 1440
@@ -302,13 +303,16 @@ private fun runScreenshot(path: String) {
                 setInternal(state, "deviceStatusText", "真机：Pixel 7 (已连接)")
                 state.openQuickStart()
             }
-            "practice" -> {
+            "practice", "inspector" -> {
                 state.repo.setProjectDirect(com.autojs6.studio.model.Samples.practiceProject())
                 state.repo.select(state.repo.scopeList().first().id)
+                if (action == "inspector") setInternal(state, "inspectingId", state.repo.selectedId)
                 state.refreshCode()
                 state.recomputeDiag()
             }
             "templates" -> state.openTemplates()
+            "commands", "flow", "starters", "review" ->
+                setInternal(state, "overlay", com.autojs6.studio.ui.Overlay.valueOf(action.uppercase()))
             "library" -> state.openProjectLibrary()
             "audit" -> state.openAudit()
             "recorder" -> state.openRecorder()
@@ -327,6 +331,8 @@ private fun runScreenshot(path: String) {
             }
         }
         when (System.getenv("A6STUDIO_SCREENSHOT_PANE")?.trim()?.lowercase()) {
+            "properties" -> state.showPane(Pane.PROPERTIES)
+            "screen" -> state.showPane(Pane.SCREEN)
             "code" -> state.showPane(Pane.CODE)
             "run" -> state.showPane(Pane.RUN)
             "diag" -> state.showPane(Pane.DIAG)
@@ -334,7 +340,6 @@ private fun runScreenshot(path: String) {
             "ai" -> state.showPane(Pane.AI)
             "help" -> state.showPane(Pane.HELP)
         }
-
         val style = if (dark) DesktopDarkStyle else DesktopStyle
         ImageComposeScene(
             width = width,
@@ -354,11 +359,21 @@ private fun runScreenshot(path: String) {
                 parts.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() }?.let { state.autojs6Conn = it }
                 parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { state.proxyPinConn = it }
             }
-            val image = scene.render(600_000_000L)
-            val data = image.encodeToData(EncodedImageFormat.PNG)
-                ?: error("PNG 编码失败")
-            File(path).absoluteFile.parentFile?.mkdirs()
-            File(path).writeBytes(data.bytes)
+            val frameCount = System.getenv("A6STUDIO_SCREENSHOT_FRAMES")?.toIntOrNull()?.coerceIn(1, 8) ?: 1
+            val frameTimes = if (frameCount == 1) listOf(600_000_000L)
+            else (0 until frameCount).map { 600_000_000L * it / (frameCount - 1) }
+            frameTimes.forEachIndexed { index, frameTime ->
+                val image = scene.render(frameTime)
+                val data = image.encodeToData(EncodedImageFormat.PNG)
+                    ?: error("PNG 编码失败")
+                val output = if (frameCount == 1) File(path) else {
+                    val file = File(path)
+                    File(file.parentFile, "${file.nameWithoutExtension}-frame$index.${file.extension}")
+                }
+                output.absoluteFile.parentFile?.mkdirs()
+                output.writeBytes(data.bytes)
+                if (frameCount > 1 && index == frameTimes.lastIndex) File(path).writeBytes(data.bytes)
+            }
         }
         println("screenshot: ${File(path).absolutePath} (${width}x$height, ${if (dark) "dark" else "light"})")
     } finally {

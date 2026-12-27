@@ -20,8 +20,9 @@ import androidx.compose.foundation.focusable
  * `repo.select(null)` 把画布上选中的积木取消掉——用户以为在关弹窗，实际改的是编辑状态。
  * 任何新增弹层都必须登记到这里，Esc 才能关得掉。
  */
-internal fun StudioState.anyModalOpen(): Boolean =
-    overlay != Overlay.NONE || showTemplatePicker || showGuide ||
+internal fun StudioState.anyModalOpen(ignoreReview: Boolean = false): Boolean =
+    scheduleAlert != null || inspectingId != null || syncConflict != null ||
+        (overlay != Overlay.NONE && !(ignoreReview && overlay == Overlay.REVIEW)) || showTemplatePicker || showGuide ||
         showNewProjectConfirm || stepPreviewOpen || stepReplaceConfirmOpen ||
         stepDiscardConfirmOpen || stepErrorDialog.isNotBlank() ||
         deviceScriptsDialogOpen || pendingRiskyTool != null || pendingRiskyToolModule != null ||
@@ -42,6 +43,9 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
             val hasModal = state.anyModalOpen()
             when {
                 ev.key == Key.F5 && ev.isShiftPressed -> { state.stopRun(); true }
+                hasModal && ev.key != Key.Escape -> false
+                ctrl && ev.isShiftPressed && ev.key == Key.P -> { state.overlay = Overlay.COMMANDS; true }
+                ctrl && ev.isShiftPressed && ev.key == Key.Z && !editingText -> { state.redo(); true }
                 ev.key == Key.F5 -> { state.run(); true }
                 ev.key == Key.F6 -> { state.openOutline(); true }
                 ev.key == Key.F7 -> { state.showPane(Pane.DIAG); true }
@@ -64,6 +68,9 @@ fun Modifier.studioShortcuts(state: StudioState): Modifier {
                     if (hasModal) {
                         // 从最上层往下关一层：一个 Esc 只关一个弹层，不要把整摞弹窗一起清掉。
                         when {
+                            state.scheduleAlert != null -> state.scheduleAlert = null
+                            state.syncConflict != null -> state.syncConflict = null
+                            state.inspectingId != null -> state.inspectingId = null
                             state.pendingExportConfig != null -> state.cancelPendingExportConfig()
                             state.pendingRiskyToolModule != null -> state.cancelPendingRiskyToolModule()
                             state.pendingRiskyTool != null -> state.cancelPendingRiskyTool()

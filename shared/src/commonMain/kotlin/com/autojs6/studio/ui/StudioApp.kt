@@ -87,7 +87,7 @@ import com.autojs6.studio.ui.panes.StepGuideScreen
 
 @Composable
 fun StudioApp(state: StudioState) {
-    CompositionLocalProvider(LocalTextFocusTracker provides state.textFocusTracker) {
+    CompositionLocalProvider(LocalTextFocusTracker provides state.textFocusTracker, LocalEditor provides state) {
         StudioAppContent(state)
     }
 }
@@ -96,10 +96,7 @@ fun StudioApp(state: StudioState) {
 @Composable
 private fun StudioAppContent(state: StudioState) {
     var mobilePaletteSheetOpen by remember { mutableStateOf(false) }
-    // 宽屏三栏宽度提升到此处：跨 900dp 断点切换不丢，且底栏连接灯可在右栏折叠时自动展开。
-    var leftW by remember { mutableStateOf(248f) }
-    var rightW by remember { mutableStateOf(412f) }
-    val ensureRightPane = { if (rightW <= 0f) rightW = 412f }
+    val ensureRightPane = { if (state.workspace.right == 0f) state.workspace = state.workspace.copy(right = 412f) }
 
     LaunchedEffect(state.mobileSheet, state.pane, state.deviceTab, state.afterConnect) {
         if (state.mobileSheet != MobileSheet.DEVICE || state.pane != Pane.DEVICE || state.deviceTab != "connect") {
@@ -154,16 +151,7 @@ private fun StudioAppContent(state: StudioState) {
                                 onExit = { state.mobileSheet = MobileSheet.DEVICE }
                             )
                         } else {
-                            Column(Modifier.weight(1f).fillMaxWidth()) {
-                                // 可拖拽三栏：左 196~340dp、右 320~560dp；拖到下限以下即折叠（画布专注），再往外拖即展开。
-                                Row(Modifier.weight(1f).fillMaxWidth()) {
-                                    if (leftW > 0f) PaletteColumn(state, Modifier.width(leftW.dp).fillMaxHeight(), wideLayout = true)
-                                    ResizeHandle { d -> leftW = resizePanel(leftW, d, 196f, 340f) }
-                                    CanvasColumn(state, Modifier.weight(1f).fillMaxHeight(), wideLayout = true)
-                                    ResizeHandle { d -> rightW = resizePanel(rightW, -d, 320f, 560f) }
-                                    if (rightW > 0f) PaneColumn(state, Modifier.width(rightW.dp).fillMaxHeight())
-                                }
-                            }
+                            DesktopWorkspace(state, Modifier.weight(1f).fillMaxWidth())
                         }
                         StudioBottomBar(state, wide = true, onEnsureRightPane = ensureRightPane)
                     }
@@ -296,6 +284,11 @@ private fun StudioAppContent(state: StudioState) {
         Overlay.OUTLINE -> OutlineOverlay(state)
         Overlay.VERSIONS -> VersionOverlay(state)
         Overlay.MODULES -> ModuleLibraryOverlay(state)
+        Overlay.INSERT -> InsertOverlay(state)
+        Overlay.COMMANDS -> CommandOverlay(state)
+        Overlay.FLOW -> FlowOverlay(state)
+        Overlay.STARTERS -> StarterOverlay(state)
+        Overlay.REVIEW -> ReviewOverlay(state)
         Overlay.NONE -> Unit
     }
 
@@ -311,6 +304,9 @@ private fun StudioAppContent(state: StudioState) {
     state.pendingRiskyToolModule?.let { pending -> RiskyToolModuleConfirm(state, pending) }
     state.pendingExportConfig?.let { pending -> ExportTokenConfirm(state, pending) }
 
+    state.syncConflict?.let { SyncConflictDialog(state, it) }
+    InspectorSheet(state)
+    ScheduleAlert(state)
     DragGhost(state)
 }
 
@@ -385,7 +381,7 @@ private fun TitleNameField(value: String, onChange: (String) -> Unit, modifier: 
 internal fun QuietTextAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         Modifier
-            .height(34.dp)
+            .heightIn(min = if (LocalEditor.current.platformRef.name == "android") 44.dp else 34.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp),
@@ -465,7 +461,7 @@ internal fun resizePanel(cur: Float, deltaDp: Float, min: Float, max: Float): Fl
 
 /** 6dp 隐形热区的分隔条：静止 1dp 细线，悬停/拖动时高亮为 2dp accent 线。 */
 @Composable
-private fun ResizeHandle(onDragDp: (Float) -> Unit) {
+internal fun ResizeHandle(onDragDp: (Float) -> Unit) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -566,12 +562,16 @@ private fun StudioBottomBar(
                 TitleNameField(
                     value = name,
                     onChange = { name = it; state.renameProject(it) },
-                    modifier = Modifier.widthIn(min = 120.dp, max = 240.dp)
+                    modifier = Modifier.widthIn(min = 100.dp, max = 190.dp)
                 )
                 Spacer(Modifier.weight(1f))
                 UndoRedoActions(state)
                 ConnectionBadges(state, onEnsureRightPane = onEnsureRightPane)
                 QuietTextAction("保存") { state.saveNow() }
+                if (!state.workspace.toolbar) com.autojs6.studio.ui.panes.RunStopButton(state, compact = true)
+                QuietTextAction(if (state.workspace.toolbar) "收起工具栏" else "工具栏") {
+                    state.workspace = state.workspace.copy(toolbar = !state.workspace.toolbar)
+                }
                 MoreMenu(state, wide = true)
             }
         } else {
@@ -792,6 +792,8 @@ private fun PaneTabs(state: StudioState, showDeviceTab: Boolean = true, selected
     val tabs = listOf(
         Pane.RUN to "运行",
         Pane.CODE to "代码",
+        Pane.SCREEN to "画面",
+        Pane.PROPERTIES to "属性",
         Pane.DEVICE to "真机",
         Pane.DIAG to "诊断",
         Pane.AI to "AI·抓包",
@@ -856,7 +858,7 @@ fun ToastHost(state: StudioState) {
 }
 
 @Composable
-private fun PaletteColumn(
+internal fun PaletteColumn(
     state: StudioState,
     modifier: Modifier,
     wideLayout: Boolean = false,
@@ -898,7 +900,7 @@ private fun PaletteColumn(
 }
 
 @Composable
-private fun CanvasColumn(
+internal fun CanvasColumn(
     state: StudioState,
     modifier: Modifier,
     wideLayout: Boolean = false,
@@ -944,6 +946,7 @@ private fun CanvasColumn(
             }
         }
 
+        if (!wideLayout) PracticeHint(state)
         // 顶部精简作用域条：无自定义模块时只显示一行简洁标题，避免「主程序」重复出现两次
         Row(
             Modifier
@@ -1004,11 +1007,11 @@ private fun CanvasColumn(
                     .padding(horizontal = 6.dp, vertical = 4.dp)
             )
             // 宽屏：流程大纲 / 模块库 / 历史版本 / 项目库从「⋯」菜单提到画布头部（QuickAccessActions.kt）。
-            QuickAccessActions(state, visible = wideLayout)
+            QuickAccessActions(state, visible = wideLayout && state.workspace.toolbar)
             // 「分步编辑」「+ 模块」收进 ⋯ 菜单：画布头部只留"我现在在哪个作用域"和撤销/重做。
         }
         // P1：选中积木后的编辑器内联副驾（解释 / 改写 / 补护栏 / 注释 → 受限补丁预览 → 确认应用）
-        AiInlineCopilotBar(state, Modifier.fillMaxWidth())
+        InspectorShortcut(state, wideLayout)
         Box(Modifier.weight(1f)) {
             CanvasPanel(
                 navigation = state.canvasNavigation,
@@ -1049,7 +1052,7 @@ private fun CanvasColumn(
 }
 
 @Composable
-private fun PaneColumn(
+internal fun PaneColumn(
     state: StudioState,
     modifier: Modifier,
     showDeviceTab: Boolean = true,
@@ -1060,6 +1063,8 @@ private fun PaneColumn(
         Divider()
         Box(Modifier.weight(1f)) {
             when (pane) {
+                Pane.SCREEN -> ScreenEditor(state)
+                Pane.PROPERTIES -> Inspector(state)
                 Pane.CODE -> CodePane(state, Modifier.fillMaxSize())
                 Pane.RUN -> RunPane(state, Modifier.fillMaxSize())
                 Pane.DIAG -> DiagPane(state, Modifier.fillMaxSize())
@@ -1074,194 +1079,4 @@ private fun PaneColumn(
             }
         }
     }
-}
-
-/** 生成结果的摘要与代码预览；新脚本导出为默认操作。 */
-@Composable
-private fun StepPreviewDialog(state: StudioState) {
-    var runtimeOpen by remember(state.stepPreviewOpen) { mutableStateOf(false) }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { state.stepperCancelPreview() },
-        title = { Text("脚本预览", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())
-            ) {
-                Text(state.stepPreviewSummary, fontSize = 12.sp, color = Palette.textDim)
-
-                if (state.stepEntries.isNotEmpty()) {
-                    Text("步骤清单", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        state.stepEntries.forEachIndexed { index, entry ->
-                            val kind = if (entry is com.autojs6.studio.step.NodeTapStep) "点击" else "模板"
-                            Text(
-                                "#${index + 1} [$kind] ${entry.label}",
-                                fontSize = 11.sp, color = Palette.textDim
-                            )
-                        }
-                    }
-                }
-
-                Text("生成的流程代码", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                val flowCode = state.stepPreviewFlowCode
-                Text(
-                    flowCode.take(8000) + if (flowCode.length > 8000) "\n…（流程代码已截断，保存时会写完整脚本）" else "",
-                    fontSize = 10.5.sp, color = Palette.text, fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.codeBg).padding(10.dp)
-                )
-
-                if (state.stepPreviewRuntimeLines > 0) {
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.panelAlt)
-                            .clickable { runtimeOpen = !runtimeOpen }.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "运行时库（${state.stepPreviewRuntimeLines} 行，已折叠）",
-                            fontSize = 11.sp, color = Palette.textDim, modifier = Modifier.weight(1f)
-                        )
-                        Text(if (runtimeOpen) "收起" else "展开", fontSize = 11.sp, color = Palette.accent, fontWeight = FontWeight.Medium)
-                    }
-                    if (runtimeOpen) {
-                        val runtime = state.stepPreviewRuntimeCode
-                        Text(
-                            runtime.take(20000) + if (runtime.length > 20000) "\n…（运行时库预览已截断）" else "",
-                            fontSize = 10.5.sp, color = Palette.textDim,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Palette.codeBg).padding(10.dp)
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            SmallButton("保存为新 JS", primary = true) { state.stepperSaveNewScript() }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    "复制", fontSize = 12.5.sp, color = Palette.accent,
-                    modifier = Modifier.clickable { state.stepperCopyPreviewCode() }.padding(8.dp)
-                )
-                Text(
-                    "替换工程", fontSize = 12.5.sp, color = Palette.warn,
-                    modifier = Modifier.clickable { state.stepperRequestReplaceCurrent() }.padding(8.dp)
-                )
-                Text(
-                    "取消", fontSize = 12.5.sp, color = Palette.textDim,
-                    modifier = Modifier.clickable { state.stepperCancelPreview() }.padding(8.dp)
-                )
-            }
-        },
-        containerColor = Palette.card
-    )
-}
-
-@Composable
-private fun StepErrorDialog(state: StudioState) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { state.stepperDismissError() },
-        title = { Text("还不能生成脚本", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
-        text = { Text(state.stepErrorDialog, fontSize = 13.sp, color = Palette.textDim) },
-        confirmButton = {
-            SmallButton("知道了", primary = true) { state.stepperDismissError() }
-        },
-        containerColor = Palette.card
-    )
-}
-
-@Composable
-private fun StepReplaceConfirm(state: StudioState) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { state.stepReplaceConfirmOpen = false },
-        title = { Text("替换当前工程？", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
-        text = { Text("当前工程将被交互脚本替换。替换后可使用撤销恢复。", fontSize = 13.sp, color = Palette.textDim) },
-        confirmButton = {
-            Text(
-                "确认替换", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Palette.warn,
-                modifier = Modifier.clickable { state.stepperConfirmReplaceCurrent() }.padding(8.dp)
-            )
-        },
-        dismissButton = {
-            Text(
-                "返回预览", fontSize = 13.sp, color = Palette.textDim,
-                modifier = Modifier.clickable { state.stepReplaceConfirmOpen = false }.padding(8.dp)
-            )
-        },
-        containerColor = Palette.card
-    )
-}
-
-@Composable
-private fun StepDiscardConfirm(state: StudioState) {
-    val switchingApp = state.stepDiscardConfirmForApp
-    val sameApp = switchingApp && state.stepPendingAppPkg == state.stepTargetPkg
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { state.stepperCancelDiscard() },
-        title = {
-            Text(
-                when {
-                    !switchingApp -> "清空已录步骤？"
-                    sameApp -> "重新启动并清空步骤？"
-                    else -> "切换目标 App？"
-                },
-                fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text
-            )
-        },
-        text = {
-            Text(
-                when {
-                    !switchingApp -> "这会删除当前 ${state.stepEntries.size} 个步骤，无法从此流程恢复。"
-                    sameApp -> "重新启动 ${state.stepPendingAppLabel.ifBlank { state.stepPendingAppPkg }} 会丢弃当前 ${state.stepEntries.size} 步。"
-                    else -> "切换到 ${state.stepPendingAppLabel.ifBlank { state.stepPendingAppPkg }} 会丢弃当前 ${state.stepEntries.size} 步。"
-                },
-                fontSize = 13.sp, color = Palette.textDim
-            )
-        },
-        confirmButton = {
-            SmallButton(
-                when {
-                    !switchingApp -> "清空"
-                    sameApp -> "丢弃并重启"
-                    else -> "丢弃并切换"
-                },
-                primary = true
-            ) { state.stepperConfirmDiscard() }
-        },
-        dismissButton = {
-            Text(
-                "保留步骤", fontSize = 13.sp, color = Palette.textDim,
-                modifier = Modifier.clickable { state.stepperCancelDiscard() }.padding(8.dp)
-            )
-        },
-        containerColor = Palette.card
-    )
-}
-
-@Composable
-private fun NewProjectConfirm(state: StudioState) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { state.showNewProjectConfirm = false },
-        title = { Text("新建空项目？", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
-        text = {
-            Text(
-                "当前画布会被清空。误触了可以点画布顶部「撤销」找回。",
-                fontSize = 13.sp, color = Palette.textDim
-            )
-        },
-        confirmButton = {
-            SmallButton("新建", primary = true) {
-                state.showNewProjectConfirm = false
-                state.newProject()
-            }
-        },
-        dismissButton = {
-            Text(
-                "取消", fontSize = 13.sp, color = Palette.textDim,
-                modifier = Modifier.clickable { state.showNewProjectConfirm = false }.padding(8.dp)
-            )
-        },
-        containerColor = Palette.card
-    )
 }

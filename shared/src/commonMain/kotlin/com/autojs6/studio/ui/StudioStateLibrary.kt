@@ -50,6 +50,23 @@ internal fun StudioState.cancelProjectScopedWork() {
     afterConnect = null
     stepFullscreen = false
     canvasNavigation.reset()
+    if (schedule != null) cancelSchedule("已切换项目，计划已取消")
+    scheduleNote = ""
+    watchEnabled = false
+    watchValues = emptyMap()
+    inspectingId = null
+    insertPoint = null
+    syncConflict = null
+    syncBaseline = null
+    repairTarget = null
+    repairResult = null
+    screenSource = ""
+    runStoppedAtBreakpointId = null
+    runFailedBlockId = null
+    runFailedBlockLabel = ""
+    runFailureText = null
+    preflightJob?.cancel()
+    preflight = ""
     if (aiAgentRunning || aiAgentJob != null) stopAiDeviceAgent()
     cancelAgentToolsJobs()
     aiWorkflowJob?.cancel()

@@ -14,6 +14,8 @@
     <!-- 本机预置的令牌表（用户自己放进 filesDir 的，只读）：同样是能在手机上跑脚本的凭据。 -->
     <exclude domain="file" path="tokens.presets.local.json" />
     <exclude domain="file" path="tokens.presets.local.json.bak" />
+    <exclude domain="file" path="a6studio.stepdrafts.v1" />
+    <exclude domain="file" path="a6studio.stepdrafts.v1.bak" />
     <exclude domain="file" path="a6studio.toolmodules.v1" />
     <exclude domain="file" path="a6studio.toolmodules.v1.bak" />
 </full-backup-content>

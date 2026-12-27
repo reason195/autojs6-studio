@@ -354,6 +354,7 @@ fun StudioState.openDeviceScriptsDialog() {
 }
 
 fun StudioState.closeDeviceScriptsDialog() {
+    syncConflict = null
     deviceScriptsDialogOpen = false
     deviceScriptsJob?.cancel()
     deviceScriptsJob = null
@@ -413,6 +414,7 @@ fun StudioState.importDeviceScript(path: String) {
             if (!deviceScriptsDialogOpen || normUrl(bridgeUrl) != targetNorm) return@launch
             repo.snapshot("从手机导入脚本")
             repo.setProjectDirect(result.project.copy(deviceScriptPath = path))
+            syncBaseline = ScriptBaseline(targetNorm, path, content)
             devicePushPath = path
             refreshAll()
             deviceScriptsDialogOpen = false
@@ -485,14 +487,23 @@ fun StudioState.runDeviceScript(path: String) {
     }
 }
 
-fun StudioState.pushCurrentProjectToDevice(targetPath: String) {
+fun StudioState.pushCurrentProjectToDevice(targetPath: String) = pushScript(targetPath, null)
+
+internal fun StudioState.pushScript(targetPath: String, confirmed: SyncConflict?) {
     val cleanPath = validateWorkspaceRelativePath(targetPath)
     if (cleanPath == null) {
         deviceScriptsStatus = "路径无效：请填写手机工作区内的相对路径（如 my_task.js，不允许 .. 或反斜杠）"
         return
     }
     if (deviceScriptsLoading) return
-    val code = CodeGen.code(repo.current)
+    val origin = repo.current
+    if (confirmed != null && (confirmed.origin !== origin || confirmed.remote.path != cleanPath ||
+            confirmed.remote.device != normUrl(bridgeUrl))) {
+        deviceScriptsStatus = "画布或设备有变化，已取消同步"
+        return
+    }
+    syncConflict = null
+    val code = confirmed?.local ?: CodeGen.code(origin)
     val leaked = Redaction.assertNoPlaintextSecrets(code)
     if (leaked.isNotEmpty()) {
         deviceScriptsStatus = "推送已拦截：脚本包含疑似明文凭据（${leaked.joinToString("、")}）"
@@ -501,11 +512,30 @@ fun StudioState.pushCurrentProjectToDevice(targetPath: String) {
     val targetNorm = normUrl(bridgeUrl)
     applyBridgeConfig()
     deviceScriptsLoading = true
-    deviceScriptsStatus = "正在保存脚本到手机：$cleanPath …"
+    deviceScriptsStatus = "正在检查手机脚本：$cleanPath …"
+    val client = boundDevice()
+    val known = confirmed?.remote ?: syncBaseline
     deviceScriptsJob = scope.launch {
         try {
-            withContext(Dispatchers.Default) { bridge.filesWrite(cleanPath, code, overwrite = true) }
-            if (normUrl(bridgeUrl) != targetNorm) return@launch
+            // 文件不存在或无法读出时，只尝试无覆盖创建，绝不因读取失败强制写入。
+            val remote = runSuspendCatching { client.filesRead(cleanPath) }.getOrNull()
+            if (normUrl(bridgeUrl) != targetNorm || repo.current !== origin) {
+                deviceScriptsStatus = "画布或设备有变化，已取消同步"
+                toast(deviceScriptsStatus)
+                return@launch
+            }
+            val current = remote?.let { ScriptBaseline(targetNorm, cleanPath, it) }
+            if (current != null && current.content != code && current != known) {
+                syncConflict = SyncConflict(current, origin, code)
+                deviceScriptsStatus = "请先确认手机端差异"
+                return@launch
+            }
+            if (remote != code) client.filesWrite(cleanPath, code, overwrite = current != null)
+            if (normUrl(bridgeUrl) != targetNorm || repo.current !== origin) {
+                toast("已发送原版本，画布或设备已变化，请重新核对")
+                return@launch
+            }
+            syncBaseline = ScriptBaseline(targetNorm, cleanPath, code)
             devicePushPath = cleanPath
             if (repo.current.deviceScriptPath != cleanPath) {
                 repo.setProject(repo.current.copy(deviceScriptPath = cleanPath), "关联手机脚本", snapshot = false)
@@ -515,7 +545,7 @@ fun StudioState.pushCurrentProjectToDevice(targetPath: String) {
             val scan = runSuspendCatching {
                 withContext(Dispatchers.Default) {
                     scanDeviceJsScripts { path, recursive, maxEntries ->
-                        bridge.filesListPage(path = path, recursive = recursive, maxEntries = maxEntries)
+                        client.filesListPage(path = path, recursive = recursive, maxEntries = maxEntries)
                     }
                 }
             }.getOrNull()
@@ -525,6 +555,7 @@ fun StudioState.pushCurrentProjectToDevice(targetPath: String) {
         } catch (e: Exception) {
             if (normUrl(bridgeUrl) != targetNorm) return@launch
             deviceScriptsStatus = "保存失败：${safeErrorMessage(e)}"
+            toast(deviceScriptsStatus)
         } finally {
             if (deviceScriptsJob === coroutineContext[kotlinx.coroutines.Job]) deviceScriptsLoading = false
         }

@@ -21,7 +21,7 @@ internal fun StudioState.captureRunVersion(project: Project, ok: Boolean, steps:
     if (!ok) return
     val saved = ProjectVersion(
         at = nowMillis(),
-        label = "运行成功",
+        label = "完整运行成功",
         status = "ok",
         steps = steps,
         projectJson = LenientProject.encode(project)
@@ -41,7 +41,7 @@ fun StudioState.saveVersionNow() {
         ProjectVersion(
             at = nowMillis(),
             label = "手动存档",
-            status = "ok",
+            status = "manual",
             steps = com.autojs6.studio.outline.Outline.stepCount(project, repo.currentScope),
             projectJson = LenientProject.encode(project)
         )

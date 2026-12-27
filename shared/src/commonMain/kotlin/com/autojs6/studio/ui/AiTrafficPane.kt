@@ -619,9 +619,30 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (isFixPlan) {
-                    SmallButton("✅ 应用修复（保留模块）并去试跑", primary = true) {
-                        state.applyAiWorkflowPlan(AiGenMode.FIX_CURRENT)
+                    var confirming by remember(p) { mutableStateOf(false) }
+                    SmallButton("审阅并应用修复", primary = true, enabled = !state.running && !state.anyAiBusy()) {
+                        confirming = true
                     }
+                    SmallButton("放弃方案") {
+                        state.aiWorkflowPlan = null
+                        state.aiWorkflowPlanBaseline = null
+                        state.aiWorkflowStatus = "已放弃修复，画布未改变"
+                    }
+                    if (confirming) AlertDialog(
+                        onDismissRequest = { confirming = false },
+                        containerColor = Palette.card,
+                        title = { Text("替换当前主流程？", color = Palette.text) },
+                        text = {
+                            Text("将用审阅过的 ${p.steps.size} 个步骤替换主流程，保留模块与安全护栏。可撤销。确认后进入运行页，需手动运行才能在手机上复测。", color = Palette.text)
+                        },
+                        confirmButton = {
+                            SmallButton("确认应用", primary = true) {
+                                confirming = false
+                                state.applyAiWorkflowPlan(AiGenMode.FIX_CURRENT)
+                            }
+                        },
+                        dismissButton = { SmallButton("返回审阅") { confirming = false } }
+                    )
                 } else {
                     SmallButton("✅ 替换画布并去试跑", primary = true) {
                         state.applyAiWorkflowPlan(AiGenMode.CREATE_FULL)

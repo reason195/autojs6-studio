@@ -61,7 +61,7 @@ internal fun MoreMenu(state: StudioState, wide: Boolean = false) {
 
     Box(
         Modifier
-            .size(34.dp)
+            .size(if (wide) 36.dp else 46.dp)
             .clip(CircleShape)
             .clickable { open = true },
         contentAlignment = Alignment.Center
@@ -82,6 +82,26 @@ internal fun MoreMenu(state: StudioState, wide: Boolean = false) {
             ) {
                 item {
                     MenuGroupTitle("常用脚本操作")
+                    MenuActionRow("搜索全部功能", "查命令、项目、模块与积木", Icons.Filled.Search) {
+                        open = false
+                        state.overlay = Overlay.COMMANDS
+                    }
+                    MenuActionRow("AI 助手", "生成脚本、修复问题与设计测试", Icons.Filled.Edit) {
+                        open = false
+                        state.openAiAssistant()
+                    }
+                    MenuActionRow("运行前检查", "变量、设备兼容性与定时任务", Icons.Filled.Search) {
+                        open = false
+                        state.openReview()
+                    }
+                    MenuActionRow("真机画面编程", "从手机画面添加动作或修复定位", Icons.Filled.Edit) {
+                        open = false
+                        state.openScreenEditor()
+                    }
+                    MenuActionRow("场景模板与练习", "按需要填入目标应用和按钮文字", Icons.Filled.Add) {
+                        open = false
+                        state.overlay = Overlay.STARTERS
+                    }
                     MenuActionRow("保存项目", "快捷键 Ctrl+S", Icons.Filled.Done) {
                         open = false; state.saveNow()
                     }

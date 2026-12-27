@@ -52,9 +52,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
-enum class Pane { CODE, RUN, DIAG, DEVICE, AI, HELP }
+enum class Pane { CODE, RUN, DIAG, DEVICE, AI, HELP, SCREEN, PROPERTIES }
 
-enum class Overlay { NONE, PICKER, AUDIT, RECORDER, GUIDE, OUTLINE, VERSIONS, MODULES }
+enum class Overlay { NONE, PICKER, AUDIT, RECORDER, GUIDE, OUTLINE, VERSIONS, MODULES, INSERT, COMMANDS, FLOW, STARTERS, REVIEW }
 
 /** Narrow-screen navigation: which main area is visible. */
 enum class MobileSheet { CANVAS, PALETTE, PANE, DEVICE, STEP }
@@ -324,6 +324,7 @@ class StudioState(
         internal set
     internal var stopPending by mutableStateOf(false)
     internal var runSubmitted = false
+    internal var scheduledRunPending = false
     internal var runName = ""
     internal var activeExecutionId: Long? = null
     var lastRun: RunResult? = null
@@ -695,8 +696,11 @@ class StudioState(
      */
     fun dispose() {
         if (disposed) return
+        if (schedule != null) cancelSchedule("Studio 已关闭，计划已取消")
         flushSave()
         flushConfigPersist()
+        persistUiState()
+        saveStepDraft()
         disposed = true
         diagJob?.cancel()
         codeJob?.cancel()
@@ -746,7 +750,10 @@ class StudioState(
         // when that happened (and keeps a backup when the host supports it).
         val loadWarning = repo.load()
         repo.deferSave = true
-        repo.onDirty = { scheduleSave() }
+        repo.onDirty = {
+            if (activeDraftKey.isNotEmpty()) switchStepDraft()
+            scheduleSave()
+        }
         val savedBridge = readSavedBridgeConfig()
         rememberToken = platform.readTextFile(rememberMarkerPath()) != "0"
         if (rememberToken) loadRememberedTokens()
@@ -756,9 +763,10 @@ class StudioState(
 
         // 界面状态（当前页签 / 面板 / 更新检查开关）随变化自动落盘：退出再回来，仍停在退出前的位置。
         scope.launch {
-            androidx.compose.runtime.snapshotFlow { Triple(pane, mobileSheet, checkUpdatesOnStart) }.collect { persistUiState() }
+            androidx.compose.runtime.snapshotFlow { listOf(pane, mobileSheet, checkUpdatesOnStart, workspace) }.collect { persistUiState() }
         }
 
+        observeStepDrafts()
         startConnectionHeartbeat()
         // 启动几秒后再查一次更新：不抢首屏；只在用户没关掉开关时进行，失败静默。
         if (platform.autoCheckUpdates) scope.launch { delay(5_000); if (checkUpdatesOnStart) checkForUpdate(manual = false) }
@@ -786,6 +794,7 @@ class StudioState(
             (obj["pane"] as? JsonPrimitive)?.contentOrNull?.let { p ->
                 Pane.entries.firstOrNull { it.name == p }?.let { showPane(it) }
             }
+            workspace = WorkspacePrefs.from(obj)
             (obj["sheet"] as? JsonPrimitive)?.contentOrNull?.let { s ->
                 MobileSheet.entries.firstOrNull { it.name == s }?.let { mobileSheet = it }
             }
@@ -796,6 +805,7 @@ class StudioState(
     internal fun persistUiState() {
         val obj = buildJsonObject {
             put("pane", pane.name)
+            workspace.store(this)
             put("sheet", mobileSheet.name)
             put("checkUpdates", checkUpdatesOnStart)
         }
@@ -841,6 +851,7 @@ class StudioState(
     fun showPane(pane: Pane) {
         // 离开真机页时一并退出分步搭建全屏，避免全屏页盖住用户主动切到的面板。
         if (pane != Pane.DEVICE) stepFullscreen = false
+        if (workspace.right == 0f) workspace = workspace.copy(right = 412f)
         this.pane = pane
         // 窄屏/截图模式的可见区域由 mobileSheet 控制：只改 pane 会让画布/旧分栏继续盖住目标页。
         mobileSheet = when (pane) {
@@ -940,6 +951,7 @@ class StudioState(
 
     /** 击键热路径只标脏：300ms 内的连续编辑合并为一次落盘，编码与写盘在 IO 线程。 */
     fun scheduleSave() {
+        if (schedule?.project?.let { it !== repo.current } == true) cancelSchedule("画布或设备已变化，计划已取消")
         if (disposed) return
         saveJob?.cancel()
         saveJob = scope.launch {
@@ -973,51 +985,32 @@ class StudioState(
         }
     }
 
-    // ---- editor intents ------------------------------------------------------
-    fun addBlock(type: String) {
-        val def = com.autojs6.studio.catalog.Catalog.byType(type) ?: return
-        val block = repo.addBlock(type)
-        palettePreferences.used(type)
-        canvasNavigation.locate(repo, block.id)
-        commit()
-        toast("已添加：${com.autojs6.studio.catalog.Catalog.cleanName(def)}")
-    }
-
     /** Drag from the palette onto the canvas. Shared by both panels so they see one gesture. */
     val paletteDrag = com.autojs6.studio.ui.canvas.PaletteDragState()
     internal val canvasNavigation = com.autojs6.studio.ui.canvas.CanvasNavigation()
     internal val palettePreferences = com.autojs6.studio.ui.palette.PalettePreferences(platform)
 
-    /** Inserts a block where it was dropped (one undo step, selected afterwards). */
-    fun dropBlock(type: String, target: com.autojs6.studio.ui.canvas.DropTarget) {
-        val def = com.autojs6.studio.catalog.Catalog.byType(type) ?: return
-        repo.addBlock(type, parentId = target.parentId, slot = target.slot, index = target.index)
-        palettePreferences.used(type)
-        commit()
-        toast("已放入：${com.autojs6.studio.catalog.Catalog.cleanName(def)}")
-    }
-
-    fun removeSelected() {
-        val id = repo.selectedId ?: return
-        repo.removeBlock(id)
-        commit()
-    }
-
-    fun undo() {
-        val label = repo.undo()
-        if (label != null) {
-            commit()
-            toast("撤销：$label")
-        } else toast("没有可撤销的操作")
-    }
-
-    fun redo() {
-        val label = repo.redo()
-        if (label != null) {
-            commit()
-            toast("重做：$label")
-        } else toast("没有可重做的操作")
-    }
+    internal var workspace by mutableStateOf(WorkspacePrefs())
+    internal var insertPoint by mutableStateOf<InsertPoint?>(null)
+    internal var repairTarget by mutableStateOf<BlockRepair?>(null)
+    internal var repairResult by mutableStateOf<String?>(null)
+    internal var drawSwipe by mutableStateOf(false)
+    internal var screenSource by mutableStateOf("")
+    internal var syncBaseline: ScriptBaseline? = null
+    internal var syncConflict by mutableStateOf<SyncConflict?>(null)
+    internal var inspectingId by mutableStateOf<String?>(null)
+    internal var preflight by mutableStateOf("")
+    internal var preflightJob: Job? = null
+    internal var activeDraftKey = ""
+    internal var stepDrafts = emptyMap<String, StepDraft>()
+    internal var draftJob: Job? = null
+    internal var practiceKey by mutableStateOf("")
+    internal var schedule by mutableStateOf<PlannedRun?>(null)
+    internal var scheduleJob: Job? = null
+    internal var scheduleNote by mutableStateOf("")
+    internal var scheduleAlert by mutableStateOf<String?>(null)
+    internal var watchValues by mutableStateOf<Map<String, String>>(emptyMap())
+    internal var watchEnabled by mutableStateOf(false)
 
     // ---- 从原分组文件迁入的状态字段（含后备字段/委托，不能声明为扩展属性） ----
     internal var stepPendingWaitAction: TemplateActionDef? = null

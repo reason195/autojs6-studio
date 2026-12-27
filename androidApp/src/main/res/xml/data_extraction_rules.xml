@@ -15,6 +15,8 @@
         <!-- 本机预置的令牌表：云备份与换机迁移都不该带走。 -->
         <exclude domain="file" path="tokens.presets.local.json" />
         <exclude domain="file" path="tokens.presets.local.json.bak" />
+        <exclude domain="file" path="a6studio.stepdrafts.v1" />
+        <exclude domain="file" path="a6studio.stepdrafts.v1.bak" />
         <exclude domain="file" path="a6studio.toolmodules.v1" />
         <exclude domain="file" path="a6studio.toolmodules.v1.bak" />
     </cloud-backup>
@@ -28,6 +30,8 @@
         <!-- 本机预置的令牌表：云备份与换机迁移都不该带走。 -->
         <exclude domain="file" path="tokens.presets.local.json" />
         <exclude domain="file" path="tokens.presets.local.json.bak" />
+        <exclude domain="file" path="a6studio.stepdrafts.v1" />
+        <exclude domain="file" path="a6studio.stepdrafts.v1.bak" />
         <exclude domain="file" path="a6studio.toolmodules.v1" />
         <exclude domain="file" path="a6studio.toolmodules.v1.bak" />
     </device-transfer>

@@ -135,6 +135,18 @@ class RunDebugTest {
         assertNull(PartialRun.only(project, "missing"))
     }
 
+    @Test fun retryCannotExecuteAnUnselectedAlternativeBranch() {
+        val target = log("target")
+        val other = log("unrelated")
+        val branch = newBlock("if").copy(children = mapOf("body" to listOf(target), "else" to listOf(other)))
+        val project = Project("branch", root = Project.rootBlock().copy(children = mapOf("body" to listOf(branch))))
+        for (plan in listOf(PartialRun.only(project, target.id), PartialRun.from(project, target.id),
+                PartialRun.until(project, target.id))) {
+            assertFalse(CodeGen.code(plan!!.project).contains("unrelated"))
+        }
+        assertNull(PartialRun.firstBreakpoint(listOf(branch.copy(disabled = true)), setOf(target.id)))
+    }
+
     @Test fun breakpointStopsBeforeTheFirstMarkedBlock() {
         val (project, cond, b2) = nestedProject()
         assertEquals(b2.id, PartialRun.firstBreakpoint(project.root.children["body"]!!, setOf(b2.id))?.id)

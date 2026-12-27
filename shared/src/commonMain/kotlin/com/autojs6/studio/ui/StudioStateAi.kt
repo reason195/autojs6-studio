@@ -208,12 +208,13 @@ import kotlinx.coroutines.withContext
     internal fun StudioState.startPractice() {
         val practice = Samples.practiceProject()
         if (!startNewProject(practice)) return
+        practiceKey = com.autojs6.studio.runtime.projectKey(repo.current)
         mobileSheet = MobileSheet.CANVAS
         canvasNavigation.locate(repo, practice.root.children.getValue("body").first().id)
         toast("先改第一块的提示文字，连接手机后点「运行」")
     }
 
-    private fun StudioState.startNewProject(project: com.autojs6.studio.model.Project): Boolean {
+    internal fun StudioState.startNewProject(project: com.autojs6.studio.model.Project): Boolean {
         flushSave()
         // 撤销栈只在内存里：不先入库的话，新空项目会把 project.json 覆盖掉，
         // 关掉应用就再也找不回原项目。
@@ -311,6 +312,8 @@ import kotlinx.coroutines.withContext
     }
 
     fun StudioState.closeOverlay() {
+        if (overlay == Overlay.REVIEW) preflightJob?.cancel()
+        insertPoint = null
         overlay = Overlay.NONE
         // Closing must actually stop the phone calls, not just hide the panel.
         pickerJob?.cancel()
@@ -356,6 +359,7 @@ import kotlinx.coroutines.withContext
             PickKind.SELECTOR -> {
                 if (result.expr != null) patch["expr"] = ParamValue.Text(result.expr)
                 else {
+                    patch["expr"] = ParamValue.Text("")
                     result.by?.let { patch["by"] = ParamValue.Text(it) }
                     result.value?.let { patch["value"] = ParamValue.Text(it) }
                 }

@@ -12,6 +12,7 @@ package com.autojs6.studio.runtime
  */
 object RunTrace {
     /** 日志前缀：纯 ASCII + 竖线，和用户中文日志不会撞。 */
+    const val VALUE_PREFIX = "[a6s:value]|"
     const val PREFIX = "[a6s:step]|"
 
     /** 生成脚本顶部的上报函数（一行，声明提升，放在主流程之后也能被调用）。 */

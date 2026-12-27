@@ -628,7 +628,12 @@ import kotlinx.serialization.json.put
         stepReplaceConfirmOpen = false
         clearAiProjectDrafts()
         repo.snapshot("交互式单步生成")
-        repo.setProjectDirect(project)
+        // 替换主流程时沿用工程身份和草稿。旧工程用名字作键，改名时先给它稳定的创建时间。
+        val current = repo.current
+        val updated = current.copy(name = project.name, root = project.root,
+            createdAt = current.createdAt.takeIf { it > 0 } ?: com.autojs6.studio.platform.nowMillis())
+        if (activeDraftKey.isNotEmpty()) activeDraftKey = com.autojs6.studio.runtime.projectKey(updated)
+        repo.setProjectDirect(updated)
         refreshAll()
         // C1：不清空 stepEntries，保留锚点记忆
         stepCandidates = emptyList()

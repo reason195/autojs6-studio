@@ -60,19 +60,30 @@ object PartialRun {
      * 运行到第一个断点之前。断点按"主程序里从上到下、容器先于其子积木"的顺序取第一个；
      * 没有任何断点、或断点已不在当前工程里时返回 null。
      */
-    fun untilFirstBreakpoint(project: Project, breakpoints: Set<String>): RunPlan? {
+    fun untilFirstBreakpoint(project: Project, breakpoints: Set<String>, after: String? = null): RunPlan? {
         if (breakpoints.isEmpty()) return null
-        val first = firstBreakpoint(project.root.children["body"].orEmpty(), breakpoints) ?: return null
+        val order = mutableListOf<Block>()
+        fun visit(list: List<Block>) {
+            for (block in list) {
+                if (block.disabled) continue
+                order += block
+                block.children.values.forEach(::visit)
+            }
+        }
+        visit(project.root.children["body"].orEmpty())
+        val start = if (after == null) 0 else order.indexOfFirst { it.id == after }.let { if (it < 0) return null else it + 1 }
+        val first = order.drop(start).firstOrNull { it.id in breakpoints } ?: return null
         val plan = until(project, first.id) ?: return null
         return plan.copy(
             label = "运行到断点：${blockName(project, first.id)}",
-            warning = "已在断点前停下，这一块本身没有执行"
+            warning = "将从头运行到断点之前，不执行断点积木"
         )
     }
 
     /** 主程序（不含模块）里第一个命中的断点，顺序与脚本执行顺序一致。 */
     fun firstBreakpoint(body: List<Block>, breakpoints: Set<String>): Block? {
         for (b in body) {
+            if (b.disabled) continue
             if (b.id in breakpoints) return b
             b.children.values.forEach { kids ->
                 firstBreakpoint(kids, breakpoints)?.let { return it }
@@ -109,6 +120,9 @@ object PartialRun {
      * 只把通往目标的那条路径调整成"之前 / 从它开始 / 只有它"。
      */
     private fun replaceInBlock(block: Block, targetId: String, mode: Mode): Block? {
+        // 只保留通向目标的分支，避免重试时条件改变而执行另一侧的动作。
+        fun trimmed(slot: String, children: List<Block>): Block =
+            block.copy(children = block.children.mapValues { (key, _) -> if (key == slot) children else emptyList() })
         for ((slot, kids) in block.children) {
             val idx = kids.indexOfFirst { it.id == targetId }
             if (idx >= 0) {
@@ -117,7 +131,7 @@ object PartialRun {
                     Mode.AT -> kids.drop(idx)
                     Mode.ALONG -> listOf(kids[idx])
                 }
-                return block.copy(children = block.children + (slot to next))
+                return trimmed(slot, next)
             }
             kids.forEachIndexed { i, kid ->
                 val modified = replaceInBlock(kid, targetId, mode) ?: return@forEachIndexed
@@ -126,7 +140,7 @@ object PartialRun {
                     Mode.AT -> listOf(modified) + kids.drop(i + 1)
                     Mode.ALONG -> listOf(modified)
                 }
-                return block.copy(children = block.children + (slot to next))
+                return trimmed(slot, next)
             }
         }
         return null

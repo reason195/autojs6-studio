@@ -307,7 +307,7 @@ private fun ViewTab(label: String, active: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PickerTree(state: StudioState, modifier: Modifier) {
+internal fun PickerTree(state: StudioState, modifier: Modifier) {
     val s = state.pickerState
     if (s.error != null) {
         Column(modifier.padding(12.dp)) {
@@ -372,7 +372,7 @@ private fun PickerTree(state: StudioState, modifier: Modifier) {
 }
 
 @Composable
-private fun PickerShot(state: StudioState, modifier: Modifier) {
+internal fun PickerShot(state: StudioState, modifier: Modifier) {
     val s = state.pickerState
     val dw = s.deviceWidth.coerceAtLeast(1)
     val dh = s.deviceHeight.coerceAtLeast(1)
@@ -515,7 +515,7 @@ private fun PickerShot(state: StudioState, modifier: Modifier) {
                                     val t = minOf(toDevY(a.y), toDevY(b.y))
                                     val r = maxOf(toDevX(a.x), toDevX(b.x))
                                     val bot = maxOf(toDevY(a.y), toDevY(b.y))
-                                    state.pickerDrill(l, t, r, bot)
+                                    state.finishScreenDrag(a.let { toDevX(it.x) to toDevY(it.y) }, toDevX(b.x) to toDevY(b.y), l, t, r, bot)
                                 }
                             }
                         )
