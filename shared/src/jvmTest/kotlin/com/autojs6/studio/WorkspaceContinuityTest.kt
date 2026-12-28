@@ -1,5 +1,11 @@
 package com.autojs6.studio
 
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.use
 import com.autojs6.studio.ai.AiGenMode
 import com.autojs6.studio.ai.AiStepSpec
 import com.autojs6.studio.ai.AiWorkflowPlan
@@ -105,6 +111,34 @@ class WorkspaceContinuityTest {
         }
         assertEquals(0f, WorkspacePrefs().leftFor(900f))
         assertEquals(248f, WorkspacePrefs().leftFor(1280f))
+    }
+
+    @Test fun inspectorOpensADismissibleSheetOrThePropertiesPane() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val state = this
+            val id = repo.scopeList().first().id
+            repo.select(id)
+            ImageComposeScene(
+                width = 760, height = 900, density = Density(1f), coroutineContext = Dispatchers.Unconfined
+            ) {
+                StudioTheme { StudioApp(state) }
+            }.use { scene ->
+                scene.render(0).close()
+                openInspector(isWideWorkspace(760.dp))
+                for (tick in 1L..40L) scene.render(tick * 16_000_000).close()
+                assertEquals(id, inspectingId)
+                // 点真实遮罩，等待 Material3 完成退出动画。仅设置 inspectingId 而未绘制弹层时会失败。
+                val outside = Offset(20f, 200f)
+                scene.sendPointerEvent(PointerEventType.Press, outside)
+                scene.sendPointerEvent(PointerEventType.Release, outside)
+                for (tick in 41L..80L) scene.render(tick * 16_000_000).close()
+                assertNull(inspectingId)
+                assertEquals(id, repo.selectedId)
+            }
+            openInspector(isWideWorkspace(900.dp))
+            assertEquals(Pane.PROPERTIES, pane)
+            assertNull(inspectingId)
+        }
     }
 
     @Test fun insertingInBranchesKeepsOrderAndRejectsChangedCanvas() = runBlocking(Dispatchers.Main) {

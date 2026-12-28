@@ -139,7 +139,7 @@ private fun StudioAppContent(state: StudioState) {
             )
         } else {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val wide = maxWidth >= 900.dp
+                val wide = isWideWorkspace(maxWidth)
                 if (wide) {
                     // 底栏在宽屏也保留：顶栏去掉后，项目名 / 双连接灯 / 三点菜单都在这里。
                     Column(Modifier.fillMaxSize()) {

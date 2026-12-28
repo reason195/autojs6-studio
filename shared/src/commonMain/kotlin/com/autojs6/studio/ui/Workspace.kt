@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.catalog.Catalog
@@ -25,6 +26,8 @@ import kotlinx.serialization.json.*
 
 internal val LocalEditor = staticCompositionLocalOf<StudioState> { error("缺少编辑器") }
 internal val LocalSeparateInspector = compositionLocalOf { false }
+
+fun isWideWorkspace(width: Dp) = width >= 900.dp
 
 internal enum class Spacing(val title: String, val gap: Int) {
     DENSE("紧凑", 2), NORMAL("标准", 6), ROOMY("舒适", 12)
@@ -187,15 +190,18 @@ private fun DockLogs(state: StudioState) {
     }
 }
 
+fun StudioState.openInspector(wide: Boolean) {
+    val id = repo.selectedId ?: return
+    if (wide) showPane(Pane.PROPERTIES) else inspectingId = id
+}
+
 @Composable
 internal fun InspectorShortcut(state: StudioState, wide: Boolean) {
     val id = state.repo.selectedId
     var aiOpen by remember(id) { mutableStateOf(false) }
     if (id != null && !state.multiEdit) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).background(Palette.panelAlt)) {
-            QuietTextAction("编辑属性") {
-                if (wide) state.showPane(Pane.PROPERTIES) else state.inspectingId = id
-            }
+            QuietTextAction("编辑属性") { state.openInspector(wide) }
             QuietTextAction(if (aiOpen) "收起 AI" else "AI 副驾") { aiOpen = !aiOpen }
             QuietTextAction("＋ 下一步") { state.openInsertAfter(id) }
             if (state.canRepairSelector(id)) QuietTextAction("查找控件") { state.openScreenEditor(id) }
@@ -236,10 +242,6 @@ internal fun InspectorSheet(state: StudioState) {
     val id = state.inspectingId ?: return
     if (state.repo.selectedId != id) {
         LaunchedEffect(id) { state.inspectingId = null }
-        return
-    }
-    if (state.platformRef.name == "headless") {
-        InspectorSheetForScreenshot(state)
         return
     }
     ModalBottomSheet(onDismissRequest = { state.inspectingId = null }, containerColor = Palette.panel) {

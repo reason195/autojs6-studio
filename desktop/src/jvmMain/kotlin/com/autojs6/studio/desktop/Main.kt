@@ -21,6 +21,8 @@ import com.autojs6.studio.ui.Pane
 import com.autojs6.studio.ui.closeUsbTunnel
 import com.autojs6.studio.ui.openAudit
 import com.autojs6.studio.ui.dismissGuide
+import com.autojs6.studio.ui.isWideWorkspace
+import com.autojs6.studio.ui.openInspector
 import com.autojs6.studio.ui.openQuickStart
 import com.autojs6.studio.ui.openTemplates
 import com.autojs6.studio.ui.openStepBuilder
@@ -261,8 +263,8 @@ private class DesktopPlatform(
  *
  * 用内存工程 + [HeadlessPlatform]，绝不读写用户的 `~/.a6studio`。可选环境变量：
  *  - `A6STUDIO_WIDTH` / `A6STUDIO_HEIGHT`（像素，默认 1440×900）
- *  - `A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help`
- *  - `A6STUDIO_SCREENSHOT_ACTION=guide|guide-connected|practice|templates|library|audit|recorder|run|step`
+ *  - `A6STUDIO_SCREENSHOT_PANE=code|run|diag|device|ai|help|screen|properties`
+ *  - `A6STUDIO_SCREENSHOT_ACTION=guide|guide-connected|practice|templates|library|audit|recorder|run|step|inspector|commands|flow|starters|review`
  *  - `A6STUDIO_SCREENSHOT_THEME=dark|light`
  *  - `A6STUDIO_SCREENSHOT_FRAMES=1..8`（可选，保存 `-frame0..N.png` 并保留最终路径）
  */
@@ -306,7 +308,6 @@ private fun runScreenshot(path: String) {
             "practice", "inspector" -> {
                 state.repo.setProjectDirect(com.autojs6.studio.model.Samples.practiceProject())
                 state.repo.select(state.repo.scopeList().first().id)
-                if (action == "inspector") setInternal(state, "inspectingId", state.repo.selectedId)
                 state.refreshCode()
                 state.recomputeDiag()
             }
@@ -330,7 +331,7 @@ private fun runScreenshot(path: String) {
                 setInternal(state, "stepLayoutNodes", fakeLayoutNodes())
             }
         }
-        when (System.getenv("A6STUDIO_SCREENSHOT_PANE")?.trim()?.lowercase()) {
+        if (action != "inspector") when (System.getenv("A6STUDIO_SCREENSHOT_PANE")?.trim()?.lowercase()) {
             "properties" -> state.showPane(Pane.PROPERTIES)
             "screen" -> state.showPane(Pane.SCREEN)
             "code" -> state.showPane(Pane.CODE)
@@ -349,8 +350,7 @@ private fun runScreenshot(path: String) {
         ) {
             StudioTheme(style = style) { StudioApp(state) }
         }.use { scene ->
-            // 第一帧建立布局；第二帧让入场动画与 LaunchedEffect 收敛后再截。
-            scene.render(0)
+            scene.render(0).close()
             // 给 LaunchedEffect 里的 Dispatchers.Default 查询（如最近项目）留出落回 UI 状态的时间。
             Thread.sleep(150)
             // UI 核对用：连接灯在没连设备时是灰的/不显示。A6STUDIO_FAKE_CONN=ok,err 可强制两路状态，
@@ -359,20 +359,32 @@ private fun runScreenshot(path: String) {
                 parts.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() }?.let { state.autojs6Conn = it }
                 parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { state.proxyPinConn = it }
             }
+            // 先让画布完成布局，再走「编辑属性」的同一入口。Material3 的 Dialog 在后续帧建立锚点并滑入。
+            val inspector = action == "inspector"
+            if (inspector) state.openInspector(isWideWorkspace(width.dp))
             val frameCount = System.getenv("A6STUDIO_SCREENSHOT_FRAMES")?.toIntOrNull()?.coerceIn(1, 8) ?: 1
             val frameTimes = if (frameCount == 1) listOf(600_000_000L)
             else (0 until frameCount).map { 600_000_000L * it / (frameCount - 1) }
+            var nextTick = 0L
             frameTimes.forEachIndexed { index, frameTime ->
-                val image = scene.render(frameTime)
-                val data = image.encodeToData(EncodedImageFormat.PNG)
-                    ?: error("PNG 编码失败")
+                // 即使只保存终帧也要推进动画，避免从首帧直接跳到 600ms 时抽屉还在屏外。
+                if (inspector) {
+                    while (nextTick < frameTime) {
+                        scene.render(nextTick).close()
+                        nextTick += 16_000_000L
+                    }
+                    if (nextTick == frameTime) nextTick += 16_000_000L
+                }
+                val bytes = scene.render(frameTime).use { image ->
+                    image.encodeToData(EncodedImageFormat.PNG)?.use { it.bytes } ?: error("PNG 编码失败")
+                }
                 val output = if (frameCount == 1) File(path) else {
                     val file = File(path)
                     File(file.parentFile, "${file.nameWithoutExtension}-frame$index.${file.extension}")
                 }
                 output.absoluteFile.parentFile?.mkdirs()
-                output.writeBytes(data.bytes)
-                if (frameCount > 1 && index == frameTimes.lastIndex) File(path).writeBytes(data.bytes)
+                output.writeBytes(bytes)
+                if (frameCount > 1 && index == frameTimes.lastIndex) File(path).writeBytes(bytes)
             }
         }
         println("screenshot: ${File(path).absolutePath} (${width}x$height, ${if (dark) "dark" else "light"})")
