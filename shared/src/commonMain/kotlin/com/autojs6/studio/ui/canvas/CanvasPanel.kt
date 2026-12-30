@@ -245,11 +245,11 @@ internal fun CanvasPanel(
         if (body.isEmpty()) {
             item(key = "empty-guide") {
                 EmptyStateCard(
-                    title = "画布还是空的",
+                    title = if (module == null) "画布还是空的" else "模块还没有积木",
                     subtitle = "添加积木开始拼装，或在「快速开始」新建三步练习项目。",
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    SmallButton("+ 添加积木", primary = true) { onShowPalette() }
+                    if (onToggleMulti == null && drag?.active != true) SmallButton("+ 添加积木", primary = true) { onShowPalette() }
                     SmallButton("浏览官方示例") { onTemplates() }
                     SmallButton("快速开始") { onShowGuide() }
                 }

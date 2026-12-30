@@ -94,7 +94,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("AI 零代码脚本生成", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
-                Text("描述需求 → 生成/控机探索 → 审阅人话步骤 → 一键写入画布", fontSize = 11.sp, color = Palette.textDim)
+                Text("模型 · ${state.llmProvider.label}。发送至云端前请核对外发预览。", fontSize = 11.sp, color = Palette.textDim)
             }
             val currentPlan = state.aiWorkflowPlan
             when {
@@ -102,69 +102,6 @@ private fun AiWorkflowSubPane(state: StudioState) {
                 state.aiAgentRunning -> Badge("控机中", BadgeKind.RUN)
                 currentPlan != null -> Badge("${currentPlan.steps.size} 步", BadgeKind.OK)
             }
-        }
-
-        val needsModelKey = when (state.llmProvider) {
-            LlmProviderId.GEMINI -> state.llmConfig.geminiApiKey.isBlank()
-            LlmProviderId.OPENAI_COMPATIBLE -> state.llmConfig.openAiBaseUrl.isBlank() || state.llmConfig.openAiApiKey.isBlank()
-            LlmProviderId.AUTO -> state.llmConfig.geminiApiKey.isBlank() &&
-                (state.llmConfig.openAiBaseUrl.isBlank() || state.llmConfig.openAiApiKey.isBlank())
-            LlmProviderId.OLLAMA, LlmProviderId.LMSTUDIO -> false
-        }
-        if (needsModelKey) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Palette.panelAlt)
-                    .border(1.dp, Palette.warn.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    "请先配置外部模型（或改选本机 Ollama / LM Studio），未配置时请点「模型配置」填写。",
-                    fontSize = 10.5.sp,
-                    color = Palette.warn,
-                    modifier = Modifier.weight(1f)
-                )
-                SmallButton("模型配置") { modelConfigOpen = true }
-            }
-        }
-
-        // 未连真机 / 已感知页面上下文的友好引导条
-        if (state.bridgeUrl.isBlank()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Palette.panelAlt)
-                    .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    "未连接真机：仍可直接生成离线脚本；如需自动读屏幕控件或 AI 控机，请先连真机。",
-                    fontSize = 10.5.sp,
-                    color = Palette.textDim,
-                    modifier = Modifier.weight(1f)
-                )
-                SmallButton("去连接真机") {
-                    state.showPane(Pane.DEVICE)
-                    state.mobileSheet = MobileSheet.DEVICE
-                }
-            }
-        } else if (state.stepAllBoundsNodes.isNotEmpty() || state.stepDeepLinks.isNotEmpty()) {
-            val ctxParts = buildList {
-                if (state.stepAllBoundsNodes.isNotEmpty()) add("当前页 ${state.stepAllBoundsNodes.size} 个控件")
-                if (state.stepDeepLinks.isNotEmpty()) add("${state.stepDeepLinks.size} 条深链")
-            }
-            Text(
-                "已连接真机（已感知${ctxParts.joinToString(" · ")}）",
-                fontSize = 10.5.sp,
-                color = Palette.ok
-            )
         }
 
         // 生成模式切换
@@ -294,6 +231,68 @@ private fun AiWorkflowSubPane(state: StudioState) {
             SmallButton(if (advancedOptionsOpen) "⚙️ 收起选项" else "⚙️ 上下文选项") {
                 advancedOptionsOpen = !advancedOptionsOpen
             }
+        }
+
+        val needsModelKey = when (state.llmProvider) {
+            LlmProviderId.GEMINI -> state.llmConfig.geminiApiKey.isBlank()
+            LlmProviderId.OPENAI_COMPATIBLE -> state.llmConfig.openAiBaseUrl.isBlank() || state.llmConfig.openAiApiKey.isBlank()
+            LlmProviderId.AUTO -> state.llmConfig.geminiApiKey.isBlank() &&
+                (state.llmConfig.openAiBaseUrl.isBlank() || state.llmConfig.openAiApiKey.isBlank())
+            LlmProviderId.OLLAMA, LlmProviderId.LMSTUDIO -> false
+        }
+        if (needsModelKey) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.panelAlt)
+                    .border(1.dp, Palette.warn.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "尚未配置云端模型。也可在模型配置中选择本机服务。",
+                    fontSize = 10.5.sp,
+                    color = Palette.warn,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 未连真机 / 已感知页面上下文的友好引导条
+        if (state.bridgeUrl.isBlank()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Palette.panelAlt)
+                    .border(1.dp, Palette.borderSoft, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "读取屏幕或控机前请先连接真机。",
+                    fontSize = 10.5.sp,
+                    color = Palette.textDim,
+                    modifier = Modifier.weight(1f)
+                )
+                SmallButton("去连接真机") {
+                    state.showPane(Pane.DEVICE)
+                    state.mobileSheet = MobileSheet.DEVICE
+                }
+            }
+        } else if (state.stepAllBoundsNodes.isNotEmpty() || state.stepDeepLinks.isNotEmpty()) {
+            val ctxParts = buildList {
+                if (state.stepAllBoundsNodes.isNotEmpty()) add("当前页 ${state.stepAllBoundsNodes.size} 个控件")
+                if (state.stepDeepLinks.isNotEmpty()) add("${state.stepDeepLinks.size} 条深链")
+            }
+            Text(
+                "已连接真机（已感知${ctxParts.joinToString(" · ")}）",
+                fontSize = 10.5.sp,
+                color = Palette.ok
+            )
         }
 
         val optionSummary = buildString {
@@ -658,7 +657,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
     // 3. 大模型通道与密钥配置（折叠，支持 Gemini / OpenAI 兼容 / Ollama / LM Studio）
     CollapsibleCard(
         title = "大模型引擎配置",
-        subtitle = "当前：${state.llmProvider.label}（请先配置外部模型，未配置时点此展开填写）",
+        subtitle = "当前模型 · ${state.llmProvider.label}",
         expanded = modelConfigOpen,
         onToggle = { modelConfigOpen = !modelConfigOpen }
     ) {

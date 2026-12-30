@@ -99,40 +99,16 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
     }
 
     Column(modifier) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "静态诊断 + 运行后诊断",
-                fontSize = 12.sp, fontWeight = FontWeight.Medium, color = P.textDim
-            )
-            Spacer(Modifier.weight(1f))
-            Badge(
-                when {
-                    emptyProject -> "待添加积木"
-                    summary.errors > 0 -> "${summary.errors} 错误 · ${summary.warns} 建议"
-                    summary.warns > 0 -> "${summary.warns} 建议"
-                    summary.infos > 0 -> "${summary.infos} 条提示"
-                    else -> "健康"
-                },
-                when {
-                    emptyProject -> BadgeKind.IDLE
-                    summary.errors > 0 -> BadgeKind.ERR
-                    summary.warns > 0 -> BadgeKind.WARN
-                    summary.infos > 0 -> BadgeKind.IDLE
-                    else -> BadgeKind.OK
-                }
+        if (issues.isNotEmpty()) {
+            DiagHealthSummaryCard(
+                summary = summary,
+                emptyProject = emptyProject,
+                onlyFixable = onlyFixable,
+                onToggleFilter = { onlyFixable = it },
+                onFixAll = { state.applyAllDiagAutoFixes() },
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
             )
         }
-        DiagHealthSummaryCard(
-            summary = summary,
-            emptyProject = emptyProject,
-            onlyFixable = onlyFixable,
-            onToggleFilter = { onlyFixable = it },
-            onFixAll = { state.applyAllDiagAutoFixes() },
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-        )
         LazyColumn(
             Modifier.weight(1f).padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -145,7 +121,12 @@ fun DiagPane(state: StudioState, modifier: Modifier = Modifier) {
                         subtitle = if (emptyProject) "先在积木栏添加积木，或从「快速开始 / 浏览官方示例」载入流程后再诊断。"
                         else "静态检查未发现隐患。修改积木或运行后可随时回来复查。"
                     ) {
-                        SmallButton(if (emptyProject) "去运行页" else "切到运行页", primary = true) { state.showPane(Pane.RUN) }
+                        if (emptyProject) {
+                            SmallButton("添加积木", primary = true) { state.openInsert() }
+                        } else {
+                            SmallButton("重新检查") { state.recomputeDiag() }
+                            SmallButton("切到运行页", primary = true) { state.showPane(Pane.RUN) }
+                        }
                     }
                 }
             } else if (shownIssues.isEmpty()) {

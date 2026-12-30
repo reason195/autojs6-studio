@@ -2,11 +2,22 @@ package com.autojs6.studio
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.use
 import com.autojs6.studio.ai.AiGenMode
+import com.autojs6.studio.ai.InlineCopilotAction
+import com.autojs6.studio.ai.InlinePatchPreview
+import com.autojs6.studio.bridge.DeviceInfo
+import com.autojs6.studio.ui.canvas.DropCard
+import com.autojs6.studio.ui.canvas.DropContainer
+import com.autojs6.studio.ui.canvas.DropTarget
+import com.autojs6.studio.ui.panes.CodePane
+import com.autojs6.studio.ui.panes.runTargetLabel
 import com.autojs6.studio.ai.AiStepSpec
 import com.autojs6.studio.ai.AiWorkflowPlan
 import com.autojs6.studio.catalog.Catalog
@@ -24,6 +35,7 @@ import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
+import org.jetbrains.skia.Bitmap
 import kotlin.test.*
 
 class WorkspaceContinuityTest {
@@ -151,6 +163,190 @@ class WorkspaceContinuityTest {
             undo()
             assertFalse(insertHere("log"))
             assertEquals(1, repo.containerList(branch.id, "else")!!.size)
+        }
+    }
+
+    @Test fun relativeInsertKeepsAnchorAndContinuousOrderInMainAndModule() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.emptyProject()) {
+            val first = repo.addBlock("log")
+            openInsertBefore(first.id)
+            assertTrue(insertHere("toast"))
+            assertTrue(insertHere("sleep"))
+            openInsertAfter(first.id)
+            assertTrue(insertHere("if"))
+            val branch = repo.scopeList().last()
+            openInsertBefore(branch.id)
+            assertTrue(insertHere("waitText"))
+            assertEquals(listOf("toast", "sleep", "log", "waitText", "if"), repo.scopeList().map { it.type })
+            openInsert(branch.id, "else", 0)
+            assertTrue(insertHere("sleep"))
+            val child = repo.selectedId!!
+            openInsertBefore(child)
+            assertTrue(insertHere("log"))
+            openInsertAfter(child)
+            assertTrue(insertHere("toast"))
+            assertEquals(listOf("log", "sleep", "toast"), repo.containerList(branch.id, "else")!!.map { it.type })
+            assertTrue(repo.containerList(branch.id, "body")!!.isEmpty())
+            repo.addModule("测试模块")
+            openInsert()
+            assertTrue(insertHere("log"))
+            val anchor = repo.selectedId!!
+            openInsertBefore(anchor)
+            assertTrue(insertHere("sleep"))
+            openInsertAfter(anchor)
+            assertTrue(insertHere("toast"))
+            assertEquals(listOf("sleep", "log", "toast"), repo.scopeList().map { it.type })
+            undo()
+            assertEquals(listOf("sleep", "log"), repo.scopeList().map { it.type })
+        }
+    }
+
+    @Test fun insertCannotCrossProjectsScopesOrSelectionModesAndDragStillTargetsSlots() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val id = repo.scopeList().first().id
+            repo.addModule("测试")
+            openInsertBefore(id)
+            assertNull(insertPoint)
+            openInsert()
+            repo.setScope(Scope.Root)
+            assertFalse(insertHere("sleep"))
+            toggleMultiEdit()
+            openInsertAfter(id)
+            assertNull(insertPoint)
+            toggleMultiEdit()
+            paletteDrag.registerContainer(DropContainer("root", "body", 1, Rect(0f, 0f, 300f, 400f)))
+            paletteDrag.registerContainer(DropContainer(id, "else", 1, Rect(10f, 20f, 270f, 200f)))
+            paletteDrag.registerCard(DropCard("child", id, "else", 0, Rect(20f, 30f, 260f, 180f)))
+            paletteDrag.start("toast", Offset(40f, 50f))
+            openInsertBefore(id)
+            assertNull(insertPoint)
+            assertEquals(DropTarget(id, "else", 0), paletteDrag.target)
+            paletteDrag.move(Offset(0f, 100f))
+            assertEquals("toast" to DropTarget(id, "else", 1), paletteDrag.end())
+            openInsertAfter(id)
+            val other = repo.current.copy(name = "另一个工程")
+            repo.setProjectDirect(other)
+            val opened = repo.current
+            assertEquals(other, opened)
+            assertFalse(insertHere("log"))
+            assertSame(opened, repo.current)
+            assertNull(insertPoint)
+        }
+    }
+
+    @Test fun deviceModelSurvivesRunStatusButNeverChangesTargetsWithTheAddress() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.emptyProject()) {
+            assertEquals("尚未配置真机", runTargetLabel())
+            bridgeUrl = "https://one.invalid/mcp"
+            val device = DeviceInfo(manufacturer = "Test", model = "Long model name ".repeat(5).trim())
+            deviceInfo = device
+            deviceStatusLevel = "ok"
+            for (status in listOf("run", "ok", "err")) {
+                runStatusLevel = status
+                assertEquals(device.label, runTargetLabel())
+            }
+            bridgeUrl += "/"
+            assertEquals(device.label, runTargetLabel())
+            bridgeUrl = "https://two.invalid/mcp"
+            assertNull(deviceInfo)
+            assertEquals("目标设备待确认", runTargetLabel())
+            assertEquals("idle", deviceStatusLevel)
+        }
+    }
+
+    @Test fun inlineCloudApprovalRejectsChangedBlockOrProjectWithoutSending() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val id = repo.scopeList().first().id
+            repo.select(id)
+            llmProvider = com.autojs6.studio.ai.LlmProviderId.GEMINI
+            llmConfig = llmConfig.copy(geminiApiKey = "fake-test-only")
+            requestAiInlineCopilot(InlineCopilotAction.COMMENT)
+            val preview = assertNotNull(pendingAiInlineCloudPreview)
+            repo.select(repo.scopeList().last().id)
+            confirmAiInlineCloudSend()
+            assertEquals(preview, pendingAiInlineCloudPreview)
+            assertNull(aiInlineJob)
+            repo.addBlock("sleep")
+            repo.select(id)
+            confirmAiInlineCloudSend()
+            assertNull(aiInlineJob)
+            assertNull(pendingAiInlineCloudPreview)
+            assertContains(aiInlineStatus, "工程已变化")
+        }
+    }
+
+    @Test fun longInlinePreviewsKeepApprovalControlsReachableAtPhoneWidth() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val state = this
+            val id = repo.scopeList().first().id
+            repo.select(id)
+            aiInlineTargetBlockId = id
+            val longText = "等待控件再执行下一步。".repeat(120)
+            pendingAiInlineCloudPreview = longText
+            ImageComposeScene(width = 360, height = 240, density = Density(1f, 1.25f),
+                coroutineContext = Dispatchers.Unconfined) {
+                StudioTheme { AiInlineCopilotBar(state, Modifier.heightIn(max = 240.dp)) }
+            }.use { scene ->
+                var tick = 0L
+                fun render() { repeat(3) { scene.render(++tick * 16_000_000L).close() } }
+                fun click(x: Float) {
+                    render()
+                    val pos = Offset(x, 210f)
+                    scene.sendPointerEvent(PointerEventType.Press, pos)
+                    scene.sendPointerEvent(PointerEventType.Release, pos)
+                    render()
+                }
+                click(320f)
+                assertNull(pendingAiInlineCloudPreview)
+                val before = repo.current
+                val patch = InlinePatchPreview(true, InlineCopilotAction.REWRITE, explanation = longText,
+                    before = before, after = before.copy(name = "已应用测试"))
+                aiInlinePreview = patch
+                repo.select(repo.scopeList().last().id)
+                // 选中状态已变更，上一帧的回调仍可能到达。
+                applyAiInlinePreview()
+                assertSame(before, repo.current)
+                assertSame(patch, aiInlinePreview)
+                click(100f)
+                assertSame(before, repo.current)
+                assertNotNull(aiInlinePreview)
+                click(320f)
+                assertNull(aiInlinePreview)
+                repo.select(id)
+                aiInlineTargetBlockId = id
+                aiInlinePreview = patch
+                click(100f)
+                assertEquals(patch.after, repo.current)
+                undo()
+                assertEquals(before, repo.current)
+            }
+        }
+    }
+
+    @Test fun scrollingToTheRightKeepsTheEndOfLongCodeVisible() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val state = this
+            val id = repo.scopeList().first().id
+            // 行首和行尾之间只放空格。横滑到最右侧后，画面上应只剩行尾标记。
+            codeMarkers = listOf(CodeLine("log('" + " ".repeat(600) + "END_TAG');", id, false))
+            ImageComposeScene(width = 360, height = 180, density = Density(1f, 1.5f),
+                coroutineContext = Dispatchers.Unconfined) {
+                StudioTheme { CodePane(state) }
+            }.use { scene ->
+                var tick = 0L
+                fun hasTextAtRight(): Boolean {
+                    repeat(4) { scene.render(++tick * 16_000_000L).close() }
+                    return scene.render(++tick * 16_000_000L).use { frame ->
+                        Bitmap.makeFromImage(frame).use { pixels ->
+                            val background = pixels.getColor(180, 150)
+                            (70..130).any { y -> (260..355).any { x -> pixels.getColor(x, y) != background } }
+                        }
+                    }
+                }
+                assertFalse(hasTextAtRight())
+                scene.sendPointerEvent(PointerEventType.Scroll, Offset(180f, 100f), scrollDelta = Offset(2000f, 0f))
+                assertTrue(hasTextAtRight(), "横滑至最右端应能看到行尾")
+            }
         }
     }
 

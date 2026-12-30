@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import com.autojs6.studio.ui.deviceSyncLabel
 import com.autojs6.studio.ui.syncToDevice
 import com.autojs6.studio.ui.locateBlockForLog
@@ -46,6 +47,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,15 +116,9 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
         }
         Divider()
         val hScroll = rememberScrollState()
-        val widest = remember(lines) {
-            var widestCols = 0
-            for (l in lines) {
-                var cols = 0
-                for (ch in l.text) cols += if (ch.code >= 0x2E80) 2 else 1
-                if (cols > widestCols) widestCols = cols
-            }
-            widestCols
-        }
+        val density = LocalDensity.current
+        val scale = density.fontScale.coerceAtLeast(1f)
+        val gutter = (lines.size.toString().length.coerceAtLeast(3) * 7 + 11).dp * scale
         val syntax = if (P.isDark) com.autojs6.studio.ui.code.SyntaxColors.Dark else com.autojs6.studio.ui.code.SyntaxColors.Light
         val styled = remember(lines, syntax) {
             com.autojs6.studio.ui.code.JsSyntaxHighlighter.highlightLines(lines.map { it.text }, syntax)
@@ -130,50 +127,56 @@ fun CodePane(state: StudioState, modifier: Modifier = Modifier) {
             var n = 0
             IntArray(lines.size) { idx -> if (lines[idx].isEmptyMarker) 0 else ++n }
         }
-        LazyColumn(
-            Modifier.weight(1f).background(P.codeBg).horizontalScroll(hScroll),
-            state = listState,
-            contentPadding = PaddingValues(vertical = 8.dp)
-        ) {
-            items(count = lines.size) { i ->
-                val line = lines[i]
-                if (line.isEmptyMarker) {
-                    Box(Modifier.height(0.dp))
-                } else {
-                    val isHl = i in highlighted
-                    Row(
-                        Modifier
-                            .widthIn(min = 420.dp)
-                            .width((widest * 7.8f + 68).dp.coerceAtLeast(420.dp))
-                            // C2：点代码行反选产生它的积木（代码 → 画布）
-                            .then(
-                                line.blockId?.let { id -> Modifier.clickable { state.locateOnCanvas(id) } } ?: Modifier
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(P.codeBg)) {
+            // 按实际字形测量。已见过的最宽行滚出视口后，保留横向位置和整行高亮。
+            var rowWidth by remember(lines, density, maxWidth) { mutableStateOf(maxWidth) }
+            LazyColumn(
+                Modifier.horizontalScroll(hScroll).onSizeChanged { size ->
+                    rowWidth = with(density) { size.width.toDp() }
+                },
+                state = listState,
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                items(count = lines.size) { i ->
+                    val line = lines[i]
+                    if (line.isEmptyMarker) {
+                        Box(Modifier.height(0.dp))
+                    } else {
+                        val isHl = i in highlighted
+                        Row(
+                            Modifier
+                                .widthIn(min = rowWidth)
+                                // C2：点代码行反选产生它的积木（代码 → 画布）
+                                .then(
+                                    line.blockId?.let { id -> Modifier.clickable { state.locateOnCanvas(id) } } ?: Modifier
+                                )
+                                .background(if (isHl) P.codeHl else Color.Transparent)
+                                .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+                        ) {
+                            // 选中积木对应行：左侧 3dp accent 指示条
+                            Box(Modifier.width(3.dp).fillMaxHeight().background(if (isHl) P.accent else Color.Transparent))
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                lineNumbers[i].toString().padStart(3, ' '),
+                                fontSize = 10.5.sp,
+                                color = P.textDim.copy(alpha = 0.45f),
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1, softWrap = false,
+                                modifier = Modifier.width(gutter).padding(vertical = 1.5.dp)
                             )
-                            .background(if (isHl) P.codeHl else Color.Transparent)
-                            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-                    ) {
-                        // 选中积木对应行：左侧 3dp accent 指示条
-                        Box(Modifier.width(3.dp).fillMaxHeight().background(if (isHl) P.accent else Color.Transparent))
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            lineNumbers[i].toString().padStart(3, ' '),
-                            fontSize = 10.5.sp,
-                            color = P.textDim.copy(alpha = 0.45f),
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.width(32.dp).padding(vertical = 1.5.dp)
-                        )
-                        // gutter 分隔线
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(P.borderSoft))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            if (line.text.isEmpty()) androidx.compose.ui.text.AnnotatedString(" ") else styled[i],
-                            fontSize = 11.5.sp,
-                            color = P.text,
-                            modifier = Modifier.padding(vertical = 1.5.dp),
-                            fontFamily = FontFamily.Monospace,
-                            softWrap = false,
-                            maxLines = 1
-                        )
+                            // gutter 分隔线
+                            Box(Modifier.width(1.dp).fillMaxHeight().background(P.borderSoft))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (line.text.isEmpty()) androidx.compose.ui.text.AnnotatedString(" ") else styled[i],
+                                fontSize = 11.5.sp,
+                                color = P.text,
+                                modifier = Modifier.padding(top = 1.5.dp, bottom = 1.5.dp, end = 12.dp),
+                                fontFamily = FontFamily.Monospace,
+                                softWrap = false,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -239,11 +242,7 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Badge(state.runStatus, badgeKindOf(state.runStatusLevel))
                     Text(
-                        when {
-                            state.running -> "正在真机执行并同步日志…"
-                            deviceReady -> state.deviceInfo?.label ?: "真机已就绪"
-                            else -> "未连接真机"
-                        },
+                        state.runTargetLabel(),
                         fontSize = 11.sp, color = P.textDim,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
@@ -266,28 +265,11 @@ fun RunPane(state: StudioState, modifier: Modifier = Modifier) {
             RunHistoryCard(state)
         }
 
-        if (!deviceReady) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                StudioCard(
-                    accentBorder = P.warn.copy(alpha = 0.45f),
-                    contentPadding = PaddingValues(12.dp)
-                ) {
-                    Text(
-                        "真机尚未连接",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = P.text
-                    )
-                    Text(
-                        "先在「真机 → 连接」填好 AutoJs6 地址并连上手机，再点本页右上角「▶ 运行」即可直接发到真机执行并查看实时日志。",
-                        fontSize = 11.5.sp,
-                        color = P.textDim,
-                        lineHeight = 17.sp
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SmallButton("去连接真机", primary = true) { state.openDeviceConnection() }
-                    }
-                }
+        if (!deviceReady && !state.running) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("连接 AutoJs6 后可查看实时日志", fontSize = 11.5.sp, color = P.textDim, modifier = Modifier.weight(1f))
+                SmallButton("去连接真机") { state.openDeviceConnection() }
             }
         }
 

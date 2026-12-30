@@ -134,8 +134,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
 
         when (tab) {
             "connect" -> {
-            // AutoJs6 连接主卡：高频动作（选设备 → 连接 / 剪贴板导入）一眼直达，
-            // 已连接后设备参数与插件清单默认折叠为一行紧凑摘要，让下方 ProxyPin 卡片一屏可见。
+            // 先显示已核实的设备摘要，手动配置和其他服务默认折叠。
             var ajConfigOpen by remember(project.bridge.url) {
                 mutableStateOf(!connected && (state.bridgeUrl.isBlank() || project.bridge.devices.isEmpty()))
             }
@@ -147,82 +146,8 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                 StudioCard(contentPadding = PaddingValues(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("AutoJs6 真机", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = P.text, modifier = Modifier.weight(1f))
-                        Badge(state.deviceStatusText.removePrefix("真机："), badgeKindOf(state.deviceStatusLevel))
-                    }
-
-                    // 已保存设备下拉
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        var expanded by remember { mutableStateOf(false) }
-                        androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                    .background(P.codeBg)
-                                    .border(1.dp, P.border, RoundedCornerShape(8.dp))
-                                    .clickable { expanded = true }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    project.bridge.devices.firstOrNull { it.url == project.bridge.url }?.let {
-                                        val host = it.url.removePrefix("http://").removePrefix("https://").removeSuffix("/mcp")
-                                        "${it.name} · $host"
-                                    } ?: if (state.bridgeUrl.isNotBlank()) state.bridgeUrl.removePrefix("http://").removeSuffix("/mcp")
-                                    else "选择已保存设备（${project.bridge.devices.size}）",
-                                    fontSize = 12.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                                )
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = P.textDim, modifier = Modifier.size(16.dp))
-                            }
-                            androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                if (project.bridge.devices.isEmpty()) {
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = { Text("暂无已保存设备", fontSize = 12.sp, color = P.textDim) },
-                                        onClick = { expanded = false }
-                                    )
-                                }
-                                project.bridge.devices.forEach { d ->
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("${d.name} · ${d.url}", fontSize = 12.sp, modifier = Modifier.weight(1f))
-                                                Text(
-                                                    "✕",
-                                                    fontSize = 11.sp,
-                                                    color = P.err.copy(alpha = 0.8f),
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(4.dp))
-                                                        .clickable {
-                                                            expanded = false
-                                                            state.deleteSavedDevice(d.url)
-                                                        }
-                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        },
-                                        onClick = { expanded = false; state.switchDevice(d.url) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SmallButton("连接设备", primary = true) { state.connectDevice() }
-                        SmallButton(if (!connected) "从剪贴板导入 MCP 配置" else "从剪贴板导入", primary = !connected && state.bridgeUrl.isBlank()) {
-                            state.importMcpFromClipboard()
-                        }
-                        // 同机回环（Android）与 USB 直连（桌面）两种免手填的入口，按平台出现。
-                        DeviceConnectExtras(state)
-                        SmallButton("Ping") { state.pingDevice() }
-                        SmallButton("手机脚本") { state.openDeviceScriptsDialog() }
-                        if (state.onFloatingBarToggle != null) {
-                            SmallButton(
-                                if (state.floatingBarOn) "悬浮条 ✓" else "悬浮条",
-                                primary = state.floatingBarOn
-                            ) { state.setFloatingBar(!state.floatingBarOn) }
-                        }
+                        Badge(if (connected) "已连接" else state.deviceStatusText.removePrefix("真机："),
+                            badgeKindOf(state.deviceStatusLevel))
                     }
 
                     state.deviceInfo?.let { info ->
@@ -248,7 +173,7 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = P.text,
-                                        maxLines = 1,
+                                        maxLines = if (deviceDetailOpen) Int.MAX_VALUE else 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
@@ -320,6 +245,81 @@ fun DevicePane(state: StudioState, modifier: Modifier = Modifier) {
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // 已保存设备下拉
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        var expanded by remember { mutableStateOf(false) }
+                        androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                    .background(P.codeBg)
+                                    .border(1.dp, P.border, RoundedCornerShape(8.dp))
+                                    .clickable { expanded = true }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    project.bridge.devices.firstOrNull { it.url == project.bridge.url }?.let {
+                                        val host = it.url.removePrefix("http://").removePrefix("https://").removeSuffix("/mcp")
+                                        "${it.name} · $host"
+                                    } ?: if (state.bridgeUrl.isNotBlank()) state.bridgeUrl.removePrefix("http://").removeSuffix("/mcp")
+                                    else "选择已保存设备（${project.bridge.devices.size}）",
+                                    fontSize = 12.sp, color = P.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                                )
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = P.textDim, modifier = Modifier.size(16.dp))
+                            }
+                            androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                if (project.bridge.devices.isEmpty()) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text("暂无已保存设备", fontSize = 12.sp, color = P.textDim) },
+                                        onClick = { expanded = false }
+                                    )
+                                }
+                                project.bridge.devices.forEach { d ->
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text("${d.name} · ${d.url}", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                                Text(
+                                                    "✕",
+                                                    fontSize = 11.sp,
+                                                    color = P.err.copy(alpha = 0.8f),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .clickable {
+                                                            expanded = false
+                                                            state.deleteSavedDevice(d.url)
+                                                        }
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        },
+                                        onClick = { expanded = false; state.switchDevice(d.url) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SmallButton("连接设备", primary = true) { state.connectDevice() }
+                        SmallButton(if (!connected) "从剪贴板导入 MCP 配置" else "从剪贴板导入", primary = !connected && state.bridgeUrl.isBlank()) {
+                            state.importMcpFromClipboard()
+                        }
+                        // 同机回环（Android）与 USB 直连（桌面）两种免手填的入口，按平台出现。
+                        DeviceConnectExtras(state)
+                        SmallButton("Ping") { state.pingDevice() }
+                        SmallButton("手机脚本") { state.openDeviceScriptsDialog() }
+                        if (state.onFloatingBarToggle != null) {
+                            SmallButton(
+                                if (state.floatingBarOn) "关闭悬浮条" else "悬浮条",
+                                primary = state.floatingBarOn
+                            ) { state.setFloatingBar(!state.floatingBarOn) }
                         }
                     }
 
@@ -921,7 +921,7 @@ internal fun StepControlOverlayCard(
                     state.stepperQuickPressKey("notifications", "打开通知栏", recordToScript)
                     onDismiss()
                 }
-                SmallButton(if (state.floatingBarOn) "悬浮条 ✓" else "悬浮条") {
+                SmallButton(if (state.floatingBarOn) "关闭悬浮条" else "悬浮条") {
                     state.setFloatingBar(!state.floatingBarOn)
                     onDismiss()
                 }

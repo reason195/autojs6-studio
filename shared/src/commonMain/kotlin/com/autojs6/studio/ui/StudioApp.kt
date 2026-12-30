@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -499,8 +500,11 @@ internal fun ProjectLibraryDialog(state: StudioState) {
         title = { Text("项目库", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.text) },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("当前：${state.repo.current.name}", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Palette.accent)
-                if (LibraryUi.entries.isEmpty()) Text("库里还没有其他项目。", fontSize = 11.5.sp, color = Palette.textDim)
+                Text("正在编辑 · ${state.repo.current.name}", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Palette.accent)
+                SmallButton("复制当前项目") { state.duplicateCurrentProject() }
+                HorizontalDivider(color = Palette.borderSoft)
+                Text(if (LibraryUi.entries.isEmpty()) "库里还没有其他项目。" else "切换到已保存项目",
+                    fontSize = 11.5.sp, color = Palette.textDim)
                 LibraryUi.entries.forEach { e ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Column(Modifier.weight(1f)) {
@@ -523,7 +527,6 @@ internal fun ProjectLibraryDialog(state: StudioState) {
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 com.autojs6.studio.ui.panes.SmallButton("新建项目", primary = true) { state.newLibraryProject() }
-                com.autojs6.studio.ui.panes.SmallButton("复制当前") { state.duplicateCurrentProject() }
                 com.autojs6.studio.ui.panes.SmallButton("关闭") { state.closeProjectLibrary() }
             }
         }

@@ -81,17 +81,6 @@ internal fun BlockActionBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            ActionPill(Icons.Filled.KeyboardArrowUp, "上移") { repo.shiftBlock(block.id, -1); onCommit() }
-            ActionPill(Icons.Filled.KeyboardArrowDown, "下移") { repo.shiftBlock(block.id, 1); onCommit() }
-            ActionPill(Icons.Filled.AddCircle, "复制") { repo.duplicateBlock(block.id); onCommit() }
-            ActionPill(Icons.Filled.Clear, if (block.disabled) "启用" else "跳过") { repo.toggleDisabled(block.id); onCommit() }
-            if (onToggleBreakpoint != null) {
-                TextPill(
-                    label = if (isBreakpoint) "断点 ✓" else "断点",
-                    active = isBreakpoint,
-                    onClick = { onToggleBreakpoint(block.id) }
-                )
-            }
             if (onRunBlock != null) {
                 Box {
                     TextPill(label = "▶ 试跑", onClick = { runMenu = true })
@@ -107,6 +96,17 @@ internal fun BlockActionBar(
                         }
                     }
                 }
+            }
+            ActionPill(Icons.Filled.KeyboardArrowUp, "上移") { repo.shiftBlock(block.id, -1); onCommit() }
+            ActionPill(Icons.Filled.KeyboardArrowDown, "下移") { repo.shiftBlock(block.id, 1); onCommit() }
+            ActionPill(Icons.Filled.AddCircle, "复制") { repo.duplicateBlock(block.id); onCommit() }
+            ActionPill(Icons.Filled.Clear, if (block.disabled) "启用" else "跳过") { repo.toggleDisabled(block.id); onCommit() }
+            if (onToggleBreakpoint != null) {
+                TextPill(
+                    label = if (isBreakpoint) "断点 ✓" else "断点",
+                    active = isBreakpoint,
+                    onClick = { onToggleBreakpoint(block.id) }
+                )
             }
             if (onAskAiAboutBlock != null) {
                 ActionPill(Icons.Filled.Search, "AI建议") { onAskAiAboutBlock(block) }

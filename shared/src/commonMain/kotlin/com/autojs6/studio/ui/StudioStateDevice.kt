@@ -61,6 +61,13 @@ import kotlinx.serialization.json.contentOrNull
         bridge.setUrl(bridgeUrl)
     }
 
+    internal fun StudioState.resetDeviceSummary() {
+        deviceInfo = null
+        deviceStatusText = "真机：未连接"
+        deviceStatusLevel = "idle"
+        autojs6Conn = "idle"
+    }
+
     fun StudioState.connectDevice() {
         // 用户可能刚敲完地址就点连接：先把防抖窗口里的输入落盘，再去握手。
         flushConfigPersist()

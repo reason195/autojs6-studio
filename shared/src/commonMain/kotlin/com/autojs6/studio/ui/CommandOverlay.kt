@@ -23,6 +23,7 @@ import com.autojs6.studio.store.LibraryEntry
 import com.autojs6.studio.store.ProjectLibrary
 import com.autojs6.studio.ui.canvas.locateOnCanvas
 import com.autojs6.studio.ui.fields.SearchField
+import com.autojs6.studio.ui.panes.SmallButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -97,12 +98,16 @@ internal fun CommandOverlay(state: StudioState) {
             SearchField(query, { query = it }, "搜功能、项目、模块或积木", Modifier.fillMaxWidth(), focusRequester = focus)
             if (matches.isEmpty()) Text("没有匹配项，换个关键词试试", color = Palette.textDim)
             key(query) {
+                val groups = remember(matches) { matches.groupBy { it.group } }
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(matches) { cmd ->
-                        Row(Modifier.fillMaxWidth().clickable { close(); cmd.action() }.padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(cmd.group, fontSize = 12.sp, color = Palette.accent, modifier = Modifier.width(76.dp), maxLines = 1)
-                            Text(cmd.title, fontSize = 14.sp, color = Palette.text, maxLines = 2)
+                    groups.forEach { (group, commands) ->
+                        item {
+                            Text(group, fontSize = 12.sp, color = Palette.accent, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                        }
+                        items(commands) { cmd ->
+                            Text(cmd.title, fontSize = 14.sp, color = Palette.text, maxLines = 2,
+                                modifier = Modifier.fillMaxWidth().clickable { close(); cmd.action() }.padding(vertical = 12.dp))
                         }
                     }
                 }
@@ -124,7 +129,14 @@ internal fun FlowOverlay(state: StudioState) {
                     QuietTextAction(if (value == scope) "✓ $label" else label) { scope = value }
                 }
             }
-            if (rows.isEmpty()) Text("此处还没有积木", color = Palette.textDim)
+            if (rows.isEmpty()) {
+                Text("此处还没有积木", color = Palette.textDim, modifier = Modifier.padding(vertical = 12.dp))
+                SmallButton("回画布添加积木", primary = true) {
+                    state.repo.setScope(scope)
+                    state.mobileSheet = MobileSheet.CANVAS
+                    state.openInsert()
+                }
+            }
             LazyColumn(Modifier.fillMaxSize()) {
                 items(rows, key = { it.id }) { row ->
                     val indent = (row.depth.coerceAtMost(7) * 20).dp

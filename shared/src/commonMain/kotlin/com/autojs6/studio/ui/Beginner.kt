@@ -298,7 +298,7 @@ fun TemplateOverlay(state: StudioState) {
                             if (at.deviceSamplesFromCache && at.deviceSamples.isNotEmpty()) {
                                 "当前显示离线缓存的 ${at.deviceSamples.size} 个官方示例，连接手机后可刷新"
                             } else {
-                                "来自真机 AutoJs6 官方示例（autojs6://samples/），支持预览源码、统计映射并一键导入运行"
+                                "先预览源码或导入画布。要立即执行，请在详情中选「导入并运行」。"
                             },
                             fontSize = 11.5.sp, color = Palette.textDim
                         )
@@ -328,7 +328,7 @@ fun TemplateOverlay(state: StudioState) {
                             enabled = connected && !at.deviceSamplesLoading
                         ) { state.loadDeviceSamples() }
                     }
-                    FlowRow(
+                    if (at.deviceSamples.isNotEmpty()) FlowRow(
                         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -402,7 +402,9 @@ fun TemplateOverlay(state: StudioState) {
                                     ) {
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
+                                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 Badge(cat.label, BadgeKind.RUN)
                                                 if (src.isNotBlank()) {
                                                     Badge("已缓存", BadgeKind.OK)
@@ -419,7 +421,7 @@ fun TemplateOverlay(state: StudioState) {
                                             }
                                             Text(sample.uri.removePrefix("autojs6://samples/"), fontSize = 10.sp, color = Palette.textDim)
                                         }
-                                        SmallButton("详情", enabled = !at.sampleDetailLoading) {
+                                        SmallButton("预览", enabled = !at.sampleDetailLoading) {
                                             state.openOfficialSampleDetail(sample)
                                         }
                                         SmallButton("导入画布", primary = true, enabled = !at.sampleImporting) {
@@ -604,7 +606,6 @@ fun QuickStart(state: StudioState) {
                     Modifier.widthIn(max = 620.dp).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    RecentProjects(state)
                     QuickStartCard(
                         icon = Icons.Filled.Build,
                         title = if (connected) "真机分步搭建" else "连接手机",
@@ -615,6 +616,13 @@ fun QuickStart(state: StudioState) {
                         primary = true, accent = Palette.accent, cardPad = cardPad,
                         onClick = { state.openFromQuickStart { state.openDeviceGuide() } }
                     )
+                    QuickStartCard(
+                        icon = Icons.Filled.Edit, title = "我的第一个脚本", tag = "可离线编辑",
+                        hint = "用提示、等待和日志三块积木练习。当前项目会先存入项目库，连接手机后可试跑。",
+                        actionLabel = "新建练习项目", primary = false, accent = Palette.info, cardPad = cardPad,
+                        onClick = { state.openFromQuickStart { state.startPractice() } }
+                    )
+                    RecentProjects(state)
                     if (connected || cached) {
                         QuickStartCard(
                             icon = Icons.AutoMirrored.Filled.List,
@@ -624,14 +632,6 @@ fun QuickStart(state: StudioState) {
                                 else "可浏览已缓存的示例。已保存源码的示例还能离线导入。",
                             actionLabel = "选择示例", primary = false, accent = Palette.info, cardPad = cardPad,
                             onClick = { state.openFromQuickStart { state.openTemplates() } }
-                        )
-                    }
-                    if (!connected && !cached) {
-                        QuickStartCard(
-                            icon = Icons.Filled.Edit, title = "我的第一个脚本", tag = "可离线编辑",
-                            hint = "用提示、等待和日志三块积木练习。当前项目会先存入项目库，连接手机后可试跑。",
-                            actionLabel = "新建练习项目", primary = false, accent = Palette.info, cardPad = cardPad,
-                            onClick = { state.openFromQuickStart { state.startPractice() } }
                         )
                     }
                     Row(
@@ -648,11 +648,6 @@ fun QuickStart(state: StudioState) {
                         }
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             SmallButton("项目库") { state.openFromQuickStart { state.openProjectLibrary() } }
-                        }
-                        if (connected || cached) {
-                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                SmallButton("新建练习") { state.openFromQuickStart { state.startPractice() } }
-                            }
                         }
                     }
                 }

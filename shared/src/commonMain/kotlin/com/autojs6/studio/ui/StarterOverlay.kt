@@ -79,7 +79,9 @@ internal fun StarterOverlay(state: StudioState) {
     }
     OverlayFrame("场景模板", "生成前会将原工程存入项目库", { state.overlay = Overlay.NONE }) { mod ->
         Column(mod.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("离线练习", color = Palette.text, fontSize = 14.sp)
             SmallButton("新建三步练习 · 有操作提示") { state.startPractice() }
+            Text("常用模板", color = Palette.text, fontSize = 14.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Starter.entries.forEach { kind -> SmallButton(kind.title, primary = template == kind) { template = kind } }
             }

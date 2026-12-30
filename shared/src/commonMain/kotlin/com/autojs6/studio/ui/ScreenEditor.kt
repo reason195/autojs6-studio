@@ -37,7 +37,11 @@ internal fun ScreenEditor(state: StudioState) {
     }
     Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            SmallButton(if (ready) "刷新画面" else "读取画面", primary = true, enabled = !s.busy) {
+            SmallButton(when {
+                state.bridgeUrl.isBlank() -> "连接真机"
+                ready -> "刷新画面"
+                else -> "读取画面"
+            }, primary = true, enabled = !s.busy) {
                 if (state.bridgeUrl.isBlank()) state.openDeviceConnection() else state.readScreen()
             }
             if (ready) {
@@ -53,7 +57,7 @@ internal fun ScreenEditor(state: StudioState) {
         }
         if (!ready) {
             Text(if (state.bridgeUrl.isBlank()) "请先连接 AutoJs6 真机" else "读取当前截图，点选要添加或修复的控件。", color = Palette.textDim)
-            SmallButton("连接真机") { state.openDeviceConnection() }
+            if (state.bridgeUrl.isNotBlank()) QuietTextAction("更换设备") { state.openDeviceConnection() }
             return@Column
         }
         Text(s.error ?: when {
@@ -67,7 +71,8 @@ internal fun ScreenEditor(state: StudioState) {
         if (s.region != null) QuietTextAction("退出框选") { state.pickerClearRegion() }
         if (s.view == PickerView.SHOT) PickerShot(state, Modifier.weight(1f).fillMaxWidth())
         else PickerTree(state, Modifier.weight(1f).fillMaxWidth())
-        Column(Modifier.fillMaxWidth().heightIn(max = 236.dp).verticalScroll(rememberScrollState()),
+        val details = key(s.selected, state.repairResult) { rememberScrollState() }
+        Column(Modifier.fillMaxWidth().heightIn(max = 236.dp).verticalScroll(details),
             verticalArrangement = Arrangement.spacedBy(5.dp)) {
             if (state.drawSwipe) {
                 val (a, b) = s.swipePoints
@@ -83,6 +88,7 @@ internal fun ScreenEditor(state: StudioState) {
                     SmallButton("从头完整运行") { state.run() }
                     QuietTextAction("完成") { state.repairResult = null }
                 }
+                return@Column
             }
             if (repair != null) {
                 Text("原定位  $old", color = Palette.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -106,16 +112,23 @@ internal fun ScreenEditor(state: StudioState) {
                 }
                 if (candidate != null) {
                     Text("${candidate.by} = ${candidate.value} ${candidate.compass}", fontSize = 12.sp, color = Palette.textDim)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SmallButton("仅验证") { state.confirmScreenAction(null, candidate) }
-                        if (repair != null) {
-                            SmallButton("仅替换此块定位", primary = true) { state.confirmScreenAction(repair.original.type, candidate) }
-                        } else {
+                    if (repair == null) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf("clickNode" to "点击", "waitText" to "等待", "expectText" to "确认成功",
                                 "existsVar" to "判断存在", "nodeTextVar" to "读取文本").forEach { (type, label) ->
                                 SmallButton("＋ $label", primary = type == "clickNode") { state.confirmScreenAction(type, candidate) }
                             }
                         }
+                    }
+                }
+            }
+        }
+        if (!state.drawSwipe && state.repairResult == null && s.selected != null && candidate?.unique == true) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SmallButton("仅验证", enabled = !s.busy) { state.confirmScreenAction(null, candidate) }
+                if (repair != null) {
+                    SmallButton("仅替换此块定位", primary = true, enabled = !s.busy) {
+                        state.confirmScreenAction(repair.original.type, candidate)
                     }
                 }
             }

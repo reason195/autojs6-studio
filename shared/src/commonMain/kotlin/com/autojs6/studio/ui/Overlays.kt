@@ -832,18 +832,17 @@ fun AuditOverlay(state: StudioState) {
 
     OverlayFrame(
         title = "选择器体检",
-        subtitle = if (rows.isEmpty()) "—" else "${rows.size} 个选择器 · 唯一 $ok · 问题 $bad · 可修 $fixable",
+        subtitle = if (rows.isEmpty()) "" else "${rows.size} 个选择器 · 唯一 $ok · 问题 $bad · 可修 $fixable",
         onClose = { state.closeOverlay() },
-        headerActions = {
+        headerActions = if (rows.isEmpty()) null else ({
             SmallButton("体检全部") { state.rerunAudit() }
             SmallButton("修好 $fixable 处", primary = fixable > 0) { state.applyAuditFixes() }
             SmallButton("复制报告") { state.copyAuditReport() }
-        }
+        })
     ) { bodyMod ->
         Column(bodyMod) {
-            RecorderModeBar(state)
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                if (rows.isEmpty()) item { EmptyHint("项目里没有 by/value 选择器积木（只有表达式或坐标类积木时没有可体检项）。") }
+                if (rows.isEmpty()) item { EmptyHint(state.auditNote.ifBlank { "当前工程没有可体检的选择器积木。" }) }
                 // 逐条回填体检结果时列表内容在变，索引 key 会整表闪烁。
                 items(count = rows.size, key = { "${rows[it].blockId}|${rows[it].by}|${rows[it].value}" }) { i ->
                     val r = rows[i]
@@ -891,7 +890,7 @@ fun AuditOverlay(state: StudioState) {
                     }
                 }
             }
-            Text(
+            if (rows.isNotEmpty()) Text(
                 state.auditNote.ifEmpty { "体检只检查当前页面，不会改动脚本；点击「修好」会自动备份，随时可撤销。" },
                 fontSize = 10.5.sp, color = Palette.textDim,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
@@ -916,12 +915,14 @@ fun RecorderOverlay(state: StudioState) {
             SmallButton(if (recording) "停止" else "开始录制", primary = !recording, enabled = !fetching) {
                 if (recording) state.recorderStop() else state.recorderStart()
             }
-            SmallButton("生成积木（新 ${s.freshCount}）", enabled = !fetching) { state.generateFromRecording() }
-            // 读取中禁用：连点会并发 fetchEvents，事件列表被覆盖，freshCount 也随之错乱。
+            if (s.events.isNotEmpty()) {
+                SmallButton("生成积木（新 ${s.freshCount}）", enabled = !fetching && s.freshCount > 0) { state.generateFromRecording() }
+                SmallButton("导出脚本", enabled = !fetching) { state.recorderExportScript() }
+                SmallButton("清空", enabled = !fetching) { state.confirmClearRecording = true }
+            }
+            // 即使本地无记录，也要允许取回只在手机上的录制文件。
             SmallButton(if (fetching) "读取中…" else "读取并生成", enabled = !fetching) { state.recorderFetchAndGenerate() }
-            SmallButton("导出脚本") { state.recorderExportScript() }
             SmallButton("导入文件", enabled = !fetching) { state.recorderImport() }
-            SmallButton("清空", enabled = !fetching && s.events.isNotEmpty()) { state.confirmClearRecording = true }
         }
     ) { bodyMod ->
         Column(bodyMod) {
@@ -931,7 +932,7 @@ fun RecorderOverlay(state: StudioState) {
                     item {
                         EmptyHint(
                             if (recording) "已开始录制，请在手机上操作…"
-                            else "暂无录制操作。点「开始录制」后在手机上点按或滑动即可。"
+                            else "还没有本地记录。已有手机录制文件可直接读取。"
                         )
                     }
                 }
@@ -960,9 +961,7 @@ fun RecorderOverlay(state: StudioState) {
                 }
             }
             Text(
-                s.note.ifEmpty {
-                    "点「开始录制」后去手机上正常点按或滑动；操作完点「停止」，再点「读取并生成」即可转为积木。"
-                },
+                s.note.ifEmpty { "点「开始录制」后在手机上操作，点「停止」后再「读取并生成」。" },
                 fontSize = 10.5.sp, color = Palette.textDim,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
             )

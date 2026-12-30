@@ -651,8 +651,13 @@ class StudioState(
     internal var trafficPayloadRaw: String = "{}"
     var trafficStatus by mutableStateOf("")
         internal set
-    var bridgeUrl by mutableStateOf("")
-        internal set
+    private var targetUrl by mutableStateOf("")
+    var bridgeUrl: String
+        get() = targetUrl
+        internal set(value) {
+            if (normUrl(value) != normUrl(targetUrl)) resetDeviceSummary()
+            targetUrl = value
+        }
     var bridgeToken by mutableStateOf("")
         internal set
     var rememberToken by mutableStateOf(true)

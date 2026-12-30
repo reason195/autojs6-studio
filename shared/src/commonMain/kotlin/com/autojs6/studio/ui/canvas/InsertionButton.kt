@@ -23,8 +23,15 @@ internal fun InsertionButton(parent: String, slot: String, index: Int) {
     if (state.multiEdit || state.paletteDrag.active) return
     val spacing = state.workspace.spacing
     val touch = state.platformRef.name == "android"
+    if (touch) {
+        // 主程序和模块共用画布空态。只给空分支留一个明确的入口。
+        if (index == 0 && parent != state.repo.scopeRootId() && state.repo.containerList(parent, slot).isNullOrEmpty()) {
+            com.autojs6.studio.ui.panes.SmallButton("＋ 添加积木") { state.openInsert(parent, slot, 0) }
+        }
+        return
+    }
     if (spacing == Spacing.DENSE && index == 0 && !state.repo.containerList(parent, slot).isNullOrEmpty()) return
-    Box(Modifier.fillMaxWidth().height(if (touch) 44.dp else (18 + spacing.gap).dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().height((18 + spacing.gap).dp), contentAlignment = Alignment.Center) {
         Box(Modifier.width(1.dp).fillMaxHeight().background(Palette.border))
         Box(
             Modifier.fillMaxHeight().width(48.dp).clip(CircleShape)

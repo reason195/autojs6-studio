@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,17 +36,21 @@ import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.run
 import com.autojs6.studio.ui.stopRun
 
+internal fun StudioState.runTargetLabel(): String = when {
+    bridgeUrl.isBlank() -> "尚未配置真机"
+    deviceStatusLevel == "run" -> "正在连接真机…"
+    else -> deviceInfo?.label ?: "目标设备待确认"
+}
+
 /** 画布试跑保留编辑位置，点状态条查看日志。 */
 @Composable
 internal fun MobileRunBar(state: StudioState) {
     val needsSetup = !state.running && state.bridgeUrl.isBlank()
     val status = when {
-        needsSetup -> "尚未配置真机"
         // 运行中直接报"第几块"，不用切到运行页也能看见进度
         state.running && state.runStepCount > 0 -> "正在执行第 ${state.runStepCount} 块"
         state.running -> "正在执行…"
-        state.runStatusLevel != "idle" -> state.runStatus
-        else -> state.deviceInfo?.label ?: "查看运行日志"
+        else -> state.runStatus
     }
     Row(
         Modifier.fillMaxWidth().background(Palette.panel).padding(horizontal = 12.dp, vertical = 4.dp),
@@ -52,17 +58,20 @@ internal fun MobileRunBar(state: StudioState) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
-            Modifier.weight(1f).height(44.dp).clickable { state.showPane(Pane.RUN) },
+            Modifier.weight(1f).heightIn(min = 44.dp).clickable { state.showPane(Pane.RUN) },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                status, color = when (state.runStatusLevel) {
+            Column(Modifier.weight(1f)) {
+                Text(state.runTargetLabel(), color = Palette.text, fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(status, color = when (state.runStatusLevel) {
                     "err" -> Palette.err
                     "ok" -> Palette.ok
-                    else -> Palette.text
-                }, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-            )
+                    "warn" -> Palette.warn
+                    else -> Palette.textDim
+                }, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Text("日志 ›", fontSize = 12.sp, color = Palette.accent)
         }
         if (needsSetup) {

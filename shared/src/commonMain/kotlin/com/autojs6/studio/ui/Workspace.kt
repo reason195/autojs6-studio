@@ -13,7 +13,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import com.autojs6.studio.platform.safeAreaInsets
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -199,18 +203,21 @@ fun StudioState.openInspector(wide: Boolean) {
 internal fun InspectorShortcut(state: StudioState, wide: Boolean) {
     val id = state.repo.selectedId
     var aiOpen by remember(id) { mutableStateOf(false) }
-    if (id != null && !state.multiEdit) {
+    if (id != null && !state.multiEdit && !state.paletteDrag.active) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).background(Palette.panelAlt)) {
             QuietTextAction("编辑属性") { state.openInspector(wide) }
             QuietTextAction(if (aiOpen) "收起 AI" else "AI 副驾") { aiOpen = !aiOpen }
-            QuietTextAction("＋ 下一步") { state.openInsertAfter(id) }
+            if (state.platformRef.name == "android") {
+                QuietTextAction("前插") { state.openInsertBefore(id) }
+                QuietTextAction("后插") { state.openInsertAfter(id) }
+            } else {
+                QuietTextAction("＋ 下一步") { state.openInsertAfter(id) }
+            }
             if (state.canRepairSelector(id)) QuietTextAction("查找控件") { state.openScreenEditor(id) }
         }
     }
     if (aiOpen || state.pendingAiInlineCloudPreview != null || state.aiInlinePreview != null || state.aiInlineBusy) {
-        Box(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-            AiInlineCopilotBar(state)
-        }
+        AiInlineCopilotBar(state, Modifier.heightIn(max = 240.dp))
     }
 }
 
@@ -229,8 +236,11 @@ internal fun Inspector(state: StudioState) {
                     state.openPicker(id, k, kind)
                 }, { state.commit() })
             }
+            HorizontalDivider(color = Palette.borderSoft)
+            Text("推荐下一步", color = Palette.textDim, fontSize = 12.sp)
             SuggestionRow(state, block)
         }
+        HorizontalDivider(color = Palette.borderSoft)
         SmallButton("查看变量与运行检查") { state.inspectingId = null; state.openReview() }
         DensityButton(state)
     }
@@ -244,11 +254,21 @@ internal fun InspectorSheet(state: StudioState) {
         LaunchedEffect(id) { state.inspectingId = null }
         return
     }
+    val bottomInset = safeAreaInsets().bottom
+    val density = LocalDensity.current
+    var hidden by remember(id) { mutableStateOf(0.dp) }
     ModalBottomSheet(onDismissRequest = { state.inspectingId = null }, containerColor = Palette.panel) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("编辑属性", color = Palette.text, modifier = Modifier.weight(1f))
             SmallButton("完成", primary = true) { state.inspectingId = null }
         }
-        Box(Modifier.fillMaxWidth().heightIn(max = 460.dp).imePadding()) { Inspector(state) }
+        // 半展开时抽屉整体向下平移。保持外框与锚点不变，只缩短内部滚动区。
+        Box(Modifier.fillMaxWidth().height(460.dp).imePadding().onGloballyPositioned { coords ->
+            val safeEnd = coords.findRootCoordinates().size.height - bottomInset
+            val overflow = coords.positionInRoot().y + coords.size.height - safeEnd
+            hidden = with(density) { overflow.coerceIn(0f, coords.size.height.toFloat()).toDp() }
+        }.padding(bottom = hidden)) {
+            Inspector(state)
+        }
     }
 }

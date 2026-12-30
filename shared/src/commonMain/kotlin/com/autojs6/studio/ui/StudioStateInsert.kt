@@ -22,9 +22,14 @@ internal fun StudioState.openInsert(parent: String = repo.scopeRootId(), slot: S
     overlay = Overlay.INSERT
 }
 
-internal fun StudioState.openInsertAfter(id: String) {
+internal fun StudioState.openInsertBefore(id: String) = openRelativeInsert(id, after = false)
+
+internal fun StudioState.openInsertAfter(id: String) = openRelativeInsert(id, after = true)
+
+private fun StudioState.openRelativeInsert(id: String, after: Boolean) {
+    if (multiEdit || paletteDrag.active || repo.scopeOfBlock(id) != repo.currentScope) return
     val where = repo.locate(id) ?: return
-    openInsert(where.parentId, where.slot, where.index + 1)
+    openInsert(where.parentId, where.slot, if (after) where.index + 1 else where.index)
 }
 
 internal fun StudioState.insertHere(type: String, params: Map<String, ParamValue> = emptyMap()): Boolean {

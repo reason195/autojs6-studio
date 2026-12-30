@@ -36,7 +36,7 @@ enum class ButtonVariant { Primary, Secondary, Ghost, Danger }
 
 @Composable
 fun SmallButton(label: String, primary: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) =
-    SmallButton(label, if (primary) ButtonVariant.Primary else ButtonVariant.Secondary, null, enabled, onClick)
+    SmallButton(label, if (primary) ButtonVariant.Primary else ButtonVariant.Secondary, null, enabled, onClick = onClick)
 
 @Composable
 fun SmallButton(
@@ -44,6 +44,7 @@ fun SmallButton(
     variant: ButtonVariant,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val primary = variant == ButtonVariant.Primary
@@ -73,7 +74,7 @@ fun SmallButton(
     }
     val borderColor = if (variant == ButtonVariant.Danger) P.err.copy(alpha = 0.5f) else P.border
     Box(
-        Modifier
+        modifier
             // 手机端可点击控件至少保留 44dp 触控高度，避免 32dp 小按钮在真机上频繁点偏。
             .heightIn(min = 44.dp)
             .clip(shape)

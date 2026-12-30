@@ -4,12 +4,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.ui.canvas.locateOnCanvas
+import com.autojs6.studio.ui.components.CollapsibleCard
 import com.autojs6.studio.ui.components.StudioCard
 import com.autojs6.studio.ui.fields.InlineField
 import com.autojs6.studio.ui.panes.SmallButton
@@ -17,14 +19,19 @@ import com.autojs6.studio.ui.panes.SmallButton
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReviewOverlay(state: StudioState) {
+    var variablesOpen by remember { mutableStateOf(state.watchEnabled) }
+    var devicesOpen by remember { mutableStateOf(false) }
+    var scheduleOpen by remember { mutableStateOf(state.schedule != null) }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     var minutes by remember { mutableStateOf("10") }
     var confirm by remember { mutableStateOf(false) }
     var targets by remember(state.repo.current.bridge) { mutableStateOf(emptySet<String>()) }
     val close = { state.preflightJob?.cancel(); state.overlay = Overlay.NONE }
     OverlayFrame("运行前检查", state.repo.current.name, close) { mod ->
-        Column(mod.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(mod.verticalScroll(scroll).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             StudioCard {
-                Text(state.preflight, color = Palette.text, fontSize = 14.sp)
+                Text(state.preflight.ifBlank { "点击刷新检查，查看当前工程和设备状态" }, color = Palette.text, fontSize = 14.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallButton("刷新检查") { state.checkReadiness() }
                     SmallButton("真机设置") { close(); state.openDeviceConnection() }
@@ -32,8 +39,7 @@ internal fun ReviewOverlay(state: StudioState) {
                     SmallButton("去运行", primary = true) { close(); state.showPane(Pane.RUN) }
                 }
             }
-            StudioCard {
-                Text("变量 · ${state.repo.scopeLabel()}", color = Palette.text, fontWeight = FontWeight.SemiBold)
+            CollapsibleCard("变量 · ${state.repo.scopeLabel()}", variablesOpen, { variablesOpen = !variablesOpen }) {
                 Text("按参数和表达式查找可能的引用。开启观察后，下一次运行会把数值和布尔值写入手机控制台。请避免观察敏感数据。", color = Palette.textDim, fontSize = 12.sp)
                 SmallButton(if (state.watchEnabled) "停止观察并清空" else "观察数值和布尔值", enabled = !state.running) {
                     state.watchEnabled = !state.watchEnabled
@@ -53,8 +59,7 @@ internal fun ReviewOverlay(state: StudioState) {
                     }
                 }
             }
-            StudioCard {
-                Text("多设备兼容性检查", color = Palette.text, fontWeight = FontWeight.SemiBold)
+            CollapsibleCard("多设备兼容性检查", devicesOpen, { devicesOpen = !devicesOpen }) {
                 Text("选择已保存的设备，逐台读取版本、分辨率、无障碍和目标应用。结果显示在本页顶部，不切换运行目标或执行脚本。", color = Palette.textDim, fontSize = 12.sp)
                 val devices = state.repo.current.bridge.devices
                 if (devices.isEmpty()) Text("连接成功后可在这里选择设备", color = Palette.textDim)
@@ -67,6 +72,7 @@ internal fun ReviewOverlay(state: StudioState) {
                     }
                 }
                 SmallButton("检查所选设备（${targets.size}）", enabled = targets.isNotEmpty()) {
+                    scope.launch { scroll.scrollTo(0) }
                     state.checkReadiness(devices.map { it.url }.filter { it in targets })
                 }
                 Text("多设备运行记录", color = Palette.text, fontWeight = FontWeight.SemiBold)
@@ -82,8 +88,7 @@ internal fun ReviewOverlay(state: StudioState) {
                     }
                 }
             }
-            StudioCard {
-                Text("单次定时运行", color = Palette.text, fontWeight = FontWeight.SemiBold)
+            CollapsibleCard("单次定时运行", scheduleOpen, { scheduleOpen = !scheduleOpen }) {
                 Text("仅当前会话有效。保持 Studio 开启，修改工程、切换设备或另行运行都会取消本次计划。", color = Palette.textDim, fontSize = 12.sp)
                 state.runHistory.filter { it.scheduled }.take(3).forEach { record ->
                     Text("${record.device} · ${record.statusLabel} · ${record.durationMs}ms" +

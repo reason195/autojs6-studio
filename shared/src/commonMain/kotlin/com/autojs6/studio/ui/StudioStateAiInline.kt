@@ -62,7 +62,7 @@ fun StudioState.requestAiInlineCopilot(action: InlineCopilotAction = aiInlineAct
             append(bundle.prompt.take(1200))
             if (bundle.prompt.length > 1200) append("\n…")
         }
-        aiInlineStatus = "即将把脱敏上下文发送至云端模型，请核对预览后点「确认生成」"
+        aiInlineStatus = "即将把脱敏上下文发送至云端模型，请核对预览后点「确认发送并生成」"
         return
     }
     pendingAiInlineRequest = null
@@ -74,7 +74,13 @@ fun StudioState.requestAiInlineCopilot(action: InlineCopilotAction = aiInlineAct
 
 fun StudioState.confirmAiInlineCloudSend() {
     val req = pendingAiInlineRequest ?: return
-    if (aiInlineBusy) return
+    if (anyAiBusy() || repo.selectedId != req.blockId) return
+    if (repo.current != pendingAiInlineBaseProject) {
+        cancelAiInlineCloudSend()
+        aiInlineStatus = "工程已变化，请重新生成"
+        toast(aiInlineStatus)
+        return
+    }
     val config = pendingAiInlineConfig ?: llmConfig
     val baseProject = pendingAiInlineBaseProject ?: repo.current
     pendingAiInlineRequest = null
@@ -169,6 +175,10 @@ private fun StudioState.executeAiInlineCopilot(
 fun StudioState.applyAiInlinePreview() {
     if (anyAiBusy()) { toast("其他 AI 任务正在运行，请稍候再应用"); return }
     val preview = aiInlinePreview ?: return
+    if (aiInlineTargetBlockId.isNotEmpty() && repo.selectedId != aiInlineTargetBlockId) {
+        toast("请重新选中原积木再应用补丁")
+        return
+    }
     if (!preview.canApply) {
         toast(if (preview.errors.isNotEmpty()) "补丁未通过校验：${preview.errors.first()}" else "当前没有可应用的积木补丁")
         return
@@ -223,6 +233,7 @@ internal fun StudioState.cancelAiInlineWork() {
     aiInlineJob = null
     aiInlineBusy = false
     aiInlinePreview = null
+    aiInlineTargetBlockId = ""
     aiInlineStatus = ""
     aiInlineOutboundSummary = ""
     aiInlineSessionEntryId = null

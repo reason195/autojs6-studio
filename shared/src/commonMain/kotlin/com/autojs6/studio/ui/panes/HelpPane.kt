@@ -99,10 +99,15 @@ fun HelpPane(
     ) {
         StudioCard {
             HelpSection("快速上手")
-            HelpItem("1. 点积木加入画布，或在「快速开始」新建离线练习。搜「等一下」就能找到等待积木，点星标可收藏。")
-            HelpItem("2. 连上 AutoJs6 后，点运行页或手机画布下方的「运行」。点「日志」查看输出，点「定位」返回对应积木。")
-            HelpItem("3. 积木参数旁的「拾取」可从真机界面树点选控件，验唯一后写回选择器或坐标。")
-            HelpItem("4. 「⋯」→「选择器体检」(F8) 批量校验真机选择器；「真机操作录制」(F9) 把点击转成积木。")
+            if (state != null) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton("连接真机") { state.openDeviceConnection() }
+                    SmallButton("分步搭建") { state.openStepBuilder() }
+                    SmallButton("运行与日志") { state.showPane(Pane.RUN) }
+                }
+            }
+            HelpItem("连接 AutoJs6 后，分步搭建可以读取页面控件。也可以先在「快速开始」离线练习。")
+            HelpItem("选中积木后可编辑属性。运行前先核对设备型号，运行后点日志中的「定位」返回积木。")
             Spacer(Modifier.height(2.dp))
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -113,8 +118,10 @@ fun HelpPane(
             }
         }
 
-        StudioCard {
-            HelpSection("快捷键")
+        var tipsOpen by remember { mutableStateOf(false) }
+        CollapsibleCard("积木技巧与快捷键", tipsOpen, { tipsOpen = !tipsOpen }) {
+            HelpItem("搜索「等一下」可找到等待积木，点星标收藏。用「拾取」选择真机控件并验证唯一性。")
+            HelpItem("「⋯」里的选择器体检可批量校验定位，录制可将点击转成积木。")
             HelpItem("F5 真机运行 · Shift+F5 停止 · F7 诊断 · F8 体检 · F9 录制")
             HelpItem("Ctrl+S 保存 · Ctrl+Z 撤销 · Ctrl+E 导出 JS · Ctrl+K 搜索积木")
             HelpItem("Delete 删除选中积木 · Esc 关闭面板/取消选中")

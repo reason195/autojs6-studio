@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -177,7 +178,7 @@ fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: (
     Box(modifier.fillMaxSize().background(P.bg)) {
         Column(Modifier.fillMaxSize().imePadding()) {
             if (!immersiveBounds) {
-                StepGuideHeader(state, connected, onExit = onExit)
+                StepGuideHeader(state, onExit = onExit)
                 Spacer(Modifier.height(2.dp))
             }
             StepStageContent(
@@ -232,7 +233,6 @@ fun StepGuideScreen(state: StudioState, modifier: Modifier = Modifier, onExit: (
 @Composable
 internal fun StepGuideHeader(
     state: StudioState,
-    connected: Boolean,
     onExit: (() -> Unit)? = null
 ) {
     Box(
@@ -251,7 +251,7 @@ internal fun StepGuideHeader(
                 // 桌面全屏时没有底部导航，必须留一个出口；手机上它只是阶段条左侧一个小箭头。
                 Box(
                     Modifier
-                        .size(28.dp)
+                        .size(if (state.platformRef.name == "android") 48.dp else 28.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(P.panelAlt)
                         .clickable(onClick = onExit),
@@ -1410,6 +1410,7 @@ private fun StepMiniToggle(label: String, selected: Boolean, onClick: () -> Unit
 @Composable
 internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, compact: Boolean = false) {
     val cur = state.stepWizardStage
+    val touch = state.platformRef.name == "android"
     Row(
         modifier
             .fillMaxWidth()
@@ -1431,8 +1432,10 @@ internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, com
                 if (compact) {
                     Row(
                         Modifier
+                            // 让触控高度参与布局，避免系统从胶囊上下各扩展半个缺口。
+                            .heightIn(min = if (touch) 48.dp else 0.dp)
                             .clickable { state.stepperGoToStage(index) }
-                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                            .padding(horizontal = 2.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1445,7 +1448,8 @@ internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, com
                                 done -> P.ok
                                 else -> P.textDim
                             },
-                            maxLines = 1,
+                            maxLines = if (touch) 2 else 1,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
