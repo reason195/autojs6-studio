@@ -128,10 +128,22 @@ fun StudioState.confirmAiDiagnosisCloudSend() {
     val issue = pendingAiDiagIssue ?: return
     val target = pendingAiDiagTarget ?: return
     val bundle = pendingAiDiagBundle ?: return
-    if (aiDiagBusy) return
-    val config = pendingAiDiagConfig ?: llmConfig
-    val provider = pendingAiDiagProvider ?: llmProvider
-    val baseProject = pendingAiDiagBaseProject ?: repo.current
+    if (anyAiBusy()) return
+    val config = pendingAiDiagConfig ?: return
+    val provider = pendingAiDiagProvider ?: return
+    val baseProject = pendingAiDiagBaseProject ?: return
+    val changed = when {
+        baseProject != repo.current -> "项目"
+        issue != aiDiagIssue -> "诊断项"
+        config != llmConfig || provider != llmProvider -> "模型配置"
+        else -> null
+    }
+    if (changed != null) {
+        clearPendingDiagCloud()
+        aiDiagStatus = "${changed}已变化，请重新生成预览后再确认。"
+        toast(aiDiagStatus)
+        return
+    }
     val logs = pendingAiDiagLogs
     val outbound = pendingAiDiagOutbound
     clearPendingDiagCloud()

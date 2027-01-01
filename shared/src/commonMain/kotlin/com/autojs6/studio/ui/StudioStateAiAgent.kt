@@ -21,12 +21,38 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** Keep the approved settings for the entire run, including later model calls. */
+internal class AiAgentRequest(state: StudioState, val task: Task) {
+    enum class Task { EXPLORE, REPAIR }
+
+    val project = state.repo.current
+    val goal = state.aiWorkflowPrompt.trim()
+    val llmProvider = state.llmProvider
+    val llmConfig = state.llmConfig
+    val maxSteps = state.aiAgentMaxSteps
+    val useVision = state.aiAgentUseVision
+    private val target = state.normUrl(state.bridgeUrl)
+    private val includeTraffic = state.aiIncludeTrafficContext
+    val deepLinks = if (includeTraffic) state.stepDeepLinks.toList() else emptyList()
+
+    fun changedSetting(state: StudioState): String? = when {
+        target != state.normUrl(state.bridgeUrl) || state.bridgeUrl.isBlank() -> "真机目标"
+        project != state.repo.current -> "项目"
+        goal != state.aiWorkflowPrompt.trim() -> "任务目标"
+        llmProvider != state.llmProvider || llmConfig != state.llmConfig -> "模型配置"
+        includeTraffic != state.aiIncludeTrafficContext || (includeTraffic && deepLinks != state.stepDeepLinks) -> "流量上下文"
+        task == Task.EXPLORE && (maxSteps != state.aiAgentMaxSteps || useVision != state.aiAgentUseVision) -> "探索选项"
+        else -> null
+    }
+}
+
 /**
  * 基于真实 AutoJs6 MCP 桥接实现的控机驱动：
  *  - 负责真机界面观测（控件树 + 可选压缩截屏）、点击/滑动/输入/深链直达、以及脚本下发试跑与日志采集。
  */
 private class McpAgentDeviceDriver(
-    private val state: StudioState
+    private val state: StudioState,
+    private val request: AiAgentRequest
 ) : AgentDeviceDriver {
 
     override suspend fun observe(includeScreenshot: Boolean): AgentObservation {
@@ -85,7 +111,7 @@ private class McpAgentDeviceDriver(
             screenHeight = screenH,
             nodes = allBounds,
             screenshotBase64 = shotB64,
-            deepLinks = if (state.aiIncludeTrafficContext) state.stepDeepLinks else emptyList(),
+            deepLinks = request.deepLinks,
             snapshotId = snapshotId,
             compactTreeText = compactText,
             annotatedScreenshot = annotated
@@ -337,7 +363,7 @@ private class McpAgentDeviceDriver(
  * 若使用云端大模型，先弹出一次脱敏告知确认卡（确认后本次探索连续执行，遇支付/下单等高危操作再逐项暂停确认）。
  */
 fun StudioState.requestAiDeviceAgentExplore() {
-    if (aiAgentRunning || aiWorkflowBusy) return
+    if (anyAiBusy()) return
     if (bridgeUrl.isBlank()) {
         aiAgentStatus = "请先在「真机 → 连接」连上 AutoJs6 真机后再启动 AI 控机探索"
         toast(aiAgentStatus)
@@ -348,9 +374,10 @@ fun StudioState.requestAiDeviceAgentExplore() {
     }
     aiWorkflowPrompt = goal
 
+    val request = AiAgentRequest(this, AiAgentRequest.Task.EXPLORE)
     if (mayUseCloudProvider()) {
         val visionNote = if (aiAgentUseVision) "控件树 + 压缩屏幕截图（多模态）" else "仅脱敏控件树（纯文本）"
-        pendingAiAgentAction = "explore"
+        pendingAiAgentAction = request
         pendingAiAgentCloudConfirm = buildString {
             appendLine("即将启动 AI 控机探索（最多 $aiAgentMaxSteps 步）")
             appendLine("目标：$goal")
@@ -359,14 +386,14 @@ fun StudioState.requestAiDeviceAgentExplore() {
         }
         return
     }
-    startAiDeviceAgentExploreInternal(goal)
+    startAiDeviceAgentExploreInternal(request)
 }
 
 /**
  * 启动「真机自动试跑并自愈修复」闭环（最多 3 轮：发真机试跑 → 读控制台日志与新页面 → AI 修复积木 → 重跑）。
  */
 fun StudioState.requestAiAutoVerifyRepair() {
-    if (aiAgentRunning || aiWorkflowBusy) return
+    if (anyAiBusy()) return
     if (bridgeUrl.isBlank()) {
         aiAgentStatus = "请先在「真机 → 连接」连上 AutoJs6 真机后再启动自动试跑修复"
         toast(aiAgentStatus)
@@ -380,8 +407,9 @@ fun StudioState.requestAiAutoVerifyRepair() {
     showPane(Pane.AI)
     mobileSheet = MobileSheet.PANE
 
+    val request = AiAgentRequest(this, AiAgentRequest.Task.REPAIR)
     if (mayUseCloudProvider()) {
-        pendingAiAgentAction = "repair"
+        pendingAiAgentAction = request
         pendingAiAgentCloudConfirm = buildString {
             appendLine("即将启动真机自动试跑与 AI 自愈修复（最多 3 轮）")
             appendLine("工程：${repo.current.name} · 通道：${llmProvider.label}")
@@ -389,16 +417,23 @@ fun StudioState.requestAiAutoVerifyRepair() {
         }
         return
     }
-    startAiAutoVerifyRepairInternal()
+    startAiAutoVerifyRepairInternal(request)
 }
 
 fun StudioState.confirmAiAgentCloudStart() {
-    val action = pendingAiAgentAction ?: return
+    val request = pendingAiAgentAction ?: return
+    if (anyAiBusy()) return
     pendingAiAgentAction = null
     pendingAiAgentCloudConfirm = null
-    when (action) {
-        "explore" -> startAiDeviceAgentExploreInternal(aiWorkflowPrompt.trim().ifBlank { "完成当前应用的核心任务" })
-        "repair" -> startAiAutoVerifyRepairInternal()
+    val changed = request.changedSetting(this)
+    if (changed != null) {
+        aiAgentStatus = "${changed}已变化，请重新预览并确认真机任务。"
+        toast(aiAgentStatus)
+        return
+    }
+    when (request.task) {
+        AiAgentRequest.Task.EXPLORE -> startAiDeviceAgentExploreInternal(request)
+        AiAgentRequest.Task.REPAIR -> startAiAutoVerifyRepairInternal(request)
     }
 }
 
@@ -460,7 +495,8 @@ fun StudioState.compileAiAgentTracesNow() {
     toast("已固化为离线脚本，点下方一键写入画布")
 }
 
-private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
+private fun StudioState.startAiDeviceAgentExploreInternal(request: AiAgentRequest) {
+    val goal = request.goal
     aiAgentJob?.cancel()
     val token = ++aiAgentToken
     // 同步置位：launch 体是异步派发的，在它真正开始前按钮不能再被点第二次。
@@ -471,19 +507,19 @@ private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
         aiAgentPendingApproval = null
         aiAgentStatus = "正在初始化 AI 控机引擎…"
         try {
-            val driver = McpAgentDeviceDriver(this@startAiDeviceAgentExploreInternal)
+            val driver = McpAgentDeviceDriver(this@startAiDeviceAgentExploreInternal, request)
             val outcome = AiDeviceAgentEngine.runExploreLoop(
                 goal = goal,
                 driver = driver,
                 decideStep = { req ->
                     withContext(Dispatchers.Default) {
-                        llmClient.decideAgentStep(req, llmConfig)
+                        llmClient.decideAgentStep(req, request.llmConfig)
                     }
                 },
-                maxSteps = aiAgentMaxSteps,
-                provider = llmProvider,
-                useVision = aiAgentUseVision,
-                deepLinks = if (aiIncludeTrafficContext) stepDeepLinks else emptyList(),
+                maxSteps = request.maxSteps,
+                provider = request.llmProvider,
+                useVision = request.useVision,
+                deepLinks = request.deepLinks,
                 onProgress = { status, traces ->
                     aiAgentStatus = status
                     aiAgentTraces = traces
@@ -507,9 +543,9 @@ private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
             recordAiSession(
                 kind = "device_agent",
                 title = "AI 控机探索",
-                provider = outcome.compiledPlan?.providerUsed ?: llmProvider,
+                provider = outcome.compiledPlan?.providerUsed ?: request.llmProvider,
                 model = outcome.compiledPlan?.modelUsed?.takeIf { it.isNotBlank() }
-                    ?: llmConfig.modelLabelFor(llmProvider),
+                    ?: request.llmConfig.modelLabelFor(request.llmProvider),
                 requestSummary = goal.take(120),
                 references = outcome.traces.take(8).map { "step:${it.stepIndex}" },
                 status = if (outcome.completed) "completed" else "stopped",
@@ -534,28 +570,28 @@ private fun StudioState.startAiDeviceAgentExploreInternal(goal: String) {
     }
 }
 
-private fun StudioState.startAiAutoVerifyRepairInternal() {
+private fun StudioState.startAiAutoVerifyRepairInternal(request: AiAgentRequest) {
     aiAgentJob?.cancel()
     val token = ++aiAgentToken
     aiAgentRunning = true
     // 记下试跑基于的工程：几分钟的闭环期间用户可能继续编辑，写回前必须确认工程没被动过。
-    val initialProject = repo.current
+    val initialProject = request.project
     aiAgentJob = scope.launch {
         aiAgentRepairLogs = emptyList()
         aiAgentStatus = "正在启动真机自动试跑与自愈修复闭环…"
         try {
-            val driver = McpAgentDeviceDriver(this@startAiAutoVerifyRepairInternal)
+            val driver = McpAgentDeviceDriver(this@startAiAutoVerifyRepairInternal, request)
             val outcome = AiDeviceAgentEngine.runAutoVerifyAndRepairLoop(
                 initialProject = initialProject,
-                goal = aiWorkflowPrompt.trim(),
+                goal = request.goal,
                 driver = driver,
                 generateRepairPlan = { repairReq ->
                     withContext(Dispatchers.Default) {
-                        llmClient.generateWorkflow(repairReq, llmConfig)
+                        llmClient.generateWorkflow(repairReq, request.llmConfig)
                     }
                 },
                 maxRounds = 3,
-                provider = llmProvider,
+                provider = request.llmProvider,
                 onProgress = { msg -> aiAgentStatus = msg }
             )
             aiAgentRepairLogs = outcome.roundLogs
@@ -582,10 +618,10 @@ private fun StudioState.startAiAutoVerifyRepairInternal() {
             recordAiSession(
                 kind = "auto_repair",
                 title = "真机自动试跑修复",
-                provider = outcome.lastPlan?.providerUsed ?: llmProvider,
+                provider = outcome.lastPlan?.providerUsed ?: request.llmProvider,
                 model = outcome.lastPlan?.modelUsed?.takeIf { it.isNotBlank() }
-                    ?: llmConfig.modelLabelFor(llmProvider),
-                requestSummary = aiWorkflowPrompt.trim().take(120),
+                    ?: request.llmConfig.modelLabelFor(request.llmProvider),
+                requestSummary = request.goal.take(120),
                 references = listOf("rounds:${outcome.roundLogs.size}"),
                 status = when {
                     changed && userEdited -> "not_applied"

@@ -73,7 +73,7 @@ fun AiInlineCopilotBar(state: StudioState, modifier: Modifier = Modifier) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (pending != null) {
                     SmallButton("确认发送并生成", ButtonVariant.Primary,
-                        enabled = !state.aiInlineBusy && !mismatch, modifier = Modifier.weight(1f)) {
+                        enabled = !state.anyAiBusy() && !mismatch, modifier = Modifier.weight(1f)) {
                         state.confirmAiInlineCloudSend()
                     }
                     SmallButton("取消") { state.cancelAiInlineCloudSend() }

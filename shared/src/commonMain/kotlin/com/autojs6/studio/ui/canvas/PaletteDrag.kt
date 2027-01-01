@@ -81,7 +81,9 @@ class PaletteDragState {
     /** Ends the gesture and returns what to insert where, or null when released outside the canvas. */
     fun end(): Pair<String, DropTarget>? {
         val t = draggingType
-        val d = target
+        // Scrolling or recomposition can move a slot without another pointer event.
+        // Only commit the drop if it still matches the insertion line the user saw.
+        val d = target?.takeIf { it == resolveDrop(pointer, containers.values, cards.values) }
         cancel()
         return if (t != null && d != null) t to d else null
     }

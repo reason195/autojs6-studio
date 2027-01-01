@@ -64,10 +64,22 @@ fun StudioState.requestAiTestDraft() {
 fun StudioState.confirmAiTestCloudSend() {
     val requirement = pendingAiTestRequirement ?: return
     val bundle = pendingAiTestBundle ?: return
-    if (aiTestBusy) return
-    val config = pendingAiTestConfig ?: llmConfig
-    val provider = pendingAiTestProvider ?: llmProvider
-    val baseProject = pendingAiTestBaseProject ?: repo.current
+    if (anyAiBusy()) return
+    val config = pendingAiTestConfig ?: return
+    val provider = pendingAiTestProvider ?: return
+    val baseProject = pendingAiTestBaseProject ?: return
+    val changed = when {
+        baseProject != repo.current -> "项目"
+        requirement != aiTestRequirement.trim() -> "测试需求"
+        config != llmConfig || provider != llmProvider -> "模型配置"
+        else -> null
+    }
+    if (changed != null) {
+        clearPendingTestCloud()
+        aiTestStatus = "${changed}已变化，请重新生成预览后再确认。"
+        toast(aiTestStatus)
+        return
+    }
     val outbound = pendingAiTestOutbound
     clearPendingTestCloud()
     executeAiTestDraft(requirement, provider, config, baseProject, bundle, outbound)

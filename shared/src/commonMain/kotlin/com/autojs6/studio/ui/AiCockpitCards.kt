@@ -81,7 +81,7 @@ fun AiDiagnosisPlansCard(state: StudioState) {
             SmallButton(
                 if (state.aiDiagBusy) "正在生成方案…" else "AI 生成多方案",
                 primary = true,
-                enabled = !state.aiDiagBusy && !state.aiWorkflowBusy && !state.aiInlineBusy && state.aiDiagIssue != null
+                enabled = !state.anyAiBusy() && state.aiDiagIssue != null
             ) { state.requestAiDiagnosisPlans() }
             if (state.aiDiagAppliedCandidateId.isNotBlank()) {
                 SmallButton("▶ 去真机验证", enabled = !state.aiDiagBusy) { state.verifyAiDiagnosisOnDevice() }
@@ -98,10 +98,10 @@ fun AiDiagnosisPlansCard(state: StudioState) {
             ) {
                 Text("云端外发前确认（诊断多方案）", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Text(preview, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Palette.textDim, maxLines = 10, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallButton("确认发送并生成", primary = true, enabled = !state.aiDiagBusy) { state.confirmAiDiagnosisCloudSend() }
-                    SmallButton("取消") { state.cancelAiDiagnosisCloudSend() }
-                }
+                AiCloudActions(
+                    state, "确认发送并生成",
+                    state::confirmAiDiagnosisCloudSend, state::cancelAiDiagnosisCloudSend
+                )
             }
         }
         review?.let { r ->
@@ -210,7 +210,7 @@ fun AiTestEngineerCard(state: StudioState) {
             SmallButton(
                 if (state.aiTestBusy) "正在起草测试…" else "生成测试草案",
                 primary = true,
-                enabled = !state.aiTestBusy && !state.aiWorkflowBusy && !state.aiInlineBusy && !state.aiDiagBusy
+                enabled = !state.anyAiBusy()
             ) { state.requestAiTestDraft() }
             SmallButton("载入工程已存 DSL", enabled = !state.aiTestBusy) { state.loadSavedAiTestSuite() }
             if (draft != null) {
@@ -228,10 +228,10 @@ fun AiTestEngineerCard(state: StudioState) {
             ) {
                 Text("云端外发前确认（测试草案）", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Text(preview, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Palette.textDim, maxLines = 10, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallButton("确认发送并生成", primary = true, enabled = !state.aiTestBusy) { state.confirmAiTestCloudSend() }
-                    SmallButton("取消") { state.cancelAiTestCloudSend() }
-                }
+                AiCloudActions(
+                    state, "确认发送并生成",
+                    state::confirmAiTestCloudSend, state::cancelAiTestCloudSend
+                )
             }
         }
         draft?.let { d ->
@@ -400,5 +400,18 @@ fun AiSessionLogCard(state: StudioState) {
                 if (e.verification.isNotBlank()) Text("验证：${e.verification}", fontSize = 10.sp, color = Palette.textDim, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AiCloudActions(state: StudioState, label: String, confirm: () -> Unit, cancel: () -> Unit) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SmallButton(label, primary = true, enabled = !state.anyAiBusy(), onClick = confirm)
+        SmallButton("取消", onClick = cancel)
     }
 }

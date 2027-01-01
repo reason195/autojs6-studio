@@ -209,7 +209,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             SmallButton(
                 primaryLabel,
                 primary = true,
-                enabled = !state.aiWorkflowBusy && !state.aiAgentRunning
+                enabled = !state.anyAiBusy()
             ) {
                 state.requestAiWorkflowGenerate()
             }
@@ -220,7 +220,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
             } else {
                 SmallButton(
                     "AI 控机探索",
-                    enabled = !state.aiWorkflowBusy
+                    enabled = !state.anyAiBusy()
                 ) {
                     state.requestAiDeviceAgentExplore()
                 }
@@ -346,7 +346,7 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     if (!state.aiAgentRunning) {
                         SmallButton(
                             "真机试跑并修错",
-                            enabled = !state.aiWorkflowBusy
+                            enabled = !state.anyAiBusy()
                         ) {
                             state.requestAiAutoVerifyRepair()
                         }
@@ -392,12 +392,10 @@ private fun AiWorkflowSubPane(state: StudioState) {
             ) {
                 Text("AI 控机云端外发与授权确认", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.text)
                 Text(note, fontSize = 10.5.sp, color = Palette.textDim)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallButton("确认授权并启动", primary = true, enabled = !state.aiAgentRunning) {
-                        state.confirmAiAgentCloudStart()
-                    }
-                    SmallButton("取消") { state.cancelAiAgentCloudStart() }
-                }
+                AiCloudActions(
+                    state, "确认授权并启动",
+                    state::confirmAiAgentCloudStart, state::cancelAiAgentCloudStart
+                )
             }
         }
 
@@ -520,12 +518,10 @@ private fun AiWorkflowSubPane(state: StudioState) {
                     maxLines = 12,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallButton("确认发送云端并生成", primary = true, enabled = !state.aiWorkflowBusy) {
-                        state.confirmAiWorkflowCloudSend()
-                    }
-                    SmallButton("取消") { state.cancelAiWorkflowCloudSend() }
-                }
+                AiCloudActions(
+                    state, "确认发送云端并生成",
+                    state::confirmAiWorkflowCloudSend, state::cancelAiWorkflowCloudSend
+                )
             }
         }
     }

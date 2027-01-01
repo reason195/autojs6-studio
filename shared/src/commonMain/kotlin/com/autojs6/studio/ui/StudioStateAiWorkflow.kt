@@ -215,6 +215,19 @@ fun StudioState.confirmAiWorkflowCloudSend() {
     if (anyAiBusy() || !workflowProjectUnchanged()) return
     val config = pendingAiWorkflowConfig ?: return
     val provider = pendingAiWorkflowProvider ?: return
+    val changed = when {
+        req.prompt != aiWorkflowPrompt.trim() || req.mode != aiWorkflowMode -> "需求或生成模式"
+        provider != llmProvider || config != llmConfig -> "模型配置"
+        !aiIncludeScreenContext && req.screenNodes.isNotEmpty() -> "屏幕上下文选项"
+        !aiIncludeTrafficContext && (req.deepLinks.isNotEmpty() || req.trafficEndpoints.isNotEmpty()) -> "流量上下文选项"
+        else -> null
+    }
+    if (changed != null) {
+        cancelAiWorkflowCloudSend()
+        aiWorkflowStatus = "${changed}已变化，请重新生成预览后再确认。"
+        toast(aiWorkflowStatus)
+        return
+    }
     pendingAiWorkflowRequest = null
     pendingAiWorkflowConfig = null
     pendingAiWorkflowProvider = null

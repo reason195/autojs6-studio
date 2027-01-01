@@ -45,7 +45,11 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
      * 返回 false 时已经给出提示；调用方直接 return，不要改动 bridgeUrl / 共享 bridge。
      */
     internal fun StudioState.guardRunTargetChange(newUrl: String, action: String = "切换设备"): Boolean {
-        if (!running || runTargetUrl.isBlank()) return true
+        if (aiAgentRunning && normUrl(newUrl) != normUrl(bridgeUrl)) {
+        toast("AI 真机任务进行中，请先停止任务再切换设备。")
+        return false
+    }
+    if (!running || runTargetUrl.isBlank()) return true
         if (normUrl(newUrl) == normUrl(runTargetUrl)) return true
         val now = nowMillis()
         if (now - runTargetLockToastAt > 1500L) {

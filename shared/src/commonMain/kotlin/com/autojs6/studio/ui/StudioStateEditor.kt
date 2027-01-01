@@ -13,7 +13,14 @@ fun StudioState.addBlock(type: String) {
 /** Inserts a block where it was dropped (one undo step, selected afterwards). */
 fun StudioState.dropBlock(type: String, target: com.autojs6.studio.ui.canvas.DropTarget) {
     val def = com.autojs6.studio.catalog.Catalog.byType(type) ?: return
-    repo.addBlock(type, parentId = target.parentId, slot = target.slot, index = target.index)
+    val (parent, slot, index) = target
+    val inScope = if (parent == repo.scopeRootId()) slot == "body" else repo.scopeOfBlock(parent) == repo.currentScope
+    if (multiEdit || !inScope || index !in 0..(repo.containerList(parent, slot)?.size ?: -1)) {
+        toast("画布已变化，请重新拖放积木。")
+        return
+    }
+    val block = repo.addBlock(type, parentId = parent, slot = slot, index = index)
+    canvasNavigation.locate(repo, block.id)
     palettePreferences.used(type)
     commit()
     toast("已放入：${com.autojs6.studio.catalog.Catalog.cleanName(def)}")
@@ -40,4 +47,3 @@ fun StudioState.redo() {
         toast("重做：$label")
     } else toast("没有可重做的操作")
 }
-

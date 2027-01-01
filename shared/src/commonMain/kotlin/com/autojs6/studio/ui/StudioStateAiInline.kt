@@ -81,8 +81,14 @@ fun StudioState.confirmAiInlineCloudSend() {
         toast(aiInlineStatus)
         return
     }
-    val config = pendingAiInlineConfig ?: llmConfig
-    val baseProject = pendingAiInlineBaseProject ?: repo.current
+    val config = pendingAiInlineConfig ?: return
+    val baseProject = pendingAiInlineBaseProject ?: return
+    if (config != llmConfig || req.provider != llmProvider) {
+        cancelAiInlineCloudSend()
+        aiInlineStatus = "模型配置已变化，请重新生成预览后再确认。"
+        toast(aiInlineStatus)
+        return
+    }
     pendingAiInlineRequest = null
     pendingAiInlineConfig = null
     pendingAiInlineBaseProject = null

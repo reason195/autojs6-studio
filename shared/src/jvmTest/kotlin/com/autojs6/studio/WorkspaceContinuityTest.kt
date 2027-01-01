@@ -254,12 +254,229 @@ class WorkspaceContinuityTest {
         }
     }
 
+    private fun StudioState.prepareCloudPreview() {
+        llmProvider = com.autojs6.studio.ai.LlmProviderId.GEMINI
+        llmConfig = llmConfig.copy(geminiApiKey = "fake-test-only")
+        assertTrue(mayUseCloudProvider())
+    }
+
+    // Keep confirmation tests offline even if a regression starts a send job.
+    private fun StudioState.preventDispatch() {
+        checkNotNull(scope.coroutineContext[kotlinx.coroutines.Job]).cancel()
+    }
+
+    @Test fun agentConfirmationRejectsChangedTaskSettingsAndTarget() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            prepareCloudPreview()
+            bridgeUrl = "https://first.invalid"
+            aiWorkflowPrompt = "检查搜索页"
+            preventDispatch()
+            requestAiDeviceAgentExplore()
+            assertNotNull(pendingAiAgentCloudConfirm)
+            aiAgentUseVision = !aiAgentUseVision
+            confirmAiAgentCloudStart()
+            assertNull(aiAgentJob)
+            assertNull(pendingAiAgentCloudConfirm)
+            assertContains(aiAgentStatus, "探索选项")
+
+            requestAiDeviceAgentExplore()
+            assertNotNull(pendingAiAgentCloudConfirm)
+            aiWorkflowPrompt = "检查设置页"
+            confirmAiAgentCloudStart()
+            assertNull(aiAgentJob)
+            assertContains(aiAgentStatus, "任务目标")
+
+            requestAiAutoVerifyRepair()
+            assertNotNull(pendingAiAgentCloudConfirm)
+            bridgeUrl = "https://second.invalid"
+            confirmAiAgentCloudStart()
+            assertNull(aiAgentJob)
+            assertNull(pendingAiAgentCloudConfirm)
+            assertContains(aiAgentStatus, "真机目标")
+        }
+    }
+
+    @Test fun activeDeviceAgentKeepsItsOriginalTargetUntilStopped() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            bridgeUrl = "https://first.invalid"
+            aiAgentRunning = true
+            bridgeUrl = "https://second.invalid"
+            assertEquals("https://first.invalid", bridgeUrl)
+            aiAgentRunning = false
+            bridgeUrl = "https://second.invalid"
+            assertEquals("https://second.invalid", bridgeUrl)
+        }
+    }
+
+    @Test fun dragReleaseRejectsRemovedOrMovedContainer() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val box = DropContainer("parent", "body", 0, Rect(0f, 0f, 100f, 100f))
+            paletteDrag.registerContainer(box)
+            paletteDrag.start("log", Offset(40f, 40f))
+            assertNotNull(paletteDrag.target)
+            paletteDrag.unregisterContainer("parent", "body")
+            assertNull(paletteDrag.end())
+            assertFalse(paletteDrag.active)
+
+            paletteDrag.registerContainer(box)
+            paletteDrag.start("log", Offset(40f, 40f))
+            paletteDrag.registerContainer(box.copy(bounds = Rect(100f, 0f, 200f, 100f)))
+            assertNull(paletteDrag.end())
+        }
+    }
+
+    @Test fun dragReleaseChecksScopeAndIndexBeforeChangingProject() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val before = repo.current
+            dropBlock("log", DropTarget("removed", "body", 0))
+            assertSame(before, repo.current)
+            dropBlock("log", DropTarget(repo.scopeRootId(), "body", repo.scopeList().size + 1))
+            assertSame(before, repo.current)
+        }
+    }
+
+    @Test fun dragReleasePreservesValidDropAndSingleUndo() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val original = repo.scopeList().map { it.id }
+            val root = repo.scopeRootId()
+            paletteDrag.registerContainer(DropContainer(root, "body", original.size, Rect(0f, 0f, 200f, 200f)))
+            paletteDrag.start("log", Offset(50f, 100f))
+            val (type, target) = assertNotNull(paletteDrag.end())
+            dropBlock(type, target)
+            assertEquals(original.size + 1, repo.scopeList().size)
+            assertEquals(repo.selectedId, repo.scopeList()[target.index].id)
+            undo()
+            assertEquals(original, repo.scopeList().map { it.id })
+        }
+    }
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun narrowAiConfirmationWrapsAndKeepsCancelAvailableWhileBusy() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            val state = this
+            var sent = 0
+            var cancelled = 0
+            val scene = ImageComposeScene(
+                width = 176, height = 120, density = Density(1f, 1.3f),
+                coroutineContext = Dispatchers.Unconfined
+            ) {
+                StudioTheme {
+                    AiCloudActions(state, "确认发送本次请求", { sent++ }, { cancelled++ })
+                }
+            }
+            scene.use {
+                var tick = 0L
+                fun render() = repeat(3) { scene.render(++tick * 16_000_000L).close() }
+                fun click(y: Float) {
+                    val point = Offset(24f, y)
+                    scene.sendPointerEvent(PointerEventType.Press, point)
+                    scene.sendPointerEvent(PointerEventType.Release, point)
+                    render()
+                }
+                aiInlineBusy = true
+                render()
+                click(22f)
+                click(74f)
+                assertEquals(0, sent)
+                assertEquals(1, cancelled)
+                aiInlineBusy = false
+                render()
+                click(22f)
+                assertEquals(1, sent)
+            }
+        }
+    }
+
+    @Test fun diagnosisConfirmationRejectsAnEditedProject() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            prepareCloudPreview()
+            val issue = com.autojs6.studio.diagnose.Diagnose.scan(Samples.emptyProject(), deviceInfo)
+                .first().copy(blockId = repo.scopeList().first().id)
+            openAiDiagnosisReview(issue)
+            requestAiDiagnosisPlans()
+            assertNotNull(pendingAiDiagCloudPreview)
+            repo.addBlock("log")
+            preventDispatch()
+            confirmAiDiagnosisCloudSend()
+            assertNull(aiDiagJob)
+            assertNull(pendingAiDiagCloudPreview)
+            assertNull(pendingAiDiagBundle)
+            assertContains(aiDiagStatus, "项目")
+        }
+    }
+
+    @Test fun testDraftConfirmationRejectsEditedProject() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            prepareCloudPreview()
+            requestAiTestDraft()
+            assertNotNull(pendingAiTestCloudPreview)
+            repo.addBlock("log")
+            preventDispatch()
+            confirmAiTestCloudSend()
+            assertNull(aiTestJob)
+            assertNull(pendingAiTestCloudPreview)
+            assertNull(pendingAiTestBundle)
+            assertContains(aiTestStatus, "项目")
+        }
+    }
+
+    @Test fun testDraftWaitsForOtherAiWorkAndChecksTheRequirement() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            prepareCloudPreview()
+            requestAiTestDraft()
+            val preview = assertNotNull(pendingAiTestCloudPreview)
+            preventDispatch()
+            aiInlineBusy = true
+            confirmAiTestCloudSend()
+            assertNull(aiTestJob)
+            assertEquals(preview, pendingAiTestCloudPreview)
+            aiInlineBusy = false
+            aiTestRequirement += "，另加边界用例"
+            confirmAiTestCloudSend()
+            assertNull(aiTestJob)
+            assertNull(pendingAiTestCloudPreview)
+            assertContains(aiTestStatus, "需求")
+        }
+    }
+
+    @Test fun inlineConfirmationRejectsChangedProvider() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            prepareCloudPreview()
+            repo.select(repo.scopeList().first().id)
+            requestAiInlineCopilot(InlineCopilotAction.COMMENT)
+            assertNotNull(pendingAiInlineCloudPreview)
+            llmProvider = com.autojs6.studio.ai.LlmProviderId.AUTO
+            preventDispatch()
+            confirmAiInlineCloudSend()
+            assertNull(aiInlineJob)
+            assertNull(pendingAiInlineRequest)
+            assertNull(pendingAiInlineCloudPreview)
+            assertContains(aiInlineStatus, "模型")
+        }
+    }
+
+    @Test fun workflowConfirmationRejectsEditedPrompt() = runBlocking(Dispatchers.Main) {
+        withState(Files(), Samples.practiceProject()) {
+            prepareCloudPreview()
+            aiWorkflowPrompt = "说明当前步骤"
+            requestAiWorkflowGenerate()
+            aiWorkflowJob?.join()
+            assertNotNull(pendingAiWorkflowPreview)
+            aiWorkflowPrompt = "改为补全注释"
+            preventDispatch()
+            confirmAiWorkflowCloudSend()
+            assertNull(aiWorkflowJob)
+            assertNull(pendingAiWorkflowPreview)
+            assertNull(pendingAiWorkflowRequest)
+            assertContains(aiWorkflowStatus, "需求")
+        }
+    }
+
     @Test fun inlineCloudApprovalRejectsChangedBlockOrProjectWithoutSending() = runBlocking(Dispatchers.Main) {
         withState(Files(), Samples.practiceProject()) {
             val id = repo.scopeList().first().id
             repo.select(id)
-            llmProvider = com.autojs6.studio.ai.LlmProviderId.GEMINI
-            llmConfig = llmConfig.copy(geminiApiKey = "fake-test-only")
+            prepareCloudPreview()
             requestAiInlineCopilot(InlineCopilotAction.COMMENT)
             val preview = assertNotNull(pendingAiInlineCloudPreview)
             repo.select(repo.scopeList().last().id)
@@ -387,8 +604,7 @@ class WorkspaceContinuityTest {
             assertContains(aiWorkflowPrompt, "未找到控件")
             assertNull(aiWorkflowJob)
             assertNull(pendingAiWorkflowRequest)
-            llmProvider = com.autojs6.studio.ai.LlmProviderId.GEMINI
-            llmConfig = llmConfig.copy(geminiApiKey = "fake-test-only")
+            prepareCloudPreview()
             assertTrue(mayUseCloudProvider())
             requestAiWorkflowGenerate()
             aiWorkflowJob?.join()

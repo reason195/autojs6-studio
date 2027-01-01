@@ -260,7 +260,7 @@ class StudioState(
         internal set
     var pendingAiAgentCloudConfirm by mutableStateOf<String?>(null)
         internal set
-    internal var pendingAiAgentAction: String? = null
+    internal var pendingAiAgentAction: AiAgentRequest? = null
     internal var aiAgentJob: kotlinx.coroutines.Job? = null
     /** AI 自动试跑脚本的 executionId：紧急停止只停它，不误杀用户其它脚本。 */
     internal var aiAgentScriptExecutionId: Long? = null
@@ -655,6 +655,7 @@ class StudioState(
     var bridgeUrl: String
         get() = targetUrl
         internal set(value) {
+            if (aiAgentRunning && !guardRunTargetChange(value, "切换设备")) return
             if (normUrl(value) != normUrl(targetUrl)) resetDeviceSummary()
             targetUrl = value
         }
