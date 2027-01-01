@@ -11,6 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -53,12 +58,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -1409,38 +1416,53 @@ private fun StepMiniToggle(label: String, selected: Boolean, onClick: () -> Unit
 /** 阶段导航：现代 5 步横向进度条；compact=true 时压缩为单行胶囊，把高度让给布局范围图。 */
 @Composable
 internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val cur = state.stepWizardStage
-    val touch = state.platformRef.name == "android"
-    Row(
+    StepStageChoices(
+        current = state.stepWizardStage,
+        compact = compact,
+        isAndroid = state.platformRef.name == "android",
+        modifier = modifier,
+        onSelect = { index -> state.stepperGoToStage(index) },
+    )
+}
+
+@Composable
+internal fun StepStageChoices(
+    current: Int,
+    compact: Boolean,
+    isAndroid: Boolean,
+    modifier: Modifier = Modifier,
+    onSelect: (Int) -> Unit,
+) {
+    StageChoiceRow(
         modifier
             .fillMaxWidth()
+            .selectableGroup()
             .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
             .background(P.panelAlt)
             .padding(if (compact) 3.dp else 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
         STEP_STAGE_TITLES.forEachIndexed { index, title ->
-            val active = index == cur
-            val done = index < cur
+            val active = index == current
+            val done = index < current
+            val choiceModifier = Modifier
+                .fillMaxHeight()
+                .heightIn(min = if (isAndroid) 48.dp else 0.dp)
+                .selectable(selected = active, role = Role.Tab) { onSelect(index) }
             Surface(
-                modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(if (compact) 6.dp else 7.dp),
                 color = if (active) P.card else Color.Transparent,
                 shadowElevation = if (active) 1.dp else 0.dp
             ) {
                 if (compact) {
                     Row(
-                        Modifier
-                            // 让触控高度参与布局，避免系统从胶囊上下各扩展半个缺口。
-                            .heightIn(min = if (touch) 48.dp else 0.dp)
-                            .clickable { state.stepperGoToStage(index) }
+                        choiceModifier
                             .padding(horizontal = 2.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             "${index + 1}.$title",
+                            modifier = Modifier.fillMaxWidth(),
                             fontSize = 10.5.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = when {
@@ -1448,15 +1470,12 @@ internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, com
                                 done -> P.ok
                                 else -> P.textDim
                             },
-                            maxLines = if (touch) 2 else 1,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            overflow = TextOverflow.Ellipsis
+                            textAlign = TextAlign.Center,
                         )
                     }
                 } else {
                     Column(
-                        Modifier
-                            .clickable { state.stepperGoToStage(index) }
+                        choiceModifier
                             .padding(horizontal = 4.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -1492,15 +1511,33 @@ internal fun StepStageNav(state: StudioState, modifier: Modifier = Modifier, com
                         }
                         Text(
                             title,
+                            modifier = Modifier.fillMaxWidth(),
                             fontSize = 10.5.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (active) P.text else P.textDim,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StageChoiceRow(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { choices, constraints ->
+        val gap = 3.dp.roundToPx()
+        val width = constraints.maxWidth
+        val available = (width - gap * (choices.size - 1)).coerceAtLeast(0)
+        val cell = available / choices.size
+        // 用实际分配的像素宽度测行高，避免余数导致部分标题比预估多换一行。
+        val height = constraints.constrainHeight(choices.maxOf { it.minIntrinsicHeight(cell) })
+        val size = Constraints.fixed(cell, height)
+        val tabs = choices.map { it.measure(size) }
+        val start = (available % choices.size) / 2
+        layout(width, height) {
+            tabs.forEachIndexed { index, tab -> tab.placeRelative(start + index * (cell + gap), 0) }
         }
     }
 }

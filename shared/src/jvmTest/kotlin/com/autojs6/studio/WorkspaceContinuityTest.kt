@@ -1,5 +1,7 @@
 package com.autojs6.studio
 
+import androidx.compose.ui.layout.onSizeChanged
+import com.autojs6.studio.ui.panes.StepStageChoices
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -39,6 +41,48 @@ import org.jetbrains.skia.Bitmap
 import kotlin.test.*
 
 class WorkspaceContinuityTest {
+    @Test fun stageLabelsWrapAtLargeFontAndEveryTabUsesTheFullRowHeight() {
+        fun measure(width: Int, scale: Float, click: Boolean = false, compact: Boolean = true): Int {
+            var height = 0
+            val picked = mutableListOf<Int>()
+            ImageComposeScene(width = width, height = 360, density = Density(1f, scale)) {
+                androidx.compose.foundation.layout.Box {
+                    StepStageChoices(
+                        current = 2,
+                        compact = compact,
+                        isAndroid = true,
+                        modifier = Modifier.onSizeChanged { height = it.height },
+                        onSelect = { picked.add(it) },
+                    )
+                }
+            }.use { scene ->
+                fun settle() = repeat(3) { scene.render().close() }
+                settle()
+                assertTrue(height in 1 until 360)
+                if (click) {
+                    for (index in listOf(0, 1, 3, 4)) {
+                        val point = Offset(width * (index + 0.5f) / 5f, height - 6f)
+                        scene.sendPointerEvent(PointerEventType.Press, point)
+                        scene.sendPointerEvent(PointerEventType.Release, point)
+                        settle()
+                    }
+                    assertEquals(listOf(0, 1, 3, 4), picked)
+                }
+            }
+            return height
+        }
+
+        val wide = measure(540, 2f)
+        val narrow = measure(268, 2f)
+        assertTrue(narrow > wide)
+        assertTrue(narrow > measure(268, 1f))
+        measure(268, 2f, click = true)
+        // 265 与 268 像素扣除内边距和间隔后，五个普通标签都只能分到 49 像素。
+        // 多出的 3 像素不足以让每个标签都加宽，不能因此少算一行。
+        val normal = measure(265, 2f, compact = false)
+        assertEquals(normal, measure(268, 2f, click = true, compact = false))
+    }
+
     private class Files : Platform by HeadlessPlatform {
         val contents = mutableMapOf<String, String>()
         override fun readTextFile(path: String) = contents[path]
