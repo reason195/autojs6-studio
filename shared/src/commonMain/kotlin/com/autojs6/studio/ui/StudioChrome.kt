@@ -1,22 +1,16 @@
 package com.autojs6.studio.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,36 +19,26 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -63,28 +47,15 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.diagnose.Level
 import com.autojs6.studio.model.Scope
-import com.autojs6.studio.platform.systemBarPadding
-import com.autojs6.studio.ui.canvas.CanvasPanel
 import com.autojs6.studio.ui.components.Divider
 import com.autojs6.studio.ui.components.SectionTabs
-import com.autojs6.studio.ui.fields.LocalTextFocusTracker
-import com.autojs6.studio.ui.fields.trackTextFocus
-import com.autojs6.studio.ui.palette.PalettePanel
-import com.autojs6.studio.ui.panes.CodePane
-import com.autojs6.studio.ui.panes.DevicePane
-import com.autojs6.studio.ui.panes.DiagPane
-import com.autojs6.studio.ui.panes.HelpPane
-import com.autojs6.studio.ui.panes.RunPane
 import com.autojs6.studio.ui.panes.SmallButton
-import com.autojs6.studio.ui.panes.StepGuideScreen
 
 // 底栏、项目库弹窗、作用域/页签切换与 Toast（从 StudioApp.kt 拆出）。
 
@@ -101,7 +72,12 @@ internal fun ProjectLibraryDialog(state: StudioState) {
                 Text("正在编辑 · ${state.repo.current.name}", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Palette.accent)
                 SmallButton("复制当前项目") { state.duplicateCurrentProject() }
                 HorizontalDivider(color = Palette.borderSoft)
-                Text(if (LibraryUi.entries.isEmpty()) "库里还没有其他项目。" else "切换到已保存项目",
+                Text(
+                    when {
+                        LibraryUi.entries.isNotEmpty() -> "切换到已保存项目"
+                        LibraryUi.loading -> "正在读取项目库…"
+                        else -> "库里还没有其他项目。"
+                    },
                     fontSize = 11.5.sp, color = Palette.textDim)
                 LibraryUi.entries.forEach { e ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -457,4 +433,3 @@ fun ToastHost(state: StudioState) {
       }
     }
 }
-

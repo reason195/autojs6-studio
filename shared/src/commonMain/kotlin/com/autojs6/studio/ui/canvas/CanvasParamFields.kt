@@ -1,18 +1,13 @@
 package com.autojs6.studio.ui.canvas
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,30 +16,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,42 +33,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.zIndex
-import com.autojs6.studio.step.RepeatedBlockPattern
-import com.autojs6.studio.step.detectRepeatedBlockPatterns
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.catalog.BlockDef
-import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.catalog.ParamDef
 import com.autojs6.studio.catalog.ParamKind
 import com.autojs6.studio.catalog.SelectOption
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.ParamValue
-import com.autojs6.studio.model.Project
-import com.autojs6.studio.model.Scope
 import com.autojs6.studio.picker.PickKind
 import com.autojs6.studio.store.ProjectRepo
 import com.autojs6.studio.ui.Palette as P
-import com.autojs6.studio.ui.components.EmptyHint
-import com.autojs6.studio.ui.components.EmptyStateCard
-import com.autojs6.studio.ui.components.StudioCard
-import com.autojs6.studio.ui.currentStudioStyle
 import com.autojs6.studio.ui.fields.InlineField
-import com.autojs6.studio.ui.panes.SmallButton
 
 /** Blocks that can have a param picked from the device, and which kind of pick it is. */
 // 积木参数行、字段编辑器与摘要格式化（从 CanvasPanel.kt 拆出）。
@@ -380,7 +339,7 @@ internal fun formatDurationMs(ms: Double): String {
     return if (frac == 0L) "${whole}s" else "${whole}.${frac}s"
 }
 
-internal fun selectorByLabel(by: String): String = when (by) {
+private fun selectorByLabel(by: String): String = when (by) {
     "text" -> "按文字"
     "desc" -> "按描述"
     "content" -> "按文本或描述"
@@ -404,12 +363,12 @@ internal fun selectorByLabel(by: String): String = when (by) {
     else -> by
 }
 
-internal fun paramVal(block: Block, def: BlockDef, key: String): ParamValue =
+private fun paramVal(block: Block, def: BlockDef, key: String): ParamValue =
     block.params[key]?.takeUnless { it.isBlank() }
         ?: def.params.firstOrNull { it.key == key }?.default
         ?: ParamValue.Text("")
 
-internal fun selectOptionLabel(def: BlockDef, key: String, raw: String): String =
+private fun selectOptionLabel(def: BlockDef, key: String, raw: String): String =
     def.params.firstOrNull { it.key == key }?.options?.firstOrNull { it.value == raw }?.label ?: raw
 
 /** 将积木参数转为不懂代码的用户也能看懂的中文人话摘要标签。 */

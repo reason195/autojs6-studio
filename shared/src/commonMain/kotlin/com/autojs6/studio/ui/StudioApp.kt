@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
@@ -26,19 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -55,26 +48,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.autojs6.studio.diagnose.Level
-import com.autojs6.studio.model.Scope
 import com.autojs6.studio.platform.systemBarPadding
 import com.autojs6.studio.ui.canvas.CanvasPanel
 import com.autojs6.studio.ui.components.Divider
-import com.autojs6.studio.ui.components.SectionTabs
 import com.autojs6.studio.ui.fields.LocalTextFocusTracker
 import com.autojs6.studio.ui.fields.trackTextFocus
 import com.autojs6.studio.ui.palette.PalettePanel
@@ -399,7 +383,7 @@ internal fun QuietTextAction(label: String, enabled: Boolean = true, onClick: ()
 }
 
 @Composable
-internal fun StatusDot(level: String, modifier: Modifier = Modifier) {
+private fun StatusDot(level: String, modifier: Modifier = Modifier) {
     val c = when (level) {
         "ok" -> Palette.ok
         "err" -> Palette.err
@@ -418,7 +402,7 @@ internal fun StatusDot(level: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun PlainNameField(value: String, onChange: (String) -> Unit) {
+private fun PlainNameField(value: String, onChange: (String) -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         if (value.isEmpty()) {
             Text(

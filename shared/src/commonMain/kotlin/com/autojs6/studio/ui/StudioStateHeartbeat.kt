@@ -48,7 +48,7 @@ private suspend fun StudioState.probeAutoJs6() {
 private suspend fun StudioState.probeProxyPin() {
     val url = proxyPinUrl
     if (url.isBlank()) {
-        proxyPinConn = "idle"
+        proxyPinState.conn = "idle"
         return
     }
     // 手动测试进行中时让测试独占客户端与灯色，避免心跳抢先改回 ok/err。
@@ -59,12 +59,12 @@ private suspend fun StudioState.probeProxyPin() {
         proxyPin.listTools(timeoutMs = 8_000)
     }.onSuccess {
         if (proxyPinUrl == url && proxyPinToken == token && proxyPinTestLevel != "run") {
-            proxyPinConn = "ok"
-            proxyPinLastOkAt = nowMillis()
+            proxyPinState.conn = "ok"
+            proxyPinState.lastOkAt = nowMillis()
         }
     }.onFailure {
         if (proxyPinUrl == url && proxyPinToken == token && proxyPinTestLevel != "run") {
-            proxyPinConn = "err"
+            proxyPinState.conn = "err"
         }
     }
 }

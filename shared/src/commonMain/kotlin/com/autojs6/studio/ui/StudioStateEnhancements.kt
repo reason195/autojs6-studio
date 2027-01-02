@@ -713,14 +713,14 @@ fun StudioState.applyDiagQuickFix(issue: Issue) {
     val fixed = Diagnose.applyQuickFix(repo.current, issue)
     if (fixed == null || fixed == repo.current) {
         toast("当前积木已满足要求或暂无法自动修复")
-        issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
+        codeDiag.issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
         return
     }
     clearAiProjectDrafts()
     repo.snapshot("诊断修复：${fix.label}")
     repo.setProjectDirect(fixed)
     refreshCode()
-    issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
+    codeDiag.issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
     reportSaveFailure()
     toast("✓ 已修复：${fix.label}（可随时撤销）")
 }
@@ -735,7 +735,7 @@ fun StudioState.applyAllDiagAutoFixes() {
     repo.snapshot("诊断一键修复全部")
     repo.setProjectDirect(fixed)
     refreshCode()
-    issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
+    codeDiag.issues = Diagnose.scan(repo.current, deviceInfo) + Diagnose.fromRun(lastRun)
     reportSaveFailure()
     toast("✓ 已一键修复 $count 项问题（可随时撤销）")
 }

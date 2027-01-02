@@ -31,7 +31,6 @@ import com.autojs6.studio.runtime.projectKey
 import com.autojs6.studio.runtime.latestSuccess
 import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.TemplateActionDef
-import com.autojs6.studio.platform.nowMillis
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineFactory
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +65,8 @@ class StudioState(
     // exporting a large project, and the compiler flags it.
     internal val prettyJson = Json { prettyPrint = true }
     internal val lenientJson = Json { ignoreUnknownKeys = true }
+
+    internal val secrets = RememberedSecrets(platform)
 
     val repo = ProjectRepo(storage).also { r ->
         r.onToast = { msg -> toast(msg) }
@@ -118,24 +119,12 @@ class StudioState(
     /** AI·抓包面板当前激活子页（"ai" / "traffic"），供「AI 修复」精准切换。 */
     var aiPaneSubTab by mutableStateOf("ai")
     internal val proxyPinState = ProxyPinUiState()
-    var proxyPinUrl: String
-        get() = proxyPinState.url
-        set(v) { proxyPinState.url = v }
-    var proxyPinToken: String
-        get() = proxyPinState.token
-        set(v) { proxyPinState.token = v }
-    var proxyPinDomainFilter: String
-        get() = proxyPinState.domainFilter
-        set(v) { proxyPinState.domainFilter = v }
-    var proxyPinTestStatus: String
-        get() = proxyPinState.testStatus
-        set(v) { proxyPinState.testStatus = v }
-    var proxyPinTestLevel: String
-        get() = proxyPinState.testLevel
-        set(v) { proxyPinState.testLevel = v }
-    var lastTrafficReport: RedactionReport?
-        get() = proxyPinState.lastTrafficReport
-        internal set(v) { proxyPinState.lastTrafficReport = v }
+    val proxyPinUrl: String get() = proxyPinState.url
+    val proxyPinToken: String get() = proxyPinState.token
+    val proxyPinDomainFilter: String get() = proxyPinState.domainFilter
+    val proxyPinTestStatus: String get() = proxyPinState.testStatus
+    val proxyPinTestLevel: String get() = proxyPinState.testLevel
+    val lastTrafficReport: RedactionReport? get() = proxyPinState.lastTrafficReport
     var aiBusy by mutableStateOf(false)
         internal set
 
@@ -272,30 +261,14 @@ class StudioState(
     internal var aiAgentApprovalDeferred: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
 
     // ---- ProxyPin 深度抓包增强状态（由 proxyPinState 子容器托管）----
-    var proxyPinHistories: List<ProxyPinHistorySession>
-        get() = proxyPinState.histories
-        internal set(v) { proxyPinState.histories = v }
-    var selectedProxyPinHistoryId: Long?
-        get() = proxyPinState.selectedHistoryId
-        internal set(v) { proxyPinState.selectedHistoryId = v }
-    var proxyPinBodySearchQuery: String
-        get() = proxyPinState.bodySearchQuery
-        set(v) { proxyPinState.bodySearchQuery = v }
-    var selectedTrafficFlowId: String
-        get() = proxyPinState.selectedFlowId
-        internal set(v) { proxyPinState.selectedFlowId = v }
-    var selectedTrafficDetailText: String
-        get() = proxyPinState.selectedDetailText
-        internal set(v) { proxyPinState.selectedDetailText = v }
-    var selectedTrafficResponseKeys: List<String>
-        get() = proxyPinState.selectedResponseKeys
-        internal set(v) { proxyPinState.selectedResponseKeys = v }
-    var proxyPinSslDiagnosis: String
-        get() = proxyPinState.sslDiagnosis
-        internal set(v) { proxyPinState.sslDiagnosis = v }
-    var proxyPinActionBusy: Boolean
-        get() = proxyPinState.actionBusy
-        internal set(v) { proxyPinState.actionBusy = v }
+    val proxyPinHistories: List<ProxyPinHistorySession> get() = proxyPinState.histories
+    val selectedProxyPinHistoryId: Long? get() = proxyPinState.selectedHistoryId
+    val proxyPinBodySearchQuery: String get() = proxyPinState.bodySearchQuery
+    val selectedTrafficFlowId: String get() = proxyPinState.selectedFlowId
+    val selectedTrafficDetailText: String get() = proxyPinState.selectedDetailText
+    val selectedTrafficResponseKeys: List<String> get() = proxyPinState.selectedResponseKeys
+    val proxyPinSslDiagnosis: String get() = proxyPinState.sslDiagnosis
+    val proxyPinActionBusy: Boolean get() = proxyPinState.actionBusy
 
     // 首次启动默认落在「运行」：目标用户不想先看代码，手机上第一次点「工作台」也不该是一屏生成的 JS。
     var pane by mutableStateOf(Pane.RUN)
@@ -329,10 +302,11 @@ class StudioState(
     var confirmClearRecording by mutableStateOf(false)  // 录制面板「清空」二次确认
     // run pane (真机运行与实时日志，内部字段转发见 StudioStateSessionProps.kt)
     internal val runSession = RunSessionState()
-    var runStatus: String get() = runSession.runStatus; internal set(v) { runSession.runStatus = v }
-    var runStatusLevel: String get() = runSession.runStatusLevel; internal set(v) { runSession.runStatusLevel = v }
-    var running: Boolean get() = runSession.running; internal set(v) { runSession.running = v }
-    var lastRun: RunResult? get() = runSession.lastRun; internal set(v) { runSession.lastRun = v }
+    val runStatus: String get() = runSession.runStatus
+    internal val stopPending: Boolean get() = runSession.stopPending
+    val runStatusLevel: String get() = runSession.runStatusLevel
+    val running: Boolean get() = runSession.running
+    val lastRun: RunResult? get() = runSession.lastRun
     var deviceLog by mutableStateOf<List<LogEntry>>(emptyList())
         internal set
     var deviceInfo by mutableStateOf<DeviceInfo?>(null)
@@ -342,15 +316,15 @@ class StudioState(
     var deviceStatusLevel by mutableStateOf("idle")
 
     // ---- v1.1.0 真机调试：执行进度 / 断点 / 运行历史（只存本机，不进项目文件）----
-    var runScopeKind: RunScopeKind get() = runSession.runScopeKind; internal set(v) { runSession.runScopeKind = v }
-    var runPlanLabel: String get() = runSession.runPlanLabel; internal set(v) { runSession.runPlanLabel = v }
-    var runTraceBlockId: String? get() = runSession.runTraceBlockId; internal set(v) { runSession.runTraceBlockId = v }
-    var runTimings: List<RunStepTiming> get() = runSession.runTimings; internal set(v) { runSession.runTimings = v }
-    var runStepCount: Int get() = runSession.runStepCount; internal set(v) { runSession.runStepCount = v }
-    var runStoppedAtBreakpointId: String? get() = runSession.runStoppedAtBreakpointId; internal set(v) { runSession.runStoppedAtBreakpointId = v }
-    var runFailedBlockId: String? get() = runSession.runFailedBlockId; internal set(v) { runSession.runFailedBlockId = v }
-    var runFailedBlockLabel: String get() = runSession.runFailedBlockLabel; internal set(v) { runSession.runFailedBlockLabel = v }
-    var runFailureText: String? get() = runSession.runFailureText; internal set(v) { runSession.runFailureText = v }
+    val runScopeKind: RunScopeKind get() = runSession.runScopeKind
+    val runPlanLabel: String get() = runSession.runPlanLabel
+    val runTraceBlockId: String? get() = runSession.runTraceBlockId
+    val runTimings: List<RunStepTiming> get() = runSession.runTimings
+    val runStepCount: Int get() = runSession.runStepCount
+    val runStoppedAtBreakpointId: String? get() = runSession.runStoppedAtBreakpointId
+    val runFailedBlockId: String? get() = runSession.runFailedBlockId
+    val runFailedBlockLabel: String get() = runSession.runFailedBlockLabel
+    val runFailureText: String? get() = runSession.runFailureText
     internal val runHistoryStore = com.autojs6.studio.runtime.RunHistoryStore(platform)
     internal val runDebugPrefs = com.autojs6.studio.runtime.RunDebugPrefs(platform)
     var runHistoryMap by mutableStateOf<Map<String, List<RunRecord>>>(emptyMap())
@@ -391,7 +365,7 @@ class StudioState(
      * 这里只由"连接/探活"路径改写。
      */
     var autojs6Conn by mutableStateOf("idle")
-    var proxyPinConn: String get() = proxyPinState.conn; set(v) { proxyPinState.conn = v }
+    val proxyPinConn: String get() = proxyPinState.conn
     /** 「工具清单」按钮的输出：真机 MCP 实际暴露的工具名，用来回答"能不能调全部工具"。 */
     var deviceToolsText by mutableStateOf("")
         internal set
@@ -650,9 +624,9 @@ class StudioState(
     var rememberToken by mutableStateOf(true)
 
     internal val codeDiag = CodeDiagState(scope, repo) { msg -> toast(msg) }
-    var issues: List<Issue> get() = codeDiag.issues; internal set(v) { codeDiag.issues = v }
-    var codeMarkers: List<CodeLine> get() = codeDiag.codeMarkers; internal set(v) { codeDiag.codeMarkers = v }
-    var cleanCodeInfo: String get() = codeDiag.cleanCodeInfo; internal set(v) { codeDiag.cleanCodeInfo = v }
+    val issues: List<Issue> get() = codeDiag.issues
+    val codeMarkers: List<CodeLine> get() = codeDiag.codeMarkers
+    val cleanCodeInfo: String get() = codeDiag.cleanCodeInfo
     var statusHint by mutableStateOf("")
     val toastText = mutableStateOf<String?>(null)
 
@@ -755,6 +729,7 @@ class StudioState(
             }
         }
 
+        if (loadWarning == null) secrets.notice?.let { toast(it) }
         observeStepDrafts()
         startConnectionHeartbeat()
         // 启动几秒后再查一次更新：不抢首屏；只在用户没关掉开关时进行，失败静默。
@@ -807,9 +782,15 @@ class StudioState(
 
     fun clearDeviceLog() { deviceLog = emptyList() }
 
+    /** 仅桌面截图模式强制双连接灯状态用，保持正式代码里 proxyPinConn 只读。 */
+    fun setScreenshotConnectionStates(autojs6: String?, proxyPin: String?) {
+        autojs6?.takeIf { it.isNotEmpty() }?.let { autojs6Conn = it }
+        proxyPin?.takeIf { it.isNotEmpty() }?.let { proxyPinState.conn = it }
+    }
+
     fun clearActiveRunLogs() {
         deviceLog = emptyList()
-        lastRun = null
+        runSession.lastRun = null
         recomputeDiag()
     }
 
@@ -825,8 +806,8 @@ class StudioState(
         scheduleSave()
     }
 
-    internal var saveJob: Job? get() = codeDiag.saveJob; set(v) { codeDiag.saveJob = v }
-    internal var runJob: Job? get() = runSession.runJob; set(v) { runSession.runJob = v }
+    internal val saveJob: Job? get() = codeDiag.saveJob
+    internal val runJob: Job? get() = runSession.runJob
 
     /** 击键热路径只标脏：300ms 内的连续编辑合并为一次落盘，编码与写盘在 IO 线程。 */
     fun scheduleSave() {

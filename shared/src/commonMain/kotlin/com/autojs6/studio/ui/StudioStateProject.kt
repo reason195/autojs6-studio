@@ -2,9 +2,6 @@ package com.autojs6.studio.ui
 
 import com.autojs6.studio.ai.providerMayUseCloud
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import com.autojs6.studio.ai.LlmProviderId
 import com.autojs6.studio.bridge.BridgeException
 import com.autojs6.studio.security.Redaction
 import com.autojs6.studio.catalog.CodeGen
@@ -83,7 +80,7 @@ import kotlinx.serialization.json.contentOrNull
                     toast(errMsg)
                 } else {
                     val report = resp.redactionReport ?: Redaction.redactTrafficPayload(resp.data)
-                    lastTrafficReport = report
+                    proxyPinState.lastTrafficReport = report
                     val flowsArr = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
                     val tf = parseTrafficFlowsArray(flowsArr)
                     val doms = LinkedHashSet<String>()
@@ -96,7 +93,7 @@ import kotlinx.serialization.json.contentOrNull
                     trafficEndpoints = eps.toList().take(30)
                     trafficFlows = tf
                     if (selectedTrafficFlowId.isBlank() || tf.none { it.flowId == selectedTrafficFlowId }) {
-                        selectedTrafficFlowId = tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.flowId
+                        proxyPinState.selectedFlowId = tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.flowId
                             ?: tf.firstOrNull()?.flowId.orEmpty()
                     }
                     trafficStatus = "$statusSummary；已载入 ${tf.size} 条流量（${trafficDomains.size} 个域名），脱敏屏蔽键 ${report.stats.redactedKeyCount}，掩码 ${report.stats.maskedPatternCount}"

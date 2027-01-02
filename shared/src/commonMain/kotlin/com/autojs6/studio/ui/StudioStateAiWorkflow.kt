@@ -436,7 +436,7 @@ private fun StudioState.ensureProxyPinConfigured() {
 /** 读取 ProxyPin 已保存的历史抓包会话列表（`list_histories`）。 */
 fun StudioState.loadProxyPinHistories() {
     if (proxyPinActionBusy) return
-    proxyPinActionBusy = true
+    proxyPinState.actionBusy = true
     scope.launch {
         trafficStatus = "正在读取 ProxyPin 历史抓包会话…"
         try {
@@ -449,7 +449,7 @@ fun StudioState.loadProxyPinHistories() {
                 return@launch
             }
             val list = ProxyPinFlow.parseHistories(resp.data)
-            proxyPinHistories = list
+            proxyPinState.histories = list
             trafficStatus = if (list.isEmpty()) "ProxyPin 暂无已保存的历史会话（当前使用实时缓冲）"
             else "✓ 已读取 ${list.size} 个历史会话，点选即可切换数据源"
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -457,13 +457,13 @@ fun StudioState.loadProxyPinHistories() {
         } catch (e: Exception) {
             trafficStatus = "读取历史会话异常：${safeErrorMessage(e)}"
         } finally {
-            proxyPinActionBusy = false
+            proxyPinState.actionBusy = false
         }
     }
 }
 
 fun StudioState.selectProxyPinHistory(historyId: Long?) {
-    selectedProxyPinHistoryId = historyId
+    proxyPinState.selectedHistoryId = historyId
     val label = if (historyId == null) "实时抓包缓冲" else {
         proxyPinHistories.firstOrNull { it.id == historyId }?.name ?: "历史会话 #$historyId"
     }
@@ -479,8 +479,8 @@ fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQ
         return
     }
     if (proxyPinActionBusy || aiBusy) return
-    proxyPinBodySearchQuery = kw
-    proxyPinActionBusy = true
+    proxyPinState.bodySearchQuery = kw
+    proxyPinState.actionBusy = true
     scope.launch {
         trafficStatus = "正在 ProxyPin 请求/响应体全文搜索「$kw」…"
         try {
@@ -497,7 +497,7 @@ fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQ
                 trafficStatus = "全文搜索失败：${resp.errorMessage}"
                 return@launch
             }
-            lastTrafficReport = resp.redactionReport
+            proxyPinState.lastTrafficReport = resp.redactionReport
             val flowsArr = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
             val parsed = parseTrafficFlowsArray(flowsArr)
             trafficFlows = parsed
@@ -510,7 +510,7 @@ fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQ
         } catch (e: Exception) {
             trafficStatus = "全文搜索异常：${safeErrorMessage(e)}"
         } finally {
-            proxyPinActionBusy = false
+            proxyPinState.actionBusy = false
         }
     }
 }
@@ -518,23 +518,23 @@ fun StudioState.searchProxyPinBodyFlows(rawKeyword: String = proxyPinBodySearchQ
 /** 选中列表中的某条抓包，读取其脱敏详情、响应业务字段与可编辑请求参数。 */
 fun StudioState.inspectTrafficFlow(flow: TrafficFlow) {
     if (proxyPinActionBusy) return
-    selectedTrafficFlowId = flow.flowId
-    proxyPinActionBusy = true
+    proxyPinState.selectedFlowId = flow.flowId
+    proxyPinState.actionBusy = true
     scope.launch {
-        selectedTrafficDetailText = "正在读取 ${flow.method} ${flow.path} 详情…"
+        proxyPinState.selectedDetailText = "正在读取 ${flow.method} ${flow.path} 详情…"
         try {
             ensureProxyPinConfigured()
             val detail = withContext(Dispatchers.Default) {
                 proxyPin.getFlowDetail(flow.flowId, historyId = selectedProxyPinHistoryId)
             }
             if (!detail.ok) {
-                selectedTrafficDetailText = "读取详情失败：${detail.errorMessage}"
+                proxyPinState.selectedDetailText = "读取详情失败：${detail.errorMessage}"
                 return@launch
             }
             val reqBody = ProxyPinFlow.requestBody(detail.data)
             val respBody = ProxyPinFlow.responseBody(detail.data)
             val respKeys = ProxyPinFlow.extractResponseKeys(detail.data)
-            selectedTrafficResponseKeys = respKeys
+            proxyPinState.selectedResponseKeys = respKeys
 
             // 同步更新参数编辑区，让「生成请求积木」直接针对当前选中的接口！
             trafficPayloadRaw = "{}"
@@ -558,7 +558,7 @@ fun StudioState.inspectTrafficFlow(flow: TrafficFlow) {
                 }
             }
 
-            selectedTrafficDetailText = buildString {
+            proxyPinState.selectedDetailText = buildString {
                 appendLine("${flow.method} ${flow.url.ifBlank { "https://${flow.domain}${flow.path}" }}")
                 if (flow.status > 0) appendLine("状态码：${flow.status}" + if (flow.durationMs >= 0) " · 耗时 ${flow.durationMs}ms" else "")
                 if (respKeys.isNotEmpty()) appendLine("响应关键字段：${respKeys.joinToString(", ")}")
@@ -574,9 +574,9 @@ fun StudioState.inspectTrafficFlow(flow: TrafficFlow) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            selectedTrafficDetailText = "读取详情异常：${safeErrorMessage(e)}"
+            proxyPinState.selectedDetailText = "读取详情异常：${safeErrorMessage(e)}"
         } finally {
-            proxyPinActionBusy = false
+            proxyPinState.actionBusy = false
         }
     }
 }
@@ -589,7 +589,7 @@ fun StudioState.replaySelectedTrafficFlow() {
         return
     }
     if (proxyPinActionBusy) return
-    proxyPinActionBusy = true
+    proxyPinState.actionBusy = true
     scope.launch {
         trafficStatus = "正在重放 ${flow.method} ${flow.path} …"
         try {
@@ -605,7 +605,7 @@ fun StudioState.replaySelectedTrafficFlow() {
             val code = (dataObj?.get("status") as? JsonPrimitive)?.intOrNull
                 ?: ((dataObj?.get("response") as? JsonObject)?.get("status") as? JsonPrimitive)?.intOrNull
             val preview = resp.data.toString().take(800)
-            selectedTrafficDetailText = "✓ 重放完成（耗时 ${resp.latencyMs}ms" +
+            proxyPinState.selectedDetailText = "✓ 重放完成（耗时 ${resp.latencyMs}ms" +
                 (if (code != null) "，HTTP $code" else "") +
                 "）：\n$preview"
             trafficStatus = "✓ 重放完成（${resp.latencyMs}ms）"
@@ -615,7 +615,7 @@ fun StudioState.replaySelectedTrafficFlow() {
         } catch (e: Exception) {
             trafficStatus = "重放异常：${safeErrorMessage(e)}"
         } finally {
-            proxyPinActionBusy = false
+            proxyPinState.actionBusy = false
         }
     }
 }
@@ -628,7 +628,7 @@ fun StudioState.exportSelectedFlowCurl() {
         return
     }
     if (proxyPinActionBusy) return
-    proxyPinActionBusy = true
+    proxyPinState.actionBusy = true
     scope.launch {
         try {
             ensureProxyPinConfigured()
@@ -650,7 +650,7 @@ fun StudioState.exportSelectedFlowCurl() {
         } catch (e: Exception) {
             trafficStatus = "导出 cURL 异常：${safeErrorMessage(e)}"
         } finally {
-            proxyPinActionBusy = false
+            proxyPinState.actionBusy = false
         }
     }
 }
@@ -658,15 +658,15 @@ fun StudioState.exportSelectedFlowCurl() {
 /** 诊断 ProxyPin HTTPS 解密开关与黑白名单配置（`get_ssl_proxying_list`）。 */
 fun StudioState.diagnoseProxyPinSsl() {
     if (proxyPinActionBusy) return
-    proxyPinActionBusy = true
+    proxyPinState.actionBusy = true
     scope.launch {
-        proxyPinSslDiagnosis = "正在检查 ProxyPin HTTPS 解密与黑白名单配置…"
+        proxyPinState.sslDiagnosis = "正在检查 ProxyPin HTTPS 解密与黑白名单配置…"
         try {
             ensureProxyPinConfigured()
             val resp = withContext(Dispatchers.Default) {
                 proxyPin.getSslProxyingList()
             }
-            proxyPinSslDiagnosis = if (!resp.ok) {
+            proxyPinState.sslDiagnosis = if (!resp.ok) {
                 "诊断失败：${resp.errorMessage}"
             } else {
                 ProxyPinFlow.diagnoseSslConfig(resp.data, proxyPinDomainFilter)
@@ -674,9 +674,9 @@ fun StudioState.diagnoseProxyPinSsl() {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            proxyPinSslDiagnosis = "诊断异常：${safeErrorMessage(e)}"
+            proxyPinState.sslDiagnosis = "诊断异常：${safeErrorMessage(e)}"
         } finally {
-            proxyPinActionBusy = false
+            proxyPinState.actionBusy = false
         }
     }
 }

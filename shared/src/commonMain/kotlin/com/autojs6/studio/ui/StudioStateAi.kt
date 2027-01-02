@@ -262,7 +262,7 @@ import kotlinx.coroutines.withContext
         repo.save()
         if (repo.lastSaveError == null) toast("已保存到本机")
         else {
-            lastSaveFailShown = repo.lastSaveError
+            codeDiag.lastSaveFailShown = repo.lastSaveError
             toast("保存失败：${repo.lastSaveError}")
         }
     }

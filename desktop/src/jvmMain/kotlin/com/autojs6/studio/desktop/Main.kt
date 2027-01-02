@@ -66,8 +66,13 @@ import androidx.compose.ui.draganddrop.dragData
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.WindowPosition
+import com.autojs6.studio.platform.SecretRead
+import com.autojs6.studio.platform.SecretStore
+import com.autojs6.studio.platform.SecretWrite
 import com.autojs6.studio.platform.SingleInstance
 import com.autojs6.studio.platform.WindowPlacement
+import com.autojs6.studio.security.DesktopSecretCipher
+import com.autojs6.studio.security.EncryptedSecretStore
 import com.autojs6.studio.ui.Palette
 import com.autojs6.studio.ui.openIncoming
 import kotlinx.coroutines.launch
@@ -120,28 +125,29 @@ private class DesktopPlatform(
 
     override fun readTextFile(path: String): String? =
         resolve(path)?.let { f ->
-            val raw = runCatching { itReadText(f) }.getOrNull() ?: return@let null
-            if (f.name.startsWith("a6studio.tokens")) {
-                com.autojs6.studio.security.DesktopSecretCipher.decrypt(configDir, raw)
-            } else {
-                raw
-            }
+            if (isTokenFile(f)) (secretStore.read(path) as? SecretRead.Ok)?.text
+            else runCatching { f.readText() }.getOrNull()
         }
 
-    private fun itReadText(f: File): String = f.readText()
+    private fun isTokenFile(f: File) = f.name.startsWith(DesktopSecretCipher.TOKEN_FILE_PREFIX)
+
+    override val secretStore: SecretStore = EncryptedSecretStore(
+        cipher = DesktopSecretCipher(configDir),
+        readRaw = { path -> resolve(path)?.takeIf { it.isFile }?.readText() },
+        writeRaw = { path, content ->
+            val f = checkNotNull(resolve(path))
+            f.parentFile?.mkdirs()
+            // 先写后改权限会留下一段人人可读的窗口（常见 umask 022），所以从创建起就只给本人：
+            // 0600 临时文件 → 原子改名到目标。
+            writeSecret(f, content)
+        }
+    )
 
     override fun writeTextFile(path: String, content: String): Boolean = runCatching {
         val f = resolve(path) ?: return false
+        if (isTokenFile(f)) return secretStore.write(path, content) != SecretWrite.FAILED
         f.parentFile?.mkdirs()
-        // The remembered tokens are credentials. Writing first and chmod-ing afterwards left a
-        // window where the file was world-readable (typical umask 022), so create it owner-only
-        // from the start: temp file with 600 → atomic rename onto the target.
-        if (f.name.startsWith("a6studio.tokens")) {
-            val payload = com.autojs6.studio.security.DesktopSecretCipher.encrypt(configDir, content) ?: content
-            writeSecret(f, payload)
-        } else {
-            writeAtomic(f, content)
-        }
+        writeAtomic(f, content)
         true
     }.getOrDefault(false)
 
@@ -370,8 +376,10 @@ private fun runScreenshot(path: String) {
             // UI 核对用：连接灯在没连设备时是灰的/不显示。A6STUDIO_FAKE_CONN=ok,err 可强制两路状态，
             // 用来核对灯的位置与配色（只影响截图进程；放在首帧之后，避免被 30s 心跳覆盖）。
             System.getenv("A6STUDIO_FAKE_CONN")?.split(',')?.let { parts ->
-                parts.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() }?.let { state.autojs6Conn = it }
-                parts.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { state.proxyPinConn = it }
+                state.setScreenshotConnectionStates(
+                    autojs6 = parts.getOrNull(0)?.trim(),
+                    proxyPin = parts.getOrNull(1)?.trim()
+                )
             }
             // 先让画布完成布局，再走「编辑属性」的同一入口。Material3 的 Dialog 在后续帧建立锚点并滑入。
             val inspector = action == "inspector"
@@ -488,7 +496,19 @@ fun main(args: Array<String>) {
     }
     // 已经开着一份 Studio：把要打开的文件交给它、把它拉到前台，自己退出。两个窗口会同时写
     // ~/.a6studio 里的同一份项目与配置，后保存的盖掉先保存的。
-    if (!SingleInstance.handOverToRunningInstance(args.toList())) return
+    val instance = when (val claim = SingleInstance.claim(args.toList())) {
+        is SingleInstance.Claim.Primary -> claim
+        SingleInstance.Claim.HandedOver -> return
+        SingleInstance.Claim.Unresponsive -> {
+            javax.swing.JOptionPane.showMessageDialog(
+                null,
+                "AutoJs6 Studio 已经在运行，但没有响应。\n请先关闭它（必要时在任务管理器里结束进程），再重新打开。",
+                "AutoJs6 Studio",
+                javax.swing.JOptionPane.WARNING_MESSAGE
+            )
+            return
+        }
+    }
 
     application {
     var windowTitle by remember { mutableStateOf("AutoJs6 Studio") }
@@ -509,13 +529,13 @@ fun main(args: Array<String>) {
     val frontRequests = remember { mutableStateOf(0) }
     val startupFiles = remember { mutableStateOf(args.filter { File(it).isFile }) }
     DisposableEffect(Unit) {
-        val listener = SingleInstance.start { files ->
+        instance.onOpenFiles { files ->
             javax.swing.SwingUtilities.invokeLater {
                 pendingFiles.value = pendingFiles.value + files
                 frontRequests.value = frontRequests.value + 1
             }
         }
-        onDispose { listener?.close() }
+        onDispose { instance.close() }
     }
 
     // 上次关闭时的位置；没有记录、或者那个位置已经落到所有屏幕之外（换了分辨率、拔了显示器）就退回默认。

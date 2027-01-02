@@ -5,6 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import com.autojs6.studio.model.AtomicFiles
 import com.autojs6.studio.platform.Platform
+import com.autojs6.studio.platform.SecretRead
+import com.autojs6.studio.platform.SecretStore
+import com.autojs6.studio.platform.SecretWrite
+import com.autojs6.studio.security.EncryptedSecretStore
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -51,27 +55,31 @@ class AndroidPlatform(private val ctx: Context) : Platform {
 
     override fun readTextFile(path: String): String? =
         resolve(path)?.let { f ->
-            val raw = runCatching { f.readText() }.getOrNull() ?: return@let null
-            if (isEncryptedTokenFile(f.name)) TokenKeystoreCipher.decrypt(raw) else raw
+            if (isEncryptedTokenFile(f.name)) (secretStore.read(path) as? SecretRead.Ok)?.text
+            else runCatching { f.readText() }.getOrNull()
         }
+
+    override val secretStore: SecretStore = EncryptedSecretStore(
+        cipher = TokenKeystoreCipher,
+        readRaw = { path -> resolve(path)?.takeIf { it.isFile }?.readText() },
+        writeRaw = { path, content -> writeSecretFile(checkNotNull(resolve(path)), content) }
+    )
+
+    /**
+     * 凭据不留 `.bak`：备份规则只按精确文件名排除，`.bak` 会随云备份/换机迁移带走；
+     * 而「关闭记住令牌」写入 `{}` 时，旧令牌恰好被备份进 `.bak`，用户以为删了却还在。
+     */
+    private fun writeSecretFile(f: java.io.File, content: String) {
+        AtomicFiles.write(f, content, keepBackup = false)
+        runCatching { java.io.File(f.path + ".bak").delete() }
+    }
 
     override fun writeTextFile(path: String, content: String): Boolean = runCatching {
         val f = resolve(path) ?: return false
         // 令牌/配置/界面状态都走这里：直接 writeText 会在崩溃/断电时留下半截 JSON，
         // 下次启动解析失败就把已记住的令牌全丢了。复用临时文件 + fsync + 原子 rename。
-        if (isSecret(f.name)) {
-            val payload = if (isEncryptedTokenFile(f.name)) {
-                TokenKeystoreCipher.encrypt(content) ?: content
-            } else {
-                content
-            }
-            // 凭据不留 `.bak`：备份规则只按精确文件名排除，`.bak` 会随云备份/换机迁移带走；
-            // 而「关闭记住令牌」写入 `{}` 时，旧令牌恰好被备份进 `.bak`，用户以为删了却还在。
-            AtomicFiles.write(f, payload, keepBackup = false)
-            runCatching { java.io.File(f.path + ".bak").delete() }
-        } else {
-            AtomicFiles.write(f, content)
-        }
+        if (isEncryptedTokenFile(f.name)) return secretStore.write(path, content) != SecretWrite.FAILED
+        if (isSecret(f.name)) writeSecretFile(f, content) else AtomicFiles.write(f, content)
         true
     }.getOrDefault(false)
 

@@ -498,9 +498,9 @@ A6_MCP_TOKEN=<令牌> A6_USB_LIVE=1   ./gradlew :shared:jvmTest --tests "com.aut
     - `adb install -r` 覆盖安装新版 `androidApp-debug.apk`（保留本机数据），核对手机 `base.apk` 与本地 APK SHA-256 一致；强杀冷启成功（`LaunchState: COLD`，969ms），logcat 无崩溃/异常。
     - `AndroidKeyStore` AES-256-GCM 静态加密实测生效：旧明文 `a6studio.tokens.v1` 自动迁移为 `A6ENC:v1:` 前缀密文，且重启后正常解密并完成局域网 MCP 握手（121ms）。
     - 手机画布底栏在未连接前显示已保存设备名「待确认」，连接后更新为已确认设备型号；分步搭建顶部安全区无越界且可切换至阶段②；属性抽屉滚到底部后「查看变量与运行检查」与「密度 · 标准」位于系统导航栏之上；临时添加积木已撤销还原。
-    - 用 `tools/debug.keystore` 临时签名 2.43 MB 的 R8 Release APK 覆盖安装复测：强杀冷启 `TotalTime: 449ms`（较 debug 版 969–1008ms 提速约 54%），正常解密 Keystore 令牌并连上目标设备、0 `ClassNotFoundException`/`SerializationException` 报错；测后已覆盖装回 `androidApp-debug.apk` 并确认冷启与加密令牌完好。
+    - 用 `tools/debug.keystore` 临时签名 2.43 MB 的 R8 Release APK 覆盖安装复测（各 10 次冷启取中位数）：魅族 17 Pro 上 Debug 冷启中位数 **`933 ms`**（`921–951 ms`），R8 Release 冷启中位数 **`311.5 ms`**（`306–333 ms`）；正常解密 Keystore 令牌并连上目标设备、0 `ClassNotFoundException`/`SerializationException` 报错；测后已覆盖装回 `androidApp-debug.apk` 并确认冷启与加密令牌完好。
   - **真机实测（一加 CPH2581，Android 17 / SDK 37，1440×3168，640dpi = 360dp）**：
-    - `adb install -r` 覆盖安装 `androidApp-debug.apk`（保留本机数据与工程），SHA-256 一致；强杀冷启成功（`LaunchState: COLD`，`1640ms`），logcat 0 崩溃/异常。
+    - `adb install -r` 覆盖安装 `androidApp-debug.apk`（保留本机数据与工程），SHA-256 一致；10 次强杀冷启中位数 **`856.5 ms`**（`755–907 ms`），logcat 0 应用崩溃/异常。
     - `AndroidKeyStore`（SDK 37）实测将 `a6studio.tokens.v1` 自动加密迁移为 `A6ENC:v1:`；画布底栏未连上设备前即显示已保存设备名「待确认」。
     - **分步搭建顶部状态栏边界（状态栏下缘 `y=160`）**：`uiautomator dump` 测得阶段 2–5 可点击触控区均为 `y=212..404`（高 `192px = 48dp`，顶边低于状态栏下缘 `52px`，彻底消除原 `y=153` 向上侵入状态栏 7px 的越界）；实测点按 `y=154 / 158` 不误触，点按 `y=240` 稳定切换至阶段②。
     - **半展开属性抽屉底部边界（屏高 `3168`）**：半展开初始态 `clipToBounds()` 裁剪屏外按钮，最底端可点击项为 `y=2842..3034`（距屏底 `134px`）；展开滚到底部后「查看变量与运行检查」触控区 `y=2510..2702`、「密度 · 标准」触控区 `y=2742..2934`（距屏底 `234px`）。注：本次测试期间设备隐藏了底部手势指示条（`navigationBars frame=[0,3168][1440,3168]`）。

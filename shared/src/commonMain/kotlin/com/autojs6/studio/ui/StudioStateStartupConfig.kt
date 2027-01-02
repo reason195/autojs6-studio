@@ -84,8 +84,8 @@ internal fun StudioState.restoreStartupBridgeAndProxyConfig(
         it.removePrefix("http://").removePrefix("https://").substringBefore("/").substringAfterLast(':', "") == "9127"
     }
     if (proxyIsDefault && presetProxyUrl != null) {
-        proxyPinUrl = presetProxyUrl
-        proxyPinToken = proxyPinTokenFor(presetProxyUrl)
+        proxyPinState.url = presetProxyUrl
+        proxyPinState.token = proxyPinTokenFor(presetProxyUrl)
         persistAiConfig()
         persistAiTokens()
     }

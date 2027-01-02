@@ -53,6 +53,9 @@ interface Platform {
     fun readTextFile(path: String): String?
     fun writeTextFile(path: String, content: String): Boolean
 
+    /** 凭据文件的加密读写；null = 平台没有专用存储，按普通文件处理。 */
+    val secretStore: SecretStore? get() = null
+
     /** Writes `content` into a user-chosen location; returns the chosen display name or null. */
     suspend fun saveTextAs(suggestedName: String, content: String, mimeType: String): String?
 

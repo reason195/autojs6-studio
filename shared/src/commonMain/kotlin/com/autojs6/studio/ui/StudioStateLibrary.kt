@@ -11,6 +11,29 @@ import kotlinx.coroutines.launch
 object LibraryUi {
     var open by mutableStateOf(false)
     var entries by mutableStateOf<List<LibraryEntry>>(emptyList())
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    private var generation = 0
+
+    /** 直接给出最新列表，并作废还在路上的后台读取。 */
+    fun show(latest: List<LibraryEntry>) {
+        generation++
+        loading = false
+        entries = latest
+    }
+
+    /** 后台读取列表。期间列表若被 [show] 或另一次读取更新过，这次的结果就是旧的，丢掉。 */
+    suspend fun load(read: suspend () -> List<LibraryEntry>) {
+        val mine = ++generation
+        loading = true
+        try {
+            val result = read()
+            if (mine == generation) entries = result
+        } finally {
+            if (mine == generation) loading = false
+        }
+    }
 }
 
 private val StudioState.library get() = ProjectLibrary(repo.storageForLibrary, repo)
@@ -31,9 +54,7 @@ internal fun StudioState.openRecentProject(slot: String) {
 }
 
 private fun StudioState.refreshLibraryEntriesAsync() {
-    scope.launch {
-        LibraryUi.entries = library.listAsync()
-    }
+    scope.launch { LibraryUi.load { library.listAsync() } }
 }
 
 fun StudioState.openProjectLibrary() {
@@ -49,7 +70,7 @@ internal fun StudioState.stashCurrentToLibrary(): Boolean = library.stashCurrent
 private fun StudioState.afterLibraryOp(err: String?, ok: String, projectChanged: Boolean = false) {
     if (err != null) toast(err) else { if (projectChanged) cancelProjectScopedWork(); refreshAll(); toast(ok) }
     // 变更后立即用磁盘索引刷新列表（命中索引时零工程反序列化，同时保证调用后立即可见）。
-    LibraryUi.entries = library.list()
+    LibraryUi.show(library.list())
 }
 
 /**
@@ -71,10 +92,10 @@ internal fun StudioState.cancelProjectScopedWork() {
     repairTarget = null
     repairResult = null
     screenSource = ""
-    runStoppedAtBreakpointId = null
-    runFailedBlockId = null
-    runFailedBlockLabel = ""
-    runFailureText = null
+    runSession.runStoppedAtBreakpointId = null
+    runSession.runFailedBlockId = null
+    runSession.runFailedBlockLabel = ""
+    runSession.runFailureText = null
     preflightJob?.cancel()
     preflight = ""
     if (aiAgentRunning || aiAgentJob != null) stopAiDeviceAgent()
@@ -123,5 +144,5 @@ fun StudioState.deleteLibraryProject(slot: String) {
 fun StudioState.renameLibraryProject(slot: String, name: String) {
     val ok = runCatching { library.rename(slot, name) }.getOrDefault(false)
     if (!ok) toast("重命名失败：项目可能已被删除或磁盘不可写")
-    LibraryUi.entries = library.list()
+    LibraryUi.show(library.list())
 }

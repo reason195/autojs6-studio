@@ -43,7 +43,7 @@ internal fun StudioState.cancelSchedule(reason: String = "已取消定时任务"
 internal fun StudioState.planRun(minutes: Int) {
     if (minutes !in 1..1440 || !canPlanRun()) return
     val wait = minutes * 60_000L
-    val planned = PlannedRun(repo.current, normUrl(bridgeUrl), deviceInfo ?: return, nowMillis() + wait, runToken, connectSeq)
+    val planned = PlannedRun(repo.current, normUrl(bridgeUrl), deviceInfo ?: return, nowMillis() + wait, runSession.runToken, connectSeq)
     schedule = planned
     scheduleNote = "将在 $minutes 分钟后运行一次 · 请保持 Studio 开启"
     scheduleJob = scope.launch {
@@ -55,7 +55,7 @@ internal fun StudioState.planRun(minutes: Int) {
 private fun StudioState.scheduleBlocked(plan: PlannedRun) =
     plan.project !== repo.current || normUrl(bridgeUrl) != plan.device ||
         plan.connection != connectSeq || plan.info != deviceInfo || deviceStatusLevel != "ok" || autojs6Conn == "err" ||
-        running || runToken != plan.runToken || anyModalOpen(ignoreReview = true) || anyAiBusy() ||
+        running || runSession.runToken != plan.runToken || anyModalOpen(ignoreReview = true) || anyAiBusy() ||
         stepBusy || stepFullscreen || mobileSheet == MobileSheet.STEP || deviceToolRunning || toolFlowRunning ||
         quickControlBusy || recorderState.status == com.autojs6.studio.recorder.RecorderStatus.RECORDING
 

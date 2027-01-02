@@ -1,33 +1,19 @@
 package com.autojs6.studio.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import com.autojs6.studio.ai.LlmConfig
-import com.autojs6.studio.ai.LlmProviderId
 import com.autojs6.studio.bridge.BridgeException
 import com.autojs6.studio.bridge.CallMcpGatewayOptions
-import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.McpServerId
 import com.autojs6.studio.bridge.ProxyPinFlow
-import com.autojs6.studio.config.StudioAppIds
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.model.Ids
-import com.autojs6.studio.runtime.appendCapped
-import com.autojs6.studio.step.StepEntry
-import com.autojs6.studio.step.TemplateStep
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -361,7 +347,7 @@ import kotlinx.serialization.json.put
 
     fun StudioState.cancelPendingRiskyTool() { pendingRiskyTool = null }
 
-    internal fun StudioState.executeDeviceToolJson(tool: String, argsObj: JsonObject) {
+    private fun StudioState.executeDeviceToolJson(tool: String, argsObj: JsonObject) {
         if (deviceToolRunning) return
         deviceToolRunning = true
         scope.launch {
@@ -434,7 +420,7 @@ import kotlinx.serialization.json.put
         trafficParamValues = emptyMap()
         trafficParamOriginal = emptyMap()
         trafficPayloadRaw = "{}"
-        lastTrafficReport = null
+        proxyPinState.lastTrafficReport = null
     }
 
     fun StudioState.autoAnalyzeProxyPin() {
@@ -456,7 +442,7 @@ import kotlinx.serialization.json.put
                     trafficStatus = "读取抓包失败：${resp.errorMessage}"
                     return@launch
                 }
-                lastTrafficReport = resp.redactionReport
+                proxyPinState.lastTrafficReport = resp.redactionReport
                 val flows = ((resp.data as? JsonObject)?.get("flows") as? JsonArray) ?: JsonArray(emptyList())
                 val tf = parseTrafficFlowsArray(flows)
                 val doms = LinkedHashSet<String>()
@@ -469,7 +455,7 @@ import kotlinx.serialization.json.put
                 trafficEndpoints = eps.toList().take(30)
                 trafficFlows = tf
                 if (selectedTrafficFlowId.isBlank() || tf.none { it.flowId == selectedTrafficFlowId }) {
-                    selectedTrafficFlowId = tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.flowId
+                    proxyPinState.selectedFlowId = tf.firstOrNull { it.method.uppercase() in setOf("POST", "PUT", "PATCH") }?.flowId
                         ?: tf.firstOrNull()?.flowId.orEmpty()
                 }
                 // 自动把第一条 POST 的请求体拆成参数，后面生成请求积木直接用它，无需用户写 JSON
@@ -614,29 +600,3 @@ import kotlinx.serialization.json.put
 // 抓包 URL 判型常量（见 StudioState.isPageLikeUrl / isCustomDeepLinkScheme）。
 // 放在文件顶层：这些函数每条抓包记录都会调用一次，正则必须在类初始化时编译一次就够。
 // ─────────────────────────────────────────────────────────────────
-
-internal val DEEP_LINK_SCHEME_FORMAT_RE = Regex("^[a-z][a-z0-9+.-]*$")
-internal val SCHEME_PREFIX_RE = Regex("^[a-z][a-z0-9+.\\-]*://", RegexOption.IGNORE_CASE)
-internal val DEEP_LINK_SCHEME_RE = Regex("^([a-z][a-z0-9+.\\-]{1,30})://", RegexOption.IGNORE_CASE)
-internal val API_HOST_RE = Regex("^(api|gw|ajax|rest|graphql|static|img|cdn|log|monitor|collect|upload)\\.")
-internal val API_PATH_SEGMENT_RE = Regex("/(gw|api|ajax|rest|graphql)/")
-internal val MOBILE_HOST_RE = Regex("^(m|pro\\.m|item\\.m|h5|msec|so\\.m|u\\.j|pc)\\.")
-/** parseOcrLines：纯数字 / 时间行（「12:30」「· 3」）不当候选。 */
-internal val OCR_NOISE_LINE_RE = Regex("^[\\d:：．.·\\s-]{0,6}\\d{1,4}$|^\\d{1,2}:\\d{2}$")
-
-internal val API_FIRST_SEGMENTS = setOf("api", "gw", "ajax", "rest", "graphql", "upload", "log", "monitor", "collect", "wq")
-
-internal val STATIC_RESOURCE_EXTS = listOf(
-    ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
-    ".woff", ".woff2", ".ttf", ".ico", ".mp4", ".map", ".json"
-)
-
-internal val PAGE_PATH_HINTS = listOf(
-    ".html", "/mall/", "/active/", "/h5", "/detail", "/pages/", "/item/",
-    "/activity/", "/promotion/", "/topic/", "/index"
-)
-
-internal val NON_APP_SCHEMES = setOf(
-    "http", "https", "data", "javascript", "mailto", "tel", "about",
-    "file", "blob", "ws", "wss", "chrome", "content", "ftp"
-)

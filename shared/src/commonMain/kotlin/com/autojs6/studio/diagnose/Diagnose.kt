@@ -3,12 +3,8 @@ package com.autojs6.studio.diagnose
 import com.autojs6.studio.bridge.DeviceInfo
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Block
-import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Project
-import com.autojs6.studio.model.TreeOps
-import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.picker.NodeSelectorEngine
-import com.autojs6.studio.runtime.RunLogMarkers
 import com.autojs6.studio.runtime.RunResult
 
 enum class Level { ERROR, WARN, INFO }

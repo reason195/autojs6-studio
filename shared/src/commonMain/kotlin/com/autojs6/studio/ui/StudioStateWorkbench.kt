@@ -1,20 +1,10 @@
 package com.autojs6.studio.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import com.autojs6.studio.ai.LlmConfig
-import com.autojs6.studio.ai.LlmProviderId
-import com.autojs6.studio.bridge.BridgeException
-import com.autojs6.studio.bridge.CallMcpGatewayOptions
 import com.autojs6.studio.bridge.McpClient
-import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.ProxyPinFlow
 import com.autojs6.studio.config.StudioAppIds
 import com.autojs6.studio.model.ParamValue
-import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.newBlock
 import com.autojs6.studio.model.Ids
-import com.autojs6.studio.runtime.appendCapped
 import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.TemplateStep
 import kotlinx.coroutines.Dispatchers
@@ -26,8 +16,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -98,7 +86,7 @@ import kotlinx.serialization.json.put
     }
 
     /** 快捷控制条统一执行入口：系统键和滚动调用都完成后再刷新前台应用标识。 */
-    internal fun StudioState.runQuickControl(label: String, action: suspend () -> Unit) {
+    private fun StudioState.runQuickControl(label: String, action: suspend () -> Unit) {
         if (quickControlBusy) return
         quickControlBusy = true
         scope.launch {
@@ -169,7 +157,7 @@ import kotlinx.serialization.json.put
      * 读最近任务标题并容忍启动器重排。打开面板或横向滚动后，ColorOS 启动器会把卡片
      * 重新布局几百毫秒，期间 ui_find 可能返回空——不是真的没有任务，所以要重试。
      */
-    internal suspend fun com.autojs6.studio.bridge.McpClient.readRecentTitlesWithRetry(
+    private suspend fun com.autojs6.studio.bridge.McpClient.readRecentTitlesWithRetry(
         attempts: Int = 6,
         gapMs: Long = 300
     ): List<String> {
@@ -414,7 +402,7 @@ import kotlinx.serialization.json.put
     }
 
     /** 轻量 URL 解码：只为把 query/JSON 里编码后的 `scheme%3A%2F%2F...` 还原出来识别深链。 */
-    internal fun decodePercentLightweight(raw: String): String {
+    private fun decodePercentLightweight(raw: String): String {
         if (!raw.contains('%')) return raw
         val sb = StringBuilder(raw.length)
         var i = 0
@@ -660,3 +648,29 @@ import kotlinx.serialization.json.put
     internal suspend fun StudioState.stepperRecognizeNow(): Boolean = stepperRecognizeInternal()
 
 // MCP 工具调用与 ProxyPin 抓包分析已拆至 StudioStateWorkbenchTools.kt。
+
+private val DEEP_LINK_SCHEME_FORMAT_RE = Regex("^[a-z][a-z0-9+.-]*$")
+private val SCHEME_PREFIX_RE = Regex("^[a-z][a-z0-9+.\\-]*://", RegexOption.IGNORE_CASE)
+private val DEEP_LINK_SCHEME_RE = Regex("^([a-z][a-z0-9+.\\-]{1,30})://", RegexOption.IGNORE_CASE)
+private val API_HOST_RE = Regex("^(api|gw|ajax|rest|graphql|static|img|cdn|log|monitor|collect|upload)\\.")
+private val API_PATH_SEGMENT_RE = Regex("/(gw|api|ajax|rest|graphql)/")
+private val MOBILE_HOST_RE = Regex("^(m|pro\\.m|item\\.m|h5|msec|so\\.m|u\\.j|pc)\\.")
+/** parseOcrLines：纯数字 / 时间行（「12:30」「· 3」）不当候选。 */
+private val OCR_NOISE_LINE_RE = Regex("^[\\d:：．.·\\s-]{0,6}\\d{1,4}$|^\\d{1,2}:\\d{2}$")
+
+private val API_FIRST_SEGMENTS = setOf("api", "gw", "ajax", "rest", "graphql", "upload", "log", "monitor", "collect", "wq")
+
+private val STATIC_RESOURCE_EXTS = listOf(
+    ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
+    ".woff", ".woff2", ".ttf", ".ico", ".mp4", ".map", ".json"
+)
+
+private val PAGE_PATH_HINTS = listOf(
+    ".html", "/mall/", "/active/", "/h5", "/detail", "/pages/", "/item/",
+    "/activity/", "/promotion/", "/topic/", "/index"
+)
+
+private val NON_APP_SCHEMES = setOf(
+    "http", "https", "data", "javascript", "mailto", "tel", "about",
+    "file", "blob", "ws", "wss", "chrome", "content", "ftp"
+)

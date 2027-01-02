@@ -8,21 +8,17 @@ import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.picker.NodeSelectorEngine
-import com.autojs6.studio.picker.SelectorProposal
 import com.autojs6.studio.step.StepEntry
 import com.autojs6.studio.step.StepTemplates
 import com.autojs6.studio.step.TemplateActionDef
 import com.autojs6.studio.step.NodeTapStep
 import com.autojs6.studio.step.RepeatedBlockPattern
+import com.autojs6.studio.step.detectRepeatedBlockPatterns
 import com.autojs6.studio.step.RepeatedStepPattern
 import com.autojs6.studio.step.SavedAnchorOption
 import com.autojs6.studio.step.TemplateStep
 import com.autojs6.studio.step.buildFallbackAnchorOptions
-import com.autojs6.studio.step.projectToStepEntries
-import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Ids
-import com.autojs6.studio.model.Template
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -737,12 +733,20 @@ import kotlinx.serialization.json.put
     }
 
     /** 将画布中监测到的重复积木段提取为模块，并把所有重复处替换为调用模块积木（可撤销）。 */
-    fun StudioState.extractCanvasRepeatedToModule(pattern: RepeatedBlockPattern): Boolean {
-        val mod = repo.extractRangesToModule(
-            suggestedName = pattern.suggestedModuleName,
-            ranges = pattern.occurrences,
-            desc = "自动从 ${pattern.occurrences.size} 处重复积木提炼：${pattern.previewSummary}"
-        ) ?: return false
+    /** 大工程的提示是后台算的，[shown] 里的位置可能已经过期；这里按当前画布重新定位，找不到就不动。 */
+    fun StudioState.extractCanvasRepeatedToModule(shown: RepeatedBlockPattern): Boolean {
+        val pattern = detectRepeatedBlockPatterns(repo.scopeList()).firstOrNull { it.signature == shown.signature }
+        val mod = pattern?.let {
+            repo.extractRangesToModule(
+                suggestedName = it.suggestedModuleName,
+                ranges = it.occurrences,
+                desc = "自动从 ${it.occurrences.size} 处重复积木提炼：${it.previewSummary}"
+            )
+        }
+        if (mod == null) {
+            toast("画布已经变化，没有提取。请等提示更新后再试")
+            return false
+        }
         commit()
         toast("✓ 已提取模块「${mod.name}」并合并 ${pattern.occurrences.size} 处重复积木")
         return true

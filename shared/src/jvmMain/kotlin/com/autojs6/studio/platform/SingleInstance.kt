@@ -9,6 +9,8 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -26,6 +28,9 @@ import kotlin.concurrent.thread
  * 把要打开的文件路径交给既有实例后自行退出。
  *
  * 既避免固定端口冲突，也阻止同机其他进程或低权限用户向单实例端口注入任意文件路径。
+ *
+ * 谁是第一个实例由 `instance.guard` 上的系统文件锁决定（见 [claim]）：端口文件有先后读写的空档，两个进程同时
+ * 启动会都以为自己是第一个；文件锁没有空档，进程崩溃时系统也会自动释放。
  */
 object SingleInstance {
     private const val HELLO_PREFIX = "a6studio-single-instance/2 "
@@ -35,6 +40,79 @@ object SingleInstance {
         File(System.getProperty("user.home"), ".a6studio"),
         "instance.lock"
     )
+
+    sealed interface Claim {
+        /** 本进程是唯一实例；[close] 释放锁并停止监听。 */
+        class Primary internal constructor(private val inbox: Inbox, private val parts: List<AutoCloseable?>) :
+            Claim, AutoCloseable {
+            /** 界面就绪后接手请求；之前到达的会立刻补发。 */
+            fun onOpenFiles(handler: (List<String>) -> Unit) = inbox.attach(handler)
+            override fun close() = parts.forEach { part -> runCatching { part?.close() } }
+        }
+
+        /** 已把文件交给正在运行的实例，本进程应当退出。 */
+        data object HandedOver : Claim
+
+        /** 有实例占着锁却一直没有回应，本进程不能启动，否则两边会写同一份项目。 */
+        data object Unresponsive : Claim
+    }
+
+    /** 监听先于界面启动，界面就绪前收到的请求先排队。 */
+    internal class Inbox {
+        private val waiting = mutableListOf<List<String>>()
+        private var handler: ((List<String>) -> Unit)? = null
+
+        @Synchronized
+        fun deliver(files: List<String>) { handler?.invoke(files) ?: waiting.add(files) }
+
+        @Synchronized
+        fun attach(next: (List<String>) -> Unit) {
+            handler = next
+            waiting.forEach(next)
+            waiting.clear()
+        }
+    }
+
+    /**
+     * 抢占唯一实例。没抢到就把 [args] 交给已有实例；对方可能刚拿到锁、还没写好端口文件，所以在
+     * [handOverTimeoutMs] 内反复尝试。
+     */
+    fun claim(
+        args: List<String>,
+        lockFile: File = defaultLockFile(),
+        handOverTimeoutMs: Long = 8_000
+    ): Claim {
+        val guard = acquireGuard(File(lockFile.absoluteFile.parentFile, "instance.guard"))
+        if (guard != null) {
+            val inbox = Inbox()
+            return Claim.Primary(inbox, listOf(start(lockFile, inbox::deliver), guard))
+        }
+        val deadline = System.nanoTime() + handOverTimeoutMs * 1_000_000
+        while (true) {
+            if (!handOverToRunningInstance(args, lockFile)) return Claim.HandedOver
+            if (System.nanoTime() >= deadline) return Claim.Unresponsive
+            Thread.sleep(100)
+        }
+    }
+
+    /** 返回 null 表示锁在别的实例手里。文件系统不支持加锁时放行：宁可失去保护，也不能让应用打不开。 */
+    private fun acquireGuard(file: File): AutoCloseable? {
+        file.parentFile?.mkdirs()
+        val channel = try {
+            FileChannel.open(file.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        } catch (_: IOException) {
+            return AutoCloseable { }
+        }
+        val lock = try {
+            channel.tryLock()
+        } catch (_: OverlappingFileLockException) {
+            null
+        } catch (_: IOException) {
+            return channel
+        }
+        if (lock == null) channel.close()
+        return lock?.let { channel }
+    }
 
     private fun generateNonce(): String {
         val bytes = ByteArray(32)

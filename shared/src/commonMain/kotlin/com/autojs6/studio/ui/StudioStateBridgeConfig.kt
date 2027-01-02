@@ -1,7 +1,5 @@
 package com.autojs6.studio.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import com.autojs6.studio.bridge.BridgeException
 import com.autojs6.studio.platform.nowMillis
 import kotlinx.coroutines.launch
@@ -31,8 +29,8 @@ import kotlinx.serialization.json.put
     /** 切到另一台已保存的 ProxyPin 设备：按 URL 换令牌，绝不把上一台的 Bearer 带过去。 */
     fun StudioState.switchProxyPinDevice(url: String) {
         if (url.isBlank()) return
-        proxyPinUrl = url
-        proxyPinToken = proxyPinTokenFor(url)
+        proxyPinState.url = url
+        proxyPinState.token = proxyPinTokenFor(url)
         runCatching { proxyPin.configure(url, proxyPinToken, allowLocal = true) }
         persistAiConfig()
         persistAiTokens()
@@ -57,8 +55,8 @@ import kotlinx.serialization.json.put
         persistBridgeConfig()
         if (wasCurrent) {
             val remaining = repo.current.bridge.proxyPinDevices
-            proxyPinUrl = remaining.firstOrNull()?.url ?: "http://127.0.0.1:9127/mcp"
-            proxyPinToken = proxyPinTokenFor(proxyPinUrl)
+            proxyPinState.url = remaining.firstOrNull()?.url ?: "http://127.0.0.1:9127/mcp"
+            proxyPinState.token = proxyPinTokenFor(proxyPinUrl)
             runCatching { proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true) }
             persistAiConfig()
             persistAiTokens()
@@ -83,13 +81,13 @@ import kotlinx.serialization.json.put
         if (proxyPinUrl.isBlank()) { toast("先填 ProxyPin MCP 地址"); return }
         val targetUrl = proxyPinUrl
         val targetToken = proxyPinToken
-        proxyPinTestJob?.cancel()
-        proxyPinTestStatus = "测试中…"
-        proxyPinTestLevel = "run"
-        proxyPinConn = "run"
-        proxyPinTestJob = scope.launch {
+        proxyPinState.testJob?.cancel()
+        proxyPinState.testStatus = "测试中…"
+        proxyPinState.testLevel = "run"
+        proxyPinState.conn = "run"
+        proxyPinState.testJob = scope.launch {
             val me = coroutineContext[kotlinx.coroutines.Job]
-            fun current() = proxyPinTestJob === me && proxyPinUrl == targetUrl && proxyPinToken == targetToken
+            fun current() = proxyPinState.testJob === me && proxyPinUrl == targetUrl && proxyPinToken == targetToken
             try {
                 proxyPin.configure(targetUrl, targetToken, allowLocal = true)
                 val tools = proxyPin.listTools(timeoutMs = 15_000)
@@ -102,27 +100,27 @@ import kotlinx.serialization.json.put
                     "list_http_flows" in names -> "list_http_flows（旧版兼容）"
                     else -> null
                 }
-                proxyPinTestStatus = when {
+                proxyPinState.testStatus = when {
                     names.isEmpty() -> "已连接，但工具列表为空；确认地址指向 ProxyPin MCP"
                     flowTool == null -> "已连接，但未找到 list_flows/list_http_flows：可能是 AutoJs6 设备 MCP，或 ProxyPin 版本过旧"
                     else -> "连接正常（${names.size} 个工具，$flowTool 可用）"
                 }
-                proxyPinTestLevel = if (flowTool != null) "ok" else "err"
-                proxyPinConn = if (flowTool != null) "ok" else "err"
-                if (flowTool != null) proxyPinLastOkAt = nowMillis()
+                proxyPinState.testLevel = if (flowTool != null) "ok" else "err"
+                proxyPinState.conn = if (flowTool != null) "ok" else "err"
+                if (flowTool != null) proxyPinState.lastOkAt = nowMillis()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (!current()) return@launch
-                proxyPinTestStatus = "连接失败：${e.message}"
-                proxyPinTestLevel = "err"
-                proxyPinConn = "err"
+                proxyPinState.testStatus = "连接失败：${e.message}"
+                proxyPinState.testLevel = "err"
+                proxyPinState.conn = "err"
             } finally {
-                if (proxyPinTestJob === me) {
-                    proxyPinTestJob = null
+                if (proxyPinState.testJob === me) {
+                    proxyPinState.testJob = null
                     if (proxyPinTestLevel == "run") {
-                        proxyPinTestLevel = "idle"
-                        proxyPinConn = "idle"
+                        proxyPinState.testLevel = "idle"
+                        proxyPinState.conn = "idle"
                     }
                 }
             }
@@ -195,9 +193,9 @@ import kotlinx.serialization.json.put
         }
         persistTokens()
         proxyOk.firstOrNull()?.let { first ->
-            proxyPinUrl = first.url
+            proxyPinState.url = first.url
             // 导入条目可能没带令牌：不要用它清掉同 URL 已有的令牌
-            proxyPinToken = first.token.ifBlank { proxyPinTokenFor(first.url) }
+            proxyPinState.token = first.token.ifBlank { proxyPinTokenFor(first.url) }
             persistAiConfig()
             persistAiTokens()
             proxyApplied = 1
@@ -277,8 +275,8 @@ import kotlinx.serialization.json.put
             return 0
         }
         // configure 成功后才写状态，界面上与桥接里是同一份干净配置，并持久化到本机私有存储。
-        proxyPinUrl = picked.url
-        proxyPinToken = effectiveToken
+        proxyPinState.url = picked.url
+        proxyPinState.token = effectiveToken
         if (effectiveToken.isNotEmpty()) {
             runCatching {
                 bridge.setAuthFor(picked.url, effectiveToken)

@@ -6,6 +6,7 @@ coroutines = "1.9.0"
 serialization = "1.7.3"
 ktor = "3.0.3"
 rhino = "1.9.2"
+jna = "5.15.0"
 activityCompose = "1.9.3"
 composeBom = "2024.10.01"
 lifecycle = "2.8.7"
@@ -25,6 +26,7 @@ ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 
 rhino = { module = "org.mozilla:rhino", version.ref = "rhino" }
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna" }
 
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-activity-ktx = { module = "androidx.activity:activity-ktx", version.ref = "activityCompose" }

@@ -1,29 +1,12 @@
 package com.autojs6.studio.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import com.autojs6.studio.ai.LlmConfig
 import com.autojs6.studio.ai.LlmProviderId
 import com.autojs6.studio.bridge.BridgeException
-import com.autojs6.studio.bridge.CallMcpGatewayOptions
 import com.autojs6.studio.bridge.McpClient
-import com.autojs6.studio.bridge.McpServerId
-import com.autojs6.studio.bridge.ProxyPinFlow
-import com.autojs6.studio.config.StudioAppIds
-import com.autojs6.studio.model.ParamValue
-import com.autojs6.studio.model.Block
-import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.model.Ids
 import com.autojs6.studio.runtime.appendCapped
-import com.autojs6.studio.step.StepEntry
-import com.autojs6.studio.step.TemplateStep
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -127,8 +110,8 @@ import kotlinx.serialization.json.put
             persistAiTokens()
         } else {
             // 关闭记住开关只清空磁盘凭据文件，保留当前会话内存中的输入
-            platform.writeTextFile(tokenPath(), "{}")
-            platform.writeTextFile(StudioState.AI_TOKENS_PATH, "{}")
+            secrets.clear(tokenPath())
+            secrets.clear(StudioState.AI_TOKENS_PATH)
         }
     }
 
@@ -136,7 +119,7 @@ import kotlinx.serialization.json.put
     internal fun StudioState.tokenPath() = "a6studio.tokens.v1"
 
     internal fun StudioState.readRememberedTokensMap(): Map<String, String> {
-        val raw = platform.readTextFile(tokenPath()) ?: return emptyMap()
+        val raw = secrets.read(tokenPath()) ?: return emptyMap()
         return runCatching {
             Json.parseToJsonElement(raw).let { el ->
                 (el as? JsonObject)
@@ -154,11 +137,17 @@ import kotlinx.serialization.json.put
 
     internal fun StudioState.persistTokens() {
         if (!rememberToken) {
-            platform.writeTextFile(tokenPath(), "{}")
+            secrets.clear(tokenPath())
             return
         }
+        // 之前没读出来、现在读得出来了：把磁盘上的令牌补回内存再写，当前会话里新填的优先。
+        if (secrets.isLocked(tokenPath())) {
+            val saved = readRememberedTokensMap()
+            if (secrets.isLocked(tokenPath())) return
+            bridge.setAuthMap(saved + bridge.authMap())
+        }
         val obj = buildJsonObject { bridge.authMap().forEach { (k, v) -> put(k, v) } }
-        platform.writeTextFile(tokenPath(), obj.toString())
+        secrets.write(tokenPath(), obj.toString())
     }
 
     internal fun StudioState.readSavedBridgeConfig(): Pair<String, List<Pair<String, String>>>? {
@@ -201,8 +190,8 @@ import kotlinx.serialization.json.put
         platform.readTextFile(StudioState.AI_CONFIG_PATH)?.let { raw ->
             runCatching {
                 val obj = Json.parseToJsonElement(raw) as? JsonObject ?: return@runCatching
-                (obj["proxyPinUrl"] as? JsonPrimitive)?.contentOrNull?.let { if (it.isNotBlank()) proxyPinUrl = it }
-                (obj["proxyPinDomainFilter"] as? JsonPrimitive)?.contentOrNull?.let { proxyPinDomainFilter = it }
+                (obj["proxyPinUrl"] as? JsonPrimitive)?.contentOrNull?.let { if (it.isNotBlank()) proxyPinState.url = it }
+                (obj["proxyPinDomainFilter"] as? JsonPrimitive)?.contentOrNull?.let { proxyPinState.domainFilter = it }
                 (obj["llmProvider"] as? JsonPrimitive)?.contentOrNull?.let { pid ->
                     LlmProviderId.entries.firstOrNull { it.id == pid || it.name == pid }?.let { llmProvider = it }
                 }
@@ -239,23 +228,14 @@ import kotlinx.serialization.json.put
         }
 
         if (rememberToken) {
-            var tokenFromFile = ""
-            var geminiFromFile = ""
-            var openAiFromFile = ""
-            platform.readTextFile(StudioState.AI_TOKENS_PATH)?.let { raw ->
-                runCatching {
-                    val obj = Json.parseToJsonElement(raw) as? JsonObject ?: return@runCatching
-                    tokenFromFile = (obj["proxyPinToken"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    geminiFromFile = (obj["geminiApiKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    openAiFromFile = (obj["openAiApiKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                }
-            }
-            proxyPinToken = tokenFromFile.ifEmpty { legacyProxyToken }
+            val saved = readSavedAiTokens()
+            proxyPinState.token = saved.proxyPinToken.ifEmpty { legacyProxyToken }
             llmConfig = llmConfig.copy(
-                geminiApiKey = geminiFromFile.ifEmpty { legacyGeminiKey },
-                openAiApiKey = openAiFromFile.ifEmpty { legacyOpenAiKey }
+                geminiApiKey = saved.geminiApiKey.ifEmpty { legacyGeminiKey },
+                openAiApiKey = saved.openAiApiKey.ifEmpty { legacyOpenAiKey }
             )
-            if (migratedLegacySecrets) {
+            // 凭据文件读不出来时先别动旧配置：persistAiConfig 会抹掉里面的明文凭据，而新文件此刻写不进去。
+            if (migratedLegacySecrets && !secrets.isLocked(StudioState.AI_TOKENS_PATH)) {
                 persistAiTokens()
                 persistAiConfig()
             }
@@ -266,7 +246,7 @@ import kotlinx.serialization.json.put
 
         // 预置设备/导入配置的令牌按 URL 存在 authMap；AI 令牌文件为空时用同一 URL 的令牌兜底，
         // 避免第二次启动只剩地址、没有 Bearer 而 401。
-        if (proxyPinToken.isBlank()) proxyPinToken = proxyPinTokenFor(proxyPinUrl)
+        if (proxyPinToken.isBlank()) proxyPinState.token = proxyPinTokenFor(proxyPinUrl)
 
         if (proxyPinUrl.isNotBlank()) {
             runCatching { proxyPin.configure(proxyPinUrl, proxyPinToken, allowLocal = true) }
@@ -296,28 +276,46 @@ import kotlinx.serialization.json.put
 
     internal fun StudioState.persistAiTokens() {
         if (!rememberToken) {
-            platform.writeTextFile(StudioState.AI_TOKENS_PATH, "{}")
+            secrets.clear(StudioState.AI_TOKENS_PATH)
             return
+        }
+        if (secrets.isLocked(StudioState.AI_TOKENS_PATH)) {
+            val saved = readSavedAiTokens()
+            if (secrets.isLocked(StudioState.AI_TOKENS_PATH)) return
+            proxyPinState.token = proxyPinToken.ifEmpty { saved.proxyPinToken }
+            llmConfig = llmConfig.copy(
+                geminiApiKey = llmConfig.geminiApiKey.ifEmpty { saved.geminiApiKey },
+                openAiApiKey = llmConfig.openAiApiKey.ifEmpty { saved.openAiApiKey }
+            )
         }
         val obj = buildJsonObject {
             if (proxyPinToken.isNotEmpty()) put("proxyPinToken", proxyPinToken)
             if (llmConfig.geminiApiKey.isNotEmpty()) put("geminiApiKey", llmConfig.geminiApiKey)
             if (llmConfig.openAiApiKey.isNotEmpty()) put("openAiApiKey", llmConfig.openAiApiKey)
         }
-        platform.writeTextFile(StudioState.AI_TOKENS_PATH, obj.toString())
+        secrets.write(StudioState.AI_TOKENS_PATH, obj.toString())
+    }
+
+    private class SavedAiTokens(val proxyPinToken: String, val geminiApiKey: String, val openAiApiKey: String)
+
+    private fun StudioState.readSavedAiTokens(): SavedAiTokens {
+        val obj = secrets.read(StudioState.AI_TOKENS_PATH)
+            ?.let { raw -> runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() }
+        fun field(name: String) = (obj?.get(name) as? JsonPrimitive)?.contentOrNull.orEmpty()
+        return SavedAiTokens(field("proxyPinToken"), field("geminiApiKey"), field("openAiApiKey"))
     }
 
     fun StudioState.updateProxyPinUrl(url: String) {
         val prevAuthority = urlAuthority(proxyPinUrl)
         val nextAuthority = urlAuthority(url)
         val hadToken = proxyPinToken.isNotBlank()
-        proxyPinUrl = url
+        proxyPinState.url = url
         val saved = proxyPinTokenFor(url)
         when {
-            saved.isNotEmpty() -> proxyPinToken = saved
+            saved.isNotEmpty() -> proxyPinState.token = saved
             prevAuthority.isEmpty() || prevAuthority != nextAuthority -> {
                 // 换主机/端口时不能把上一台设备的 Bearer 带过去
-                proxyPinToken = ""
+                proxyPinState.token = ""
                 if (hadToken) toast("ProxyPin 地址已变更，已清除旧设备令牌")
             }
             // 同一主机只改路径：保留当前令牌
@@ -327,7 +325,7 @@ import kotlinx.serialization.json.put
     }
 
     fun StudioState.updateProxyPinToken(token: String) {
-        proxyPinToken = token
+        proxyPinState.token = token
         if (proxyPinUrl.isNotBlank()) {
             runCatching {
                 bridge.setAuthFor(proxyPinUrl, token)
@@ -338,7 +336,7 @@ import kotlinx.serialization.json.put
     }
 
     fun StudioState.updateProxyPinDomainFilter(filter: String) {
-        proxyPinDomainFilter = filter
+        proxyPinState.domainFilter = filter
         persistAiConfig()
     }
 
@@ -363,7 +361,7 @@ import kotlinx.serialization.json.put
     /** 删除一条已保存的设备；若删的是当前地址，切回第一台/默认地址。 */
     fun StudioState.deleteSavedDevice(url: String) {
         if (url.isBlank()) return
-        if (running && runTargetUrl.isNotBlank() && normUrl(url) == normUrl(runTargetUrl)) {
+        if (running && runSession.runTargetUrl.isNotBlank() && normUrl(url) == normUrl(runSession.runTargetUrl)) {
             toast("该设备正在运行真机脚本，请先停止或等待完成后再删除")
             return
         }

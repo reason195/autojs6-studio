@@ -17,24 +17,24 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 桌面端凭据文件静态加密（AES-256-GCM，仅依赖标准 JDK `javax.crypto`，无需额外 jlink 模块）。
+ * 桌面端凭据文件静态加密（AES-256-GCM）。
  *
- * - 密钥存放在配置目录的 `a6studio.key.v1`（仅桌面端使用；POSIX 上以 0600 新建，Windows 上收紧 NTFS ACL 仅当前用户可读）。
+ * - 密钥文件 `a6studio.key.v1` 的内容是 `<方案>:v1:<封装后的密钥>`，方案见 [KeyVault]；没有系统密钥服务时
+ *   是 Base64 原文，只靠文件权限保护。旧版的原文密钥在第一次使用时换成系统保管，密钥本身不变，旧密文照常能解。
  * - 密文格式：`A6ENC:v1:<base64(iv_12B)>:<base64(ciphertext+tag)>`。
- * - 兼容旧版明文令牌文件：读取时不含 `A6ENC:v1:` 前缀即按明文返回，下次写入自动升级为密文。
+ * - 密钥文件存在但打不开时，只要还有用它加密的令牌文件，就不会新建密钥，否则那些密文再也解不开。
  */
-object DesktopSecretCipher {
-    private const val PREFIX = "A6ENC:v1:"
-    private const val KEY_FILE_NAME = "a6studio.key.v1"
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val IV_BYTES = 12
-    private const val TAG_BITS = 128
-    private val rng = SecureRandom()
+class DesktopSecretCipher(
+    private val configDir: File,
+    private val vault: KeyVault? = KeyVault.forCurrentOs()
+) : SecretCipher {
+    /** 系统密钥服务可能要起子进程，打开一次后留在内存里。 */
+    private var cachedKey: SecretKeySpec? = null
 
-    fun isEncrypted(raw: String): Boolean = raw.startsWith(PREFIX)
+    override fun isEncrypted(raw: String): Boolean = raw.startsWith(PREFIX)
 
-    fun encrypt(configDir: File, plaintext: String): String? = runCatching {
-        val key = getOrCreateKey(configDir) ?: return null
+    override fun encrypt(plaintext: String): String? = runCatching {
+        val key = getOrCreateKey() ?: return null
         val iv = ByteArray(IV_BYTES).also { rng.nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
@@ -43,38 +43,57 @@ object DesktopSecretCipher {
         "$PREFIX${enc.encodeToString(iv)}:${enc.encodeToString(ct)}"
     }.getOrNull()
 
-    fun decrypt(configDir: File, raw: String): String? {
+    override fun decrypt(raw: String): String? {
         if (!isEncrypted(raw)) return raw
         return runCatching {
             val parts = raw.removePrefix(PREFIX).split(':', limit = 2)
             if (parts.size != 2) return null
-            val key = readExistingKey(configDir) ?: return null
+            val key = existingKey() ?: return null
             val dec = Base64.getDecoder()
-            val iv = dec.decode(parts[0])
-            val ct = dec.decode(parts[1])
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
-            cipher.doFinal(ct).toString(Charsets.UTF_8)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, dec.decode(parts[0])))
+            cipher.doFinal(dec.decode(parts[1])).toString(Charsets.UTF_8)
         }.getOrNull()
     }
 
-    private fun keyFile(configDir: File): File = File(configDir, KEY_FILE_NAME)
+    private val keyFile = File(configDir, KEY_FILE_NAME)
 
-    private fun readExistingKey(configDir: File): SecretKeySpec? {
-        val f = keyFile(configDir)
-        if (!f.isFile) return null
-        val bytes = runCatching { Base64.getDecoder().decode(f.readText(Charsets.UTF_8).trim()) }.getOrNull()
-            ?: return null
-        if (bytes.size != 32) return null
-        return SecretKeySpec(bytes, "AES")
+    @Synchronized
+    private fun existingKey(): SecretKeySpec? {
+        cachedKey?.let { return it }
+        if (!keyFile.isFile) return null
+        val stored = runCatching { keyFile.readText(Charsets.UTF_8).trim() }.getOrNull() ?: return null
+        val sealed = SEALED_RE.matchEntire(stored)
+        val bytes = if (sealed != null) {
+            val (scheme, payload) = sealed.destructured
+            vault?.takeIf { it.scheme == scheme }?.open(payload)
+        } else {
+            runCatching { Base64.getDecoder().decode(stored) }.getOrNull()
+        }?.takeIf { it.size == KEY_BYTES } ?: return null
+        // 升级失败不影响使用：原文件还在，下次启动再试。
+        if (sealed == null && vault != null) runCatching { sealedContent(bytes)?.let(::writeKeyFile) }
+        return SecretKeySpec(bytes, "AES").also { cachedKey = it }
     }
 
-    private fun getOrCreateKey(configDir: File): SecretKeySpec? {
-        readExistingKey(configDir)?.let { return it }
+    @Synchronized
+    private fun getOrCreateKey(): SecretKeySpec? {
+        existingKey()?.let { return it }
+        if (keyFile.exists() && hasEncryptedTokens()) return null
         configDir.mkdirs()
-        val rawKey = ByteArray(32).also { rng.nextBytes(it) }
-        val encoded = Base64.getEncoder().encodeToString(rawKey).toByteArray(Charsets.UTF_8)
-        val target = keyFile(configDir)
+        val bytes = ByteArray(KEY_BYTES).also { rng.nextBytes(it) }
+        writeKeyFile(sealedContent(bytes) ?: Base64.getEncoder().encodeToString(bytes))
+        return SecretKeySpec(bytes, "AES").also { cachedKey = it }
+    }
+
+    private fun sealedContent(key: ByteArray): String? = vault?.let { v -> v.seal(key)?.let { "${v.scheme}:v1:$it" } }
+
+    private fun hasEncryptedTokens(): Boolean =
+        configDir.listFiles { f -> f.isFile && f.name.startsWith(TOKEN_FILE_PREFIX) }.orEmpty()
+            .any { f -> runCatching { isEncrypted(f.readText(Charsets.UTF_8)) }.getOrDefault(true) }
+
+    private fun writeKeyFile(content: String) {
+        val encoded = content.toByteArray(Charsets.UTF_8)
+        val target = keyFile
         val tmp = File(configDir, "$KEY_FILE_NAME.${System.nanoTime()}.tmp")
         try {
             Files.deleteIfExists(tmp.toPath())
@@ -94,7 +113,6 @@ object DesktopSecretCipher {
         } finally {
             runCatching { Files.deleteIfExists(tmp.toPath()) }
         }
-        return SecretKeySpec(rawKey, "AES")
     }
 
     private fun restrictWindowsOwnerOnly(file: File) {
@@ -108,5 +126,18 @@ object DesktopSecretCipher {
                 .build()
             view.acl = listOf(allowOwner)
         }
+    }
+
+    companion object {
+        /** 令牌文件名前缀；平台按它决定哪些文件走加密存储。 */
+        const val TOKEN_FILE_PREFIX = "a6studio.tokens"
+        private const val PREFIX = "A6ENC:v1:"
+        private const val KEY_FILE_NAME = "a6studio.key.v1"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val KEY_BYTES = 32
+        private const val IV_BYTES = 12
+        private const val TAG_BITS = 128
+        private val SEALED_RE = Regex("([A-Z]+):v1:(.+)")
+        private val rng = SecureRandom()
     }
 }

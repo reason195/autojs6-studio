@@ -42,6 +42,8 @@ kotlin {
         jvmMain.dependencies {
             implementation(libs.ktor.client.cio)
             implementation(libs.kotlinx.coroutines.swing)
+            // Windows DPAPI（桌面端令牌密钥），JDK 没有对应接口。
+            implementation(libs.jna.platform)
             implementation(compose.desktop.currentOs)
         }
         androidMain.dependencies {

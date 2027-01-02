@@ -286,7 +286,7 @@ class WorkspaceContinuityTest {
             deviceInfo = device
             deviceStatusLevel = "ok"
             for (status in listOf("run", "ok", "err")) {
-                runStatusLevel = status
+                runSession.runStatusLevel = status
                 assertEquals(device.label, runTargetLabel())
             }
             bridgeUrl += "/"
@@ -404,7 +404,7 @@ class WorkspaceContinuityTest {
             var sent = 0
             var cancelled = 0
             val scene = ImageComposeScene(
-                width = 176, height = 120, density = Density(1f, 1.3f),
+                width = 176, height = 400, density = Density(1f, 1.3f),
                 coroutineContext = Dispatchers.Unconfined
             ) {
                 StudioTheme {
@@ -414,22 +414,23 @@ class WorkspaceContinuityTest {
             scene.use {
                 var tick = 0L
                 fun render() = repeat(3) { scene.render(++tick * 16_000_000L).close() }
-                fun click(y: Float) {
+                // 按钮的高度和换行取决于系统字体，不能写死坐标：自上而下点，记下每个按钮第一次响应的位置。
+                fun firstHit(count: () -> Int): Float? = (2 until 400 step 4).map { it.toFloat() }.firstOrNull { y ->
+                    val before = count()
                     val point = Offset(24f, y)
                     scene.sendPointerEvent(PointerEventType.Press, point)
                     scene.sendPointerEvent(PointerEventType.Release, point)
                     render()
+                    count() > before
                 }
                 aiInlineBusy = true
                 render()
-                click(22f)
-                click(74f)
-                assertEquals(0, sent)
-                assertEquals(1, cancelled)
+                val cancelY = assertNotNull(firstHit { cancelled }, "忙碌时取消按钮也要能点")
+                assertEquals(0, sent, "忙碌时不能确认发送")
                 aiInlineBusy = false
                 render()
-                click(22f)
-                assertEquals(1, sent)
+                val confirmY = assertNotNull(firstHit { sent }, "空闲后应能确认发送")
+                assertTrue(cancelY > confirmY + 20f, "窄屏下两个按钮应当换行，取消在下一行")
             }
         }
     }
@@ -592,7 +593,7 @@ class WorkspaceContinuityTest {
             val state = this
             val id = repo.scopeList().first().id
             // 行首和行尾之间只放空格。横滑到最右侧后，画面上应只剩行尾标记。
-            codeMarkers = listOf(CodeLine("log('" + " ".repeat(600) + "END_TAG');", id, false))
+            codeDiag.codeMarkers = listOf(CodeLine("log('" + " ".repeat(600) + "END_TAG');", id, false))
             ImageComposeScene(width = 360, height = 180, density = Density(1f, 1.5f),
                 coroutineContext = Dispatchers.Unconfined) {
                 StudioTheme { CodePane(state) }
@@ -645,7 +646,7 @@ class WorkspaceContinuityTest {
     @Test fun aiRepairPrefillsOnlyAndRequiresUnchangedProjectBeforeSendingOrApplying() = runBlocking(Dispatchers.Main) {
         val original = Samples.practiceProject()
         withState(Files(), original) {
-            runFailureText = "未找到控件"
+            runSession.runFailureText = "未找到控件"
             openAiFixCurrentProject()
             assertEquals(Pane.AI, pane)
             assertContains(aiWorkflowPrompt, "未找到控件")

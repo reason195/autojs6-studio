@@ -1,7 +1,5 @@
 package com.autojs6.studio.catalog
 
-import com.autojs6.studio.model.Block
-import com.autojs6.studio.model.ParamValue
 
 /**
  * The block catalogue: every draggable statement/container plus the AutoJs6 code it emits.

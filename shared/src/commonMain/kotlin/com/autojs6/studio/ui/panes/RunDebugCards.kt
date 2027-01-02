@@ -144,7 +144,7 @@ internal fun BreakpointStopCard(state: StudioState) {
             SmallButton("完整运行") { state.run() }
             SmallButton("取消这个断点") {
                 state.toggleBreakpoint(stopped)
-                state.runStoppedAtBreakpointId = null
+                state.runSession.runStoppedAtBreakpointId = null
             }
         }
     }

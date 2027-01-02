@@ -125,10 +125,10 @@ internal fun StudioState.switchStepDraft() {
         stepErrorDialog = ""
         watchEnabled = false
         watchValues = emptyMap()
-        runStoppedAtBreakpointId = null
-        runFailedBlockId = null
-        runFailedBlockLabel = ""
-        runFailureText = null
+        runSession.runStoppedAtBreakpointId = null
+        runSession.runFailedBlockId = null
+        runSession.runFailedBlockLabel = ""
+        runSession.runFailureText = null
         repairTarget = null
         repairResult = null
         syncConflict = null

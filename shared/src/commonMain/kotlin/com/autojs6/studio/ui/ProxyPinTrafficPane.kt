@@ -217,7 +217,7 @@ internal fun ProxyPinTrafficSubPane(state: StudioState) {
         ) {
             InlineField(
                 value = state.proxyPinBodySearchQuery,
-                onValueChange = { state.proxyPinBodySearchQuery = it },
+                onValueChange = { state.proxyPinState.bodySearchQuery = it },
                 placeholder = "按请求/响应体全文搜（如 sign / taskList / openapp）",
                 mono = true,
                 modifier = Modifier.weight(1f)

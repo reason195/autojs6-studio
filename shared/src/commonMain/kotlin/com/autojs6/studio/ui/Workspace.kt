@@ -1,7 +1,6 @@
 package com.autojs6.studio.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -25,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.ui.canvas.ParamRow
-import com.autojs6.studio.ui.components.SectionTabs
 import com.autojs6.studio.ui.panes.*
 import kotlinx.serialization.json.*
 

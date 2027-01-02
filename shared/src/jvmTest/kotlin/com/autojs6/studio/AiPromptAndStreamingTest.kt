@@ -8,6 +8,7 @@ import com.autojs6.studio.ai.LlmProviderId
 import com.autojs6.studio.ai.LlmStreamProgress
 import com.autojs6.studio.ai.WorkflowPromptCatalog
 import com.autojs6.studio.ai.completeJsonValidated
+import kotlin.test.assertNotNull
 import com.autojs6.studio.ai.shouldRetryWithoutResponseFormat
 import com.autojs6.studio.catalog.Catalog
 import com.sun.net.httpserver.HttpServer
@@ -175,6 +176,143 @@ class AiPromptAndStreamingTest {
             assertEquals("""{"answer":"ok"}""", parsed)
             assertTrue(events.isNotEmpty(), "completeJsonValidated 应透传流式进度回调")
         } finally {
+            http.close()
+            srv.stop(0)
+        }
+    }
+
+    @Test
+    fun streamRetriesTransient429BeforeReadingBody() = runBlocking {
+        var attempts = 0
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/v1/chat/completions") { ex ->
+            attempts++
+            if (attempts == 1) {
+                val err = """{"error":{"message":"too many requests"}}""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Retry-After", "0")
+                ex.sendResponseHeaders(429, err.size.toLong())
+                ex.responseBody.use { it.write(err) }
+                return@createContext
+            }
+            val sse = "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"ok\\\":true}\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                .toByteArray(Charsets.UTF_8)
+            ex.responseHeaders.add("Content-Type", "text/event-stream; charset=utf-8")
+            ex.sendResponseHeaders(200, sse.size.toLong())
+            ex.responseBody.use { it.write(sse) }
+        }
+        srv.start()
+        val http = HttpClient(CIO) { expectSuccess = false }
+        try {
+            val client = LlmClient(http)
+            val reply = client.completeJsonValidated(
+                systemPrompt = "json",
+                userPrompt = "ping",
+                provider = LlmProviderId.OPENAI_COMPATIBLE,
+                config = LlmConfig(
+                    openAiBaseUrl = "http://127.0.0.1:${srv.address.port}/v1",
+                    openAiApiKey = "sk-test-fake",
+                    openAiModel = "retry-model",
+                    allowLocalInference = true
+                ),
+                onProgress = { }
+            ) { it.text }
+            assertEquals(2, attempts, "流式请求遇到 429 应自动重试")
+            assertEquals("""{"ok":true}""", reply)
+        } finally {
+            http.close()
+            srv.stop(0)
+        }
+    }
+
+    @Test
+    fun streamSurfacesInBandErrorTruncationAndIncompleteDisconnect() = runBlocking {
+        var mode = "error"
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/v1/chat/completions") { ex ->
+            val sse = when (mode) {
+                "error" -> "data: {\"error\":{\"message\":\"upstream failed with sk-1234567890abcdef12345678\"}}\n\n"
+                "length" -> "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"a\\\":1\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"
+                else -> "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"half\\\":\"}}]}\n\n"
+            }.toByteArray(Charsets.UTF_8)
+            ex.responseHeaders.add("Content-Type", "text/event-stream; charset=utf-8")
+            ex.sendResponseHeaders(200, sse.size.toLong())
+            ex.responseBody.use { it.write(sse) }
+        }
+        srv.start()
+        val http = HttpClient(CIO) { expectSuccess = false }
+        try {
+            val client = LlmClient(http)
+            val cfg = LlmConfig(
+                openAiBaseUrl = "http://127.0.0.1:${srv.address.port}/v1",
+                openAiApiKey = "sk-test-fake",
+                openAiModel = "err-model",
+                allowLocalInference = true
+            )
+
+            mode = "error"
+            val err1 = kotlin.runCatching {
+                client.completeJsonValidated("sys", "u", LlmProviderId.OPENAI_COMPATIBLE, cfg, onProgress = {}) { it.text }
+            }.exceptionOrNull()
+            assertNotNull(err1)
+            assertTrue(err1.message.orEmpty().contains("upstream failed"), "流内错误应原样透出，实际：${err1.message}")
+            assertTrue(!err1.message.orEmpty().contains("sk-1234567890abcdef"), "流内错误里的密钥必须脱敏")
+
+            mode = "length"
+            val err2 = kotlin.runCatching {
+                client.completeJsonValidated("sys", "u", LlmProviderId.OPENAI_COMPATIBLE, cfg, onProgress = {}) { it.text }
+            }.exceptionOrNull()
+            assertNotNull(err2)
+            assertTrue(err2.message.orEmpty().contains("截断"), "finish_reason=length 必须明确报截断，实际：${err2.message}")
+
+            mode = "disconnect"
+            val err3 = kotlin.runCatching {
+                client.completeJsonValidated("sys", "u", LlmProviderId.OPENAI_COMPATIBLE, cfg, onProgress = {}) { it.text }
+            }.exceptionOrNull()
+            assertNotNull(err3)
+            assertTrue(err3.message.orEmpty().contains("断开") || err3.message.orEmpty().contains("不完整"), "中途断开应报错，实际：${err3.message}")
+        } finally {
+            http.close()
+            srv.stop(0)
+        }
+    }
+
+    @Test
+    fun geminiStreamSeparatesThoughtPartsAndReportsBlockReason() = runBlocking {
+        var mode = "thought"
+        val srv = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        srv.createContext("/v1beta/models/") { ex ->
+            val sse = if (mode == "thought") {
+                buildString {
+                    append("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"内部思考\",\"thought\":true}]}}]}\n\n")
+                    append("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"ok\\\":1}\"}]},\"finishReason\":\"STOP\"}]}\n\n")
+                }
+            } else {
+                "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}\n\n"
+            }.toByteArray(Charsets.UTF_8)
+            ex.responseHeaders.add("Content-Type", "text/event-stream; charset=utf-8")
+            ex.sendResponseHeaders(200, sse.size.toLong())
+            ex.responseBody.use { it.write(sse) }
+        }
+        srv.start()
+        val http = HttpClient(CIO) { expectSuccess = false }
+        val prevGeminiBase = LlmClient.geminiBaseUrl
+        LlmClient.geminiBaseUrl = "http://127.0.0.1:${srv.address.port}"
+        try {
+            val client = LlmClient(http)
+            val cfg = LlmConfig(geminiApiKey = "fake-gemini-key", geminiModel = "gemini-2.5-flash")
+
+            mode = "thought"
+            val text = client.completeJsonValidated("sys", "u", LlmProviderId.GEMINI, cfg, onProgress = {}) { it.text }
+            assertEquals("""{"ok":1}""", text, "Gemini 流式输出应剔除 thought=true 段落")
+
+            mode = "blocked"
+            val err = kotlin.runCatching {
+                client.completeJsonValidated("sys", "u", LlmProviderId.GEMINI, cfg, onProgress = {}) { it.text }
+            }.exceptionOrNull()
+            assertNotNull(err)
+            assertTrue(err.message.orEmpty().contains("SAFETY"), "Gemini 拦截原因必须透出，实际：${err.message}")
+        } finally {
+            LlmClient.geminiBaseUrl = prevGeminiBase
             http.close()
             srv.stop(0)
         }

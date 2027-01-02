@@ -20,9 +20,9 @@ AutoJs6 Studio 用一条 MCP 令牌驱动真机（`script_run` / `shell_exec` / 
 
 | 位置 | 内容 | 说明 |
 | --- | --- | --- |
-| `files/a6studio.tokens.v1`（Android 私有目录）<br>`~/.a6studio/a6studio.tokens.v1`（桌面） | 按设备地址保存的 MCP 令牌 | 关闭「在本机记住令牌」时写成 `{}`；Android 经 `AndroidKeyStore`（AES-256-GCM）加密落盘，桌面端经 AES-256-GCM 加密并以 `0600` / 当前用户独占 ACL 保护（兼容读取旧版明文并自动迁移） |
+| `files/a6studio.tokens.v1`（Android 私有目录）<br>`~/.a6studio/a6studio.tokens.v1`（桌面） | 按设备地址保存的 MCP 令牌 | 关闭「在本机记住令牌」时写成 `{}`；Android 经 `AndroidKeyStore`（AES-256-GCM）加密落盘，桌面端经 AES-256-GCM 加密。解密失败时锁定文件、不覆盖原密文并在界面提示；加密不可用时绝不用明文覆盖已有密文，首次降级明文也会在界面明确提示 |
 | `a6studio.tokens.ai.v1` | ProxyPin 令牌 + 模型 API Key | 同上；Android / 桌面均按静态加密凭据处理 |
-| `~/.a6studio/a6studio.key.v1`（仅桌面端） | 桌面端本地令牌加密密钥 | 仅桌面端生成，POSIX 以 `0600` 创建、Windows 收紧 NTFS ACL 仅当前用户可读；Android 端不生成此文件（密钥由 `AndroidKeyStore` 托管） |
+| `~/.a6studio/a6studio.key.v1`（仅桌面端） | 桌面端本地令牌加密密钥 | Windows 经系统 DPAPI 封装、macOS 存入系统钥匙串（文件仅存条目名）、Linux 以 `0600` 文件存放；旧版裸密钥会自动升级为系统封装，密钥损坏且存在密文时拒绝重建；Android 端不生成此文件（密钥由 `AndroidKeyStore` 托管） |
 | `a6studio.ai.v1` | AI / ProxyPin 配置（模型名、地址） | 旧版曾把凭据写在这里，启动时会迁移到上面那个文件并清掉 |
 | 仓库根目录 `mcp.txt` | 真机活体测试用的令牌 | 已在 `.gitignore`；**绝不提交** |
 | `tokens.presets.local.json` | 预置设备的令牌 | 平台私有目录，不随仓库分发 |
@@ -50,7 +50,7 @@ Android 的云备份与换机迁移按文件名排除了以上**全部**凭据�
 - **通过 USB 连接**（桌面端）：Studio 会调用本机 Android SDK 里的 `adb` 执行 `adb devices` 和
   `adb forward tcp:<本机端口> tcp:9637`，只把本机回环端口接到手机，不对手机做任何写操作；退出时移除转发。
 - **「复制诊断信息」**：生成的文本先按内存里已知的令牌值逐个抹掉，再过一遍通用脱敏；仍然提醒用户粘贴前看一眼。
-- **桌面单实例**：第一个实例在 `127.0.0.1` 上绑定随机空闲端口并生成 256 位随机握手令牌，以 `0600` 权限写入 `~/.a6studio/instance.lock`；后来的实例需携带同一令牌完成常量时间校验后，才能移交「打开这些文件」的请求。
+- **桌面单实例**：通过 `~/.a6studio/instance.guard` 的操作系统文件锁消除并发启动竞态；主实例在 `127.0.0.1` 绑定随机空闲端口并生成 256 位随机握手令牌，以 `0600` 权限写入 `~/.a6studio/instance.lock`，后来实例携带同一令牌经常量时间校验后移交文件并退出；若占锁实例无响应则明确提示而不是并行启动双实例。
 
 ## 不在范围内
 

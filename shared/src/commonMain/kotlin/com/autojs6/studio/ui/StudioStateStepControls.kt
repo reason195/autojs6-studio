@@ -2,34 +2,23 @@ package com.autojs6.studio.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import com.autojs6.studio.catalog.CodeGen
 import com.autojs6.studio.config.StudioAppIds
 import com.autojs6.studio.model.ParamValue
 import com.autojs6.studio.model.Block
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.model.newBlock
-import com.autojs6.studio.picker.NodeSelectorEngine
-import com.autojs6.studio.picker.SelectorProposal
 import com.autojs6.studio.step.StepEntry
-import com.autojs6.studio.step.StepTemplates
-import com.autojs6.studio.step.TemplateActionDef
 import com.autojs6.studio.step.NodeTapStep
-import com.autojs6.studio.step.RepeatedBlockPattern
-import com.autojs6.studio.step.RepeatedStepPattern
 import com.autojs6.studio.step.SavedAnchorOption
 import com.autojs6.studio.step.TemplateStep
 import com.autojs6.studio.step.buildFallbackAnchorOptions
 import com.autojs6.studio.step.projectToStepEntries
-import com.autojs6.studio.catalog.Catalog
 import com.autojs6.studio.model.Ids
 import com.autojs6.studio.model.Template
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
     // ---------- 交互式单步识别-生成（StepFlow） ----------
 
@@ -305,8 +294,8 @@ internal fun buildControlScrollStep(
     }
 }
 
-internal val RETURN_BUTTON_RE = Regex("立即返回|点击立即返回|已完成.*返回|返回领奖")
-internal val DWELL_SEC_RE = Regex("(?:浏览|观看|停留|剩余)[^\\d]{0,6}(\\d{1,3})\\s*[秒sS]|(\\d{1,3})\\s*[秒sS]")
+private val RETURN_BUTTON_RE = Regex("立即返回|点击立即返回|已完成.*返回|返回领奖")
+private val DWELL_SEC_RE = Regex("(?:浏览|观看|停留|剩余)[^\\d]{0,6}(\\d{1,3})\\s*[秒sS]|(\\d{1,3})\\s*[秒sS]")
 
 /**
  * 展开步进录制步骤为护栏积木：

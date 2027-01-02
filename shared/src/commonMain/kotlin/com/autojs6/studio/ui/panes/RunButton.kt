@@ -36,7 +36,6 @@ import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.connectThen
 import com.autojs6.studio.ui.normUrl
 import com.autojs6.studio.ui.run
-import com.autojs6.studio.ui.stopPending
 import com.autojs6.studio.ui.stopRun
 
 internal fun StudioState.runTargetLabel(): String = when {

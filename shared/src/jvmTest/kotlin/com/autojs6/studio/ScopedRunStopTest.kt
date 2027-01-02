@@ -4,7 +4,6 @@ import com.autojs6.studio.model.MemoryProjectStorage
 import com.autojs6.studio.platform.HeadlessPlatform
 import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.runOnDevice
-import com.autojs6.studio.ui.stopPending
 import com.autojs6.studio.ui.stopRun
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.engine.cio.CIO

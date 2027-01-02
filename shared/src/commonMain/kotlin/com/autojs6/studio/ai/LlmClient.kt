@@ -7,7 +7,6 @@ import com.autojs6.studio.security.UrlSecurity
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.HttpRequestBuilder
-import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
@@ -18,19 +17,12 @@ import io.ktor.http.ContentType
 import io.ktor.utils.io.readAvailable
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
-import io.ktor.http.encodeURLQueryComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 enum class LlmProviderId(val id: String, val label: String) {
@@ -506,54 +498,6 @@ class LlmClient(internal val http: HttpClient) {
         }
     }
 
-    /** 构造 Gemini 返回空文本时的可诊断错误信息（透出 blockReason / finishReason）。 */
-    private fun geminiEmptyReason(root: JsonObject): String {
-        val blockReason = root["promptFeedback"]?.jsonObject?.get("blockReason")?.jsonPrimitive?.contentOrNull
-        val finishReason = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("finishReason")?.jsonPrimitive?.contentOrNull
-        return when {
-            !blockReason.isNullOrBlank() -> "Gemini 请求被拦截（blockReason=$blockReason），请检查提示词或脱敏内容"
-            !finishReason.isNullOrBlank() && finishReason != "STOP" -> "Gemini 未返回正文（finishReason=$finishReason）"
-            else -> "Gemini 返回缺少文本内容"
-        }
-    }
-
-    /** 兼容 Gemini 2.5+ 思考模型多 parts（跳过 thought=true 段落，提取正文 text）。 */
-    private fun extractGeminiText(root: JsonObject): String? {
-        val parts = root["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("content")?.jsonObject
-            ?.get("parts")?.jsonArray
-            ?: return null
-        val answerParts = parts.mapNotNull { el ->
-            val obj = el as? JsonObject ?: return@mapNotNull null
-            if (obj["thought"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null
-            obj["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        }
-        if (answerParts.isNotEmpty()) return answerParts.joinToString("\n")
-        return parts.firstNotNullOfOrNull { el ->
-            (el as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        }
-    }
-
-    /** 兼容 OpenAI 字符串 content 与多段数组型 content（`[{"type":"text","text":"..."}]`）。 */
-    private fun extractOpenAiText(root: JsonObject): String? {
-        val contentEl = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("message")?.jsonObject
-            ?.get("content")
-            ?: return null
-        return when (contentEl) {
-            is JsonPrimitive -> contentEl.contentOrNull?.takeIf { it.isNotBlank() }
-            is JsonArray -> contentEl.mapNotNull { item ->
-                when (item) {
-                    is JsonPrimitive -> item.contentOrNull
-                    is JsonObject -> item["text"]?.jsonPrimitive?.contentOrNull
-                    else -> null
-                }
-            }.joinToString("\n").takeIf { it.isNotBlank() }
-            else -> null
-        }
-    }
-
     internal suspend fun callGeminiRawJson(
         systemPrompt: String,
         userPrompt: String,
@@ -594,18 +538,13 @@ class LlmClient(internal val http: HttpClient) {
             })
         }
         if (onProgress != null) {
-            val text = http.preparePost(endpoint) {
+            val reply = streamWithRetry(endpoint, {
                 applyLlmTimeout(timeoutMs)
                 header("x-goog-api-key", key)
                 contentType(ContentType.Application.Json)
                 setBody(payload.toString())
-            }.execute { resp ->
-                if (resp.status.value !in 200..299) {
-                    error(httpFailureText(resp.status.value, readLlmBodyCapped(resp)))
-                }
-                readGeminiStreamOrJson(resp, json, model, onProgress)
-            }
-            return text to model
+            }) { resp -> readGeminiStreamOrJson(resp, json, model, { readLlmBodyCapped(it) }, onProgress) }
+            return reply.textOrThrow() to model
         }
         val resp = postWithRetry {
             http.post(endpoint) {
@@ -620,8 +559,8 @@ class LlmClient(internal val http: HttpClient) {
             error(httpFailureText(resp.status.value, rawText))
         }
         val root = json.parseToJsonElement(rawText).jsonObject
-        val text = extractGeminiText(root)
-            ?: error(geminiEmptyReason(root))
+        val text = geminiAnswerText(root)
+            ?: error(geminiEmptyReason(geminiBlockReason(root), geminiFinishReason(root)))
         return text to model
     }
 
@@ -682,40 +621,17 @@ class LlmClient(internal val http: HttpClient) {
         }
         val preferJsonFormat = pid == LlmProviderId.OPENAI_COMPATIBLE || pid == LlmProviderId.OLLAMA
         if (onProgress != null) {
-            var streamResult: String? = null
-            var retryPlain = false
-            http.preparePost(endpoint) {
+            suspend fun streamOnce(useJsonFormat: Boolean) = streamWithRetry(endpoint, {
                 applyLlmTimeout(timeoutMs)
                 if (apiKey.isNotBlank()) header("Authorization", "Bearer ${apiKey.trim()}")
                 contentType(ContentType.Application.Json)
-                setBody(buildPayload(useJsonFormat = preferJsonFormat, stream = true).toString())
-            }.execute { resp ->
-                if (resp.status.value in 200..299) {
-                    streamResult = readOpenAiStreamOrJson(resp, json, pid, resolvedModel, onProgress)
-                } else {
-                    val body = readLlmBodyCapped(resp)
-                    if (preferJsonFormat && shouldRetryWithoutResponseFormat(resp.status.value, body)) {
-                        retryPlain = true
-                    } else {
-                        error(httpFailureText(resp.status.value, body))
-                    }
-                }
+                setBody(buildPayload(useJsonFormat = useJsonFormat, stream = true).toString())
+            }) { resp -> readOpenAiStreamOrJson(resp, json, pid, resolvedModel, { readLlmBodyCapped(it) }, onProgress) }
+            var reply = streamOnce(preferJsonFormat)
+            if (preferJsonFormat && reply.text == null && shouldRetryWithoutResponseFormat(reply.status, reply.errorBody)) {
+                reply = streamOnce(false)
             }
-            if (streamResult != null) return streamResult!! to resolvedModel
-            if (retryPlain) {
-                val fallback = http.preparePost(endpoint) {
-                    applyLlmTimeout(timeoutMs)
-                    if (apiKey.isNotBlank()) header("Authorization", "Bearer ${apiKey.trim()}")
-                    contentType(ContentType.Application.Json)
-                    setBody(buildPayload(useJsonFormat = false, stream = true).toString())
-                }.execute { resp ->
-                    if (resp.status.value !in 200..299) {
-                        error(httpFailureText(resp.status.value, readLlmBodyCapped(resp)))
-                    }
-                    readOpenAiStreamOrJson(resp, json, pid, resolvedModel, onProgress)
-                }
-                return fallback to resolvedModel
-            }
+            return reply.textOrThrow() to resolvedModel
         }
         suspend fun sendOnce(useJsonFormat: Boolean): Pair<Int, String> {
             val resp = postWithRetry {
@@ -738,7 +654,7 @@ class LlmClient(internal val http: HttpClient) {
             error(httpFailureText(status, rawText))
         }
         val root = json.parseToJsonElement(rawText).jsonObject
-        val text = extractOpenAiText(root)
+        val text = openAiMessageText(root)
             ?: error("${pid.label} 返回缺少 choices[0].message.content")
         return text to resolvedModel
     }
@@ -774,16 +690,48 @@ class LlmClient(internal val http: HttpClient) {
         var attempt = 0
         while (true) {
             val resp = send()
-            val code = resp.status.value
-            val retryable = code == 429 || code in 500..599
-            if (!retryable || attempt >= 2) return resp
-            val retryAfterMs = resp.headers["Retry-After"]?.trim()?.toLongOrNull()?.times(1000)
-            val waitMs = (retryAfterMs ?: (800L shl attempt)).coerceIn(200L, 8_000L)
+            val waitMs = retryDelayMs(resp, attempt) ?: return resp
             // 丢弃的响应体必须取消/消费，否则连接要等到 socket 超时才回连接池；
             // 连续 429/5xx 时会把池子占满，表现为后续请求一起卡住。
             runCatching { resp.bodyAsChannel().cancel(null) }
             attempt++
             kotlinx.coroutines.delay(waitMs)
+        }
+    }
+
+    /** 该不该重试、等多久；null = 不重试。普通请求与流式请求共用同一套规则。 */
+    private fun retryDelayMs(resp: HttpResponse, attempt: Int): Long? {
+        val code = resp.status.value
+        if ((code != 429 && code !in 500..599) || attempt >= 2) return null
+        val retryAfterMs = resp.headers["Retry-After"]?.trim()?.toLongOrNull()?.times(1000)
+        return (retryAfterMs ?: (800L shl attempt)).coerceIn(200L, 8_000L)
+    }
+
+    private inner class StreamReply(val status: Int, val text: String?, val errorBody: String) {
+        fun textOrThrow(): String = text ?: error(httpFailureText(status, errorBody))
+    }
+
+    /** 流式请求的重试只发生在读正文之前：已经开始输出的回复不会重发。 */
+    private suspend fun streamWithRetry(
+        endpoint: String,
+        build: HttpRequestBuilder.() -> Unit,
+        read: suspend (HttpResponse) -> String
+    ): StreamReply {
+        var attempt = 0
+        while (true) {
+            var waitMs: Long? = null
+            val reply = http.preparePost(endpoint, build).execute { resp ->
+                val ok = resp.status.value in 200..299
+                waitMs = if (ok) null else retryDelayMs(resp, attempt)
+                when {
+                    ok -> StreamReply(resp.status.value, read(resp), "")
+                    waitMs != null -> null
+                    else -> StreamReply(resp.status.value, null, readLlmBodyCapped(resp))
+                }
+            }
+            if (reply != null) return reply
+            attempt++
+            kotlinx.coroutines.delay(waitMs ?: 0L)
         }
     }
 
