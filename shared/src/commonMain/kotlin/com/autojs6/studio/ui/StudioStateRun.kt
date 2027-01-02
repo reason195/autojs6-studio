@@ -444,29 +444,40 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
 
                 when {
                     outcome.isError -> {
-                        finalStatus = "error"
-                        val lineInfo = outcome.exceptionLine?.let { "（第 $it 行）" }.orEmpty()
                         val errText = outcome.exceptionMessage?.ifBlank { "脚本执行异常" } ?: "脚本执行异常"
-                        finalError = "$errText$lineInfo"
-                        appendDevice("error", "真机脚本报错$lineInfo：$errText")
-                        outcome.exceptionLine?.let { lineNo ->
-                            val bid = blockIdAtGeneratedLine(projectSnapshot, markedScript, lineNo)
-                            if (bid != null) {
-                                runFailedBlockId = bid
-                                runFailedBlockLabel = PartialRun.blockName(projectSnapshot, bid)
-                                if (repo.current === projectSnapshot && locateOnCanvas(bid)) {
-                                    appendDevice("info", "已定位到报错积木（生成代码第 $lineNo 行）")
-                                    toast("第 $lineNo 行报错，已选中对应积木")
-                                } else {
-                                    appendDevice("info", "失败积木：${runFailedBlockLabel}（生成代码第 $lineNo 行）")
+                        val currentRunLogs = deviceLog.after(logMark)
+                        if (isIntentionalScriptExit(errText, stopPending, currentRunLogs)) {
+                            finalStatus = "exited"
+                            finalError = null
+                            appendDevice("ok", "真机脚本已按「结束脚本」积木主动退出")
+                            runStatus = "真机 · 已主动结束"
+                            runStatusLevel = "ok"
+                            deviceStatusText = "真机：已连接"
+                            deviceStatusLevel = "ok"
+                        } else {
+                            finalStatus = "error"
+                            val lineInfo = outcome.exceptionLine?.let { "（第 $it 行）" }.orEmpty()
+                            finalError = "$errText$lineInfo"
+                            appendDevice("error", "真机脚本报错$lineInfo：$errText")
+                            outcome.exceptionLine?.let { lineNo ->
+                                val bid = blockIdAtGeneratedLine(projectSnapshot, markedScript, lineNo)
+                                if (bid != null) {
+                                    runFailedBlockId = bid
+                                    runFailedBlockLabel = PartialRun.blockName(projectSnapshot, bid)
+                                    if (repo.current === projectSnapshot && locateOnCanvas(bid)) {
+                                        appendDevice("info", "已定位到报错积木（生成代码第 $lineNo 行）")
+                                        toast("第 $lineNo 行报错，已选中对应积木")
+                                    } else {
+                                        appendDevice("info", "失败积木：${runFailedBlockLabel}（生成代码第 $lineNo 行）")
+                                    }
                                 }
                             }
+                            runFailureText = finalError
+                            runStatus = "真机 · 报错$lineInfo"
+                            runStatusLevel = "err"
+                            deviceStatusText = "真机：已连接"
+                            deviceStatusLevel = "ok"
                         }
-                        runFailureText = finalError
-                        runStatus = "真机 · 报错$lineInfo"
-                        runStatusLevel = "err"
-                        deviceStatusText = "真机：已连接"
-                        deviceStatusLevel = "ok"
                     }
                     outcome.isRunning && outcome.executionId != null -> {
                         val execId = outcome.executionId
@@ -626,6 +637,15 @@ private const val DEVICE_RUN_POLL_INTERVAL_MS = 2_000L
             }
         }
     }
+
+    /** 判断脚本因 `exitScript` 积木主动调用 `exit()` 抛出中断异常（而非用户点击停止或业务报错）。 */
+    internal fun isIntentionalScriptExit(
+        errText: String,
+        stopPending: Boolean,
+        runLogs: List<com.autojs6.studio.runtime.LogEntry>
+    ): Boolean = !stopPending &&
+        errText.contains("Interrupted", ignoreCase = true) &&
+        runLogs.any { it.msg.contains(com.autojs6.studio.runtime.RunLogMarkers.SCRIPT_EXIT) }
 
     private fun missingTarget(project: com.autojs6.studio.model.Project, id: String, message: String): Boolean {
         val prefix = when {

@@ -295,6 +295,9 @@ class WorkspaceContinuityTest {
             assertNull(deviceInfo)
             assertEquals("目标设备待确认", runTargetLabel())
             assertEquals("idle", deviceStatusLevel)
+            // 若当前地址已保存在常用设备列表中，即使尚未读回 deviceInfo 也应展示设备名（待确认）
+            repo.saveDevice("https://two.invalid/mcp", "CPH2581")
+            assertEquals("CPH2581（待确认）", runTargetLabel())
         }
     }
 

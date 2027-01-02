@@ -70,10 +70,12 @@ class ExternalPatchFlagTest {
         assertFalse(reopened.current.externalPatchPending, "确认后重启不应再要求确认")
     }
 
+    private val noDefaultsJson = Json { encodeDefaults = false }
+
     @Test
     fun oldProjectFileWithoutFieldLoadsAsFalse() {
         // 旧版本写出的工程 JSON 没有 externalPatchPending 字段
-        val legacy = Json { encodeDefaults = false }.encodeToString(Project.serializer(), Samples.emptyProject())
+        val legacy = noDefaultsJson.encodeToString(Project.serializer(), Samples.emptyProject())
         assertFalse(legacy.contains("externalPatchPending"))
         val repo = ProjectRepo(MemoryProjectStorage(legacy))
         repo.load()

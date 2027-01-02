@@ -14,8 +14,6 @@ import com.autojs6.studio.bridge.DualMcpGateway
 import com.autojs6.studio.bridge.McpClient
 import com.autojs6.studio.bridge.ProxyPinBridge
 import com.autojs6.studio.security.RedactionReport
-import com.autojs6.studio.catalog.CodeGen
-import com.autojs6.studio.diagnose.Diagnose
 import com.autojs6.studio.diagnose.Issue
 import com.autojs6.studio.model.Project
 import com.autojs6.studio.store.ProjectRepo
@@ -42,15 +40,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.put
 
 enum class Pane { CODE, RUN, DIAG, DEVICE, AI, HELP, SCREEN, PROPERTIES }
 
@@ -125,14 +117,25 @@ class StudioState(
         internal set
     /** AI·抓包面板当前激活子页（"ai" / "traffic"），供「AI 修复」精准切换。 */
     var aiPaneSubTab by mutableStateOf("ai")
-    var proxyPinUrl by mutableStateOf("http://127.0.0.1:9127/mcp")
-    var proxyPinToken by mutableStateOf("")
-    var proxyPinDomainFilter by mutableStateOf("")
-    var proxyPinTestStatus by mutableStateOf("")
-    var proxyPinTestLevel by mutableStateOf("idle")
-    internal var proxyPinTestJob: Job? = null
-    var lastTrafficReport by mutableStateOf<RedactionReport?>(null)
-        internal set
+    internal val proxyPinState = ProxyPinUiState()
+    var proxyPinUrl: String
+        get() = proxyPinState.url
+        set(v) { proxyPinState.url = v }
+    var proxyPinToken: String
+        get() = proxyPinState.token
+        set(v) { proxyPinState.token = v }
+    var proxyPinDomainFilter: String
+        get() = proxyPinState.domainFilter
+        set(v) { proxyPinState.domainFilter = v }
+    var proxyPinTestStatus: String
+        get() = proxyPinState.testStatus
+        set(v) { proxyPinState.testStatus = v }
+    var proxyPinTestLevel: String
+        get() = proxyPinState.testLevel
+        set(v) { proxyPinState.testLevel = v }
+    var lastTrafficReport: RedactionReport?
+        get() = proxyPinState.lastTrafficReport
+        internal set(v) { proxyPinState.lastTrafficReport = v }
     var aiBusy by mutableStateOf(false)
         internal set
 
@@ -268,22 +271,31 @@ class StudioState(
     internal var aiAgentToken: Long = 0L
     internal var aiAgentApprovalDeferred: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
 
-    // ---- ProxyPin 深度抓包增强状态（历史会话 / 全文搜索 / 单条详情 / 重放 / SSL 诊断）----
-    var proxyPinHistories by mutableStateOf<List<ProxyPinHistorySession>>(emptyList())
-        internal set
-    var selectedProxyPinHistoryId by mutableStateOf<Long?>(null)
-        internal set
-    var proxyPinBodySearchQuery by mutableStateOf("")
-    var selectedTrafficFlowId by mutableStateOf("")
-        internal set
-    var selectedTrafficDetailText by mutableStateOf("")
-        internal set
-    var selectedTrafficResponseKeys by mutableStateOf<List<String>>(emptyList())
-        internal set
-    var proxyPinSslDiagnosis by mutableStateOf("")
-        internal set
-    var proxyPinActionBusy by mutableStateOf(false)
-        internal set
+    // ---- ProxyPin 深度抓包增强状态（由 proxyPinState 子容器托管）----
+    var proxyPinHistories: List<ProxyPinHistorySession>
+        get() = proxyPinState.histories
+        internal set(v) { proxyPinState.histories = v }
+    var selectedProxyPinHistoryId: Long?
+        get() = proxyPinState.selectedHistoryId
+        internal set(v) { proxyPinState.selectedHistoryId = v }
+    var proxyPinBodySearchQuery: String
+        get() = proxyPinState.bodySearchQuery
+        set(v) { proxyPinState.bodySearchQuery = v }
+    var selectedTrafficFlowId: String
+        get() = proxyPinState.selectedFlowId
+        internal set(v) { proxyPinState.selectedFlowId = v }
+    var selectedTrafficDetailText: String
+        get() = proxyPinState.selectedDetailText
+        internal set(v) { proxyPinState.selectedDetailText = v }
+    var selectedTrafficResponseKeys: List<String>
+        get() = proxyPinState.selectedResponseKeys
+        internal set(v) { proxyPinState.selectedResponseKeys = v }
+    var proxyPinSslDiagnosis: String
+        get() = proxyPinState.sslDiagnosis
+        internal set(v) { proxyPinState.sslDiagnosis = v }
+    var proxyPinActionBusy: Boolean
+        get() = proxyPinState.actionBusy
+        internal set(v) { proxyPinState.actionBusy = v }
 
     // 首次启动默认落在「运行」：目标用户不想先看代码，手机上第一次点「工作台」也不该是一屏生成的 JS。
     var pane by mutableStateOf(Pane.RUN)
@@ -315,20 +327,12 @@ class StudioState(
     var recorderState by mutableStateOf(RecorderState())
         internal set
     var confirmClearRecording by mutableStateOf(false)  // 录制面板「清空」二次确认
-    // run pane (真机运行与实时日志)
-    var runStatus by mutableStateOf("未运行")
-        internal set
-    var runStatusLevel by mutableStateOf("idle")
-        internal set
-    var running by mutableStateOf(false)
-        internal set
-    internal var stopPending by mutableStateOf(false)
-    internal var runSubmitted = false
-    internal var scheduledRunPending = false
-    internal var runName = ""
-    internal var activeExecutionId: Long? = null
-    var lastRun: RunResult? = null
-        internal set
+    // run pane (真机运行与实时日志，内部字段转发见 StudioStateSessionProps.kt)
+    internal val runSession = RunSessionState()
+    var runStatus: String get() = runSession.runStatus; internal set(v) { runSession.runStatus = v }
+    var runStatusLevel: String get() = runSession.runStatusLevel; internal set(v) { runSession.runStatusLevel = v }
+    var running: Boolean get() = runSession.running; internal set(v) { runSession.running = v }
+    var lastRun: RunResult? get() = runSession.lastRun; internal set(v) { runSession.lastRun = v }
     var deviceLog by mutableStateOf<List<LogEntry>>(emptyList())
         internal set
     var deviceInfo by mutableStateOf<DeviceInfo?>(null)
@@ -338,30 +342,15 @@ class StudioState(
     var deviceStatusLevel by mutableStateOf("idle")
 
     // ---- v1.1.0 真机调试：执行进度 / 断点 / 运行历史（只存本机，不进项目文件）----
-    /** 本次运行的范围（完整 / 单独一块 / 从某块开始 / 到某块之前）。 */
-    var runScopeKind by mutableStateOf(RunScopeKind.FULL)
-        internal set
-    var runPlanLabel by mutableStateOf("")
-        internal set
-    /** 正在执行的积木（进度标记驱动），运行结束后清空；画布据此高亮。 */
-    var runTraceBlockId by mutableStateOf<String?>(null)
-        internal set
-    var runTimings by mutableStateOf<List<RunStepTiming>>(emptyList())
-        internal set
-    var runStepCount by mutableStateOf(0)
-        internal set
-    /** 已在哪个断点前停下（用于「运行到下一个断点」）。 */
-    var runStoppedAtBreakpointId by mutableStateOf<String?>(null)
-        internal set
-    var runFailedBlockId by mutableStateOf<String?>(null)
-        internal set
-    var runFailedBlockLabel by mutableStateOf("")
-        internal set
-    var runFailureText by mutableStateOf<String?>(null)
-        internal set
-    internal var runStartedAt = 0L
-    internal var runLastTraceAt = 0L
-    internal val runTraceTimings = mutableListOf<RunStepTiming>()
+    var runScopeKind: RunScopeKind get() = runSession.runScopeKind; internal set(v) { runSession.runScopeKind = v }
+    var runPlanLabel: String get() = runSession.runPlanLabel; internal set(v) { runSession.runPlanLabel = v }
+    var runTraceBlockId: String? get() = runSession.runTraceBlockId; internal set(v) { runSession.runTraceBlockId = v }
+    var runTimings: List<RunStepTiming> get() = runSession.runTimings; internal set(v) { runSession.runTimings = v }
+    var runStepCount: Int get() = runSession.runStepCount; internal set(v) { runSession.runStepCount = v }
+    var runStoppedAtBreakpointId: String? get() = runSession.runStoppedAtBreakpointId; internal set(v) { runSession.runStoppedAtBreakpointId = v }
+    var runFailedBlockId: String? get() = runSession.runFailedBlockId; internal set(v) { runSession.runFailedBlockId = v }
+    var runFailedBlockLabel: String get() = runSession.runFailedBlockLabel; internal set(v) { runSession.runFailedBlockLabel = v }
+    var runFailureText: String? get() = runSession.runFailureText; internal set(v) { runSession.runFailureText = v }
     internal val runHistoryStore = com.autojs6.studio.runtime.RunHistoryStore(platform)
     internal val runDebugPrefs = com.autojs6.studio.runtime.RunDebugPrefs(platform)
     var runHistoryMap by mutableStateOf<Map<String, List<RunRecord>>>(emptyMap())
@@ -402,10 +391,7 @@ class StudioState(
      * 这里只由"连接/探活"路径改写。
      */
     var autojs6Conn by mutableStateOf("idle")
-    var proxyPinConn by mutableStateOf("idle")
-    /** 最近一次 ProxyPin 成功通信的时间（毫秒），供灯的"新鲜度"判断。 */
-    internal var proxyPinLastOkAt by mutableStateOf(0L)
-        internal set
+    var proxyPinConn: String get() = proxyPinState.conn; set(v) { proxyPinState.conn = v }
     /** 「工具清单」按钮的输出：真机 MCP 实际暴露的工具名，用来回答"能不能调全部工具"。 */
     var deviceToolsText by mutableStateOf("")
         internal set
@@ -663,18 +649,12 @@ class StudioState(
         internal set
     var rememberToken by mutableStateOf(true)
 
-    var issues by mutableStateOf<List<Issue>>(emptyList())
-        internal set
-
-    var codeMarkers by mutableStateOf<List<CodeLine>>(emptyList())
-        internal set
-    var cleanCodeInfo by mutableStateOf("")
-        internal set
-
+    internal val codeDiag = CodeDiagState(scope, repo) { msg -> toast(msg) }
+    var issues: List<Issue> get() = codeDiag.issues; internal set(v) { codeDiag.issues = v }
+    var codeMarkers: List<CodeLine> get() = codeDiag.codeMarkers; internal set(v) { codeDiag.codeMarkers = v }
+    var cleanCodeInfo: String get() = codeDiag.cleanCodeInfo; internal set(v) { codeDiag.cleanCodeInfo = v }
     var statusHint by mutableStateOf("")
     val toastText = mutableStateOf<String?>(null)
-
-    internal var diagJob: Job? = null
 
     /** 日志行 → 积木的定位缓存；工程一变（[logLocateProject] 引用不同）就整体失效。 */
     internal var logLocateProject: Project? = null
@@ -705,11 +685,11 @@ class StudioState(
         if (schedule != null) cancelSchedule("Studio 已关闭，计划已取消")
         flushSave()
         flushConfigPersist()
+        uiStatePersist.cancel()
         persistUiState()
         saveStepDraft()
         disposed = true
-        diagJob?.cancel()
-        codeJob?.cancel()
+        codeDiag.cancelAll()
         connJob?.cancel()
         scope.cancel()
         runCatching { http.close() }
@@ -731,6 +711,7 @@ class StudioState(
     // 地址栏 / 令牌框的落盘防抖：按键时不逐字写盘，连接 / 运行 / 退出前 flush（见 StudioStateConnect.kt）。
     internal val bridgeConfigPersist = DebouncedPersist(scope) { persistBridgeConfig() }
     internal val tokensPersist = DebouncedPersist(scope) { persistTokens() }
+    internal val uiStatePersist = DebouncedPersist(scope, delayMs = 300) { persistUiStateInBackground() }
 
     // 桌面端「通过 USB 连接」：进行中标记、结果说明，以及当前 USB 通道对应的本机地址。
     var usbBusy by mutableStateOf(false)
@@ -767,9 +748,11 @@ class StudioState(
         val defaultUrl = com.autojs6.studio.config.AppConfig.defaultUrl
         restoreStartupBridgeAndProxyConfig(defaultUrl, savedBridge?.first, savedBridge?.second, loadWarning)
 
-        // 界面状态（当前页签 / 面板 / 更新检查开关）随变化自动落盘：退出再回来，仍停在退出前的位置。
+        // 界面状态（当前页签 / 面板 / 分隔条宽度）防抖后在 IO 线程落盘，避免拖动分隔条时高频阻塞主线程。
         scope.launch {
-            androidx.compose.runtime.snapshotFlow { listOf(pane, mobileSheet, checkUpdatesOnStart, workspace) }.collect { persistUiState() }
+            androidx.compose.runtime.snapshotFlow { listOf(pane, mobileSheet, checkUpdatesOnStart, workspace) }.collect {
+                uiStatePersist.schedule()
+            }
         }
 
         observeStepDrafts()
@@ -789,54 +772,7 @@ class StudioState(
         const val THEME_PATH = "a6studio.theme.v1"
     }
 
-    /**
-     * 恢复退出前的界面位置：当前主面板页签 + 手机端是「画布」还是「面板」。
-     * 文件格式 `{"pane":"run","sheet":"pane"}`；解析失败或字段无效时静默回到默认页。
-     */
-    internal fun restoreUiState() {
-        val raw = platform.readTextFile(UI_STATE_PATH) ?: return
-        runCatching {
-            val obj = Json.parseToJsonElement(raw) as? JsonObject ?: return
-            (obj["pane"] as? JsonPrimitive)?.contentOrNull?.let { p ->
-                Pane.entries.firstOrNull { it.name == p }?.let { showPane(it) }
-            }
-            workspace = WorkspacePrefs.from(obj)
-            (obj["sheet"] as? JsonPrimitive)?.contentOrNull?.let { s ->
-                MobileSheet.entries.firstOrNull { it.name == s }?.let { mobileSheet = it }
-            }
-            (obj["checkUpdates"] as? JsonPrimitive)?.contentOrNull?.let { c -> checkUpdatesOnStart = c != "false" }
-        }
-    }
-
-    internal fun persistUiState() {
-        val obj = buildJsonObject {
-            put("pane", pane.name)
-            workspace.store(this)
-            put("sheet", mobileSheet.name)
-            put("checkUpdates", checkUpdatesOnStart)
-        }
-        platform.writeTextFile(UI_STATE_PATH, obj.toString())
-    }
-
     internal var afterConnect by mutableStateOf<AfterConnect?>(null)
-
-    /** 连接成功后要自动进入的下一步（快速开始里「先连接再去做事」的那两条路）。 */
-    internal fun connectThen(target: AfterConnect) {
-        openDeviceConnection()
-        afterConnect = target
-    }
-
-    internal fun resumeAfterConnect() {
-        val target = afterConnect ?: return
-        afterConnect = null
-        if (pane != Pane.DEVICE || deviceTab != "connect" || mobileSheet != MobileSheet.DEVICE ||
-            overlay != Overlay.NONE || LibraryUi.open || showGuide || showTemplatePicker) return
-        when (target) {
-            AfterConnect.STEPS -> openStepBuilder()
-            AfterConnect.SAMPLES -> openTemplates()
-            AfterConnect.CANVAS -> mobileSheet = MobileSheet.CANVAS
-        }
-    }
 
     fun toast(msg: String) {
         toastText.value = msg
@@ -877,65 +813,11 @@ class StudioState(
         recomputeDiag()
     }
 
-    // ---- code / diagnostics -------------------------------------------------
+    // ---- code / diagnostics（实现已拆入 CodeDiagState.kt）-------------------
 
-    /** 代码面板的渲染代次：异步渲染完成时若已过期（用户又改了一笔），丢弃旧结果。 */
-    private var codeToken = 0L
-    private var codeJob: Job? = null
+    fun refreshCode() = codeDiag.refreshCode()
 
-    /**
-     * 重新生成「代码」页的着色行。
-     *
-     * `CodeGen` + 逐行扫描挂在每一次击键的 [commit] 上：几百个积木的工程是几十毫秒，而且
-     * [scope] 是 `Dispatchers.Main`，所以原来每敲一个字都要占住 UI 线程。计算挪到 Default，
-     * 回主线程写状态。`codeMarkers` / `cleanCodeInfo` 只被代码面板读取，晚一帧没有副作用；
-     * [codeToken] 保证先发起、后完成的那次渲染不会盖掉更新的结果。
-     */
-    fun refreshCode() {
-        val token = ++codeToken
-        val projectSnapshot = repo.current
-        codeJob?.cancel()
-        codeJob = scope.launch {
-            val rendered = withContext(Dispatchers.Default) { renderCodeLines(projectSnapshot) }
-            if (token != codeToken) return@launch
-            codeMarkers = rendered.first
-            cleanCodeInfo = rendered.second
-        }
-    }
-
-    /** 纯计算：只读 [project]，不碰 Compose 状态，因此可以离开主线程执行。 */
-    private fun renderCodeLines(project: Project): Pair<List<CodeLine>, String> {
-        // 只生成一次带标记的代码；干净代码 = 去掉 //@id 标记行，行数/字节由此派生。
-        val marked = CodeGen.code(project, markers = true)
-        var lines = 0
-        var bytes = 0
-        val rendered = mappedCodeLines(project, marked).onEach { line ->
-            if (!line.isEmptyMarker) {
-                if (lines > 0) bytes += 1
-                lines++
-                bytes += line.text.encodeToByteArray().size
-            }
-        }.toList()
-        return rendered to "$lines 行 · $bytes B"
-    }
-
-    fun recomputeDiag() {
-        diagJob?.cancel()
-        diagJob = scope.launch {
-            delay(200)
-            // 体检会再生成一遍整段脚本，并交给 Rhino 解析（ScriptLint），几百个积木要几十毫秒。
-            // scope 是 Dispatchers.Main：放在这里算就是「打字时界面卡住」，中端机上尤其明显。
-            // 输入先快照，计算挪到 Default，结果回主线程写 Compose 状态；期间又被 commit() 取消时
-            // withContext 会抛 CancellationException，旧结果不会覆盖新结果。
-            val projectSnapshot = repo.current
-            val deviceSnapshot = deviceInfo
-            val runSnapshot = lastRun
-            val computed = withContext(Dispatchers.Default) {
-                Diagnose.scan(projectSnapshot, deviceSnapshot) + Diagnose.fromRun(runSnapshot)
-            }
-            issues = computed
-        }
-    }
+    fun recomputeDiag() = codeDiag.recomputeDiag(deviceInfo, lastRun)
 
     fun commit() {
         refreshCode()
@@ -943,53 +825,19 @@ class StudioState(
         scheduleSave()
     }
 
-    internal var saveJob: Job? = null
-
-    /** 当前真机运行任务：停止时要能取消本地在途请求，避免与下一次运行并行。 */
-    internal var runJob: Job? = null
-    /** 真机运行代次（同 [stepperToken]）：旧运行或迟到的「停止」不能把新运行的 running/lastRun 改掉。 */
-    internal var runToken: Long = 0L
-    /** 本次真机运行绑定的目标地址 / 令牌 / 独立客户端，运行期间不随设备切换或地址编辑改变。 */
-    internal var runTargetUrl: String = ""
-    internal var runAuthHeader: String? = null
-    internal var runClient: McpClient? = null
-    internal var runTargetLockToastAt: Long = 0L
+    internal var saveJob: Job? get() = codeDiag.saveJob; set(v) { codeDiag.saveJob = v }
+    internal var runJob: Job? get() = runSession.runJob; set(v) { runSession.runJob = v }
 
     /** 击键热路径只标脏：300ms 内的连续编辑合并为一次落盘，编码与写盘在 IO 线程。 */
     fun scheduleSave() {
         if (schedule?.project?.let { it !== repo.current } == true) cancelSchedule("画布或设备已变化，计划已取消")
-        if (disposed) return
-        saveJob?.cancel()
-        saveJob = scope.launch {
-            delay(300)
-            repo.saveInBackground()
-            reportSaveFailure()
-        }
+        codeDiag.scheduleSave(disposed)
     }
 
     /** 同步落盘（会等在途的后台写入结束）；退出、运行、导出、切项目前以及单测里调用。 */
-    fun flushSave(): Boolean {
-        saveJob?.cancel()
-        saveJob = null
-        val ok = repo.save()
-        reportSaveFailure()
-        return ok
-    }
+    fun flushSave(): Boolean = codeDiag.flushSave()
 
-    /** Shown once per distinct failure: commits happen on every keystroke. */
-    internal var lastSaveFailShown: String? = null
-
-    internal fun reportSaveFailure() {
-        val err = repo.lastSaveError
-        if (err == null) {
-            lastSaveFailShown = null
-            return
-        }
-        if (err != lastSaveFailShown) {
-            lastSaveFailShown = err
-            toast("保存失败：$err（改动还在，修好后可再点保存）")
-        }
-    }
+    internal fun reportSaveFailure() = codeDiag.reportSaveFailure()
 
     /** Drag from the palette onto the canvas. Shared by both panels so they see one gesture. */
     val paletteDrag = com.autojs6.studio.ui.canvas.PaletteDragState()

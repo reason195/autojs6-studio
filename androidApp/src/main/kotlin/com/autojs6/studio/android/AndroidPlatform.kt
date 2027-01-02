@@ -50,22 +50,32 @@ class AndroidPlatform(private val ctx: Context) : Platform {
     }
 
     override fun readTextFile(path: String): String? =
-        resolve(path)?.let { runCatching { it.readText() }.getOrNull() }
+        resolve(path)?.let { f ->
+            val raw = runCatching { f.readText() }.getOrNull() ?: return@let null
+            if (isEncryptedTokenFile(f.name)) TokenKeystoreCipher.decrypt(raw) else raw
+        }
 
     override fun writeTextFile(path: String, content: String): Boolean = runCatching {
         val f = resolve(path) ?: return false
         // 令牌/配置/界面状态都走这里：直接 writeText 会在崩溃/断电时留下半截 JSON，
         // 下次启动解析失败就把已记住的令牌全丢了。复用临时文件 + fsync + 原子 rename。
         if (isSecret(f.name)) {
+            val payload = if (isEncryptedTokenFile(f.name)) {
+                TokenKeystoreCipher.encrypt(content) ?: content
+            } else {
+                content
+            }
             // 凭据不留 `.bak`：备份规则只按精确文件名排除，`.bak` 会随云备份/换机迁移带走；
             // 而「关闭记住令牌」写入 `{}` 时，旧令牌恰好被备份进 `.bak`，用户以为删了却还在。
-            AtomicFiles.write(f, content, keepBackup = false)
+            AtomicFiles.write(f, payload, keepBackup = false)
             runCatching { java.io.File(f.path + ".bak").delete() }
         } else {
             AtomicFiles.write(f, content)
         }
         true
     }.getOrDefault(false)
+
+    private fun isEncryptedTokenFile(name: String) = name.startsWith("a6studio.tokens")
 
     /**
      * 能驱动真机（MCP 令牌 / 本机预置令牌）或调用付费模型（AI key）的文件。

@@ -17,6 +17,8 @@ import com.autojs6.studio.platform.Platform
 import com.autojs6.studio.store.ProjectLibrary
 import com.autojs6.studio.store.ProjectRepo
 import com.autojs6.studio.ui.AfterConnect
+import com.autojs6.studio.ui.connectThen
+import com.autojs6.studio.ui.resumeAfterConnect
 import com.autojs6.studio.ui.MobileSheet
 import com.autojs6.studio.ui.StudioState
 import com.autojs6.studio.ui.canvas.CanvasNavigation

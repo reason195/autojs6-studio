@@ -194,10 +194,10 @@ legacy-web/                 旧 Web 版（HTML/CSS/JS + Electron 壳 + MCP 转�
 }
 ```
 
-桌面端写入带密钥的文件会使用 600 权限；Android 端位于应用私有目录。**如果旧版本的令牌曾经进过
+桌面端令牌经 AES-256-GCM 加密落盘（密钥 `a6studio.key.v1` 使用 600 / 当前用户独占 ACL 保护）；Android 端令牌经 `AndroidKeyStore`（AES-256-GCM）加密后存放在应用私有目录。**如果旧版本的令牌曾经进过
 仓库，请在手机上重新生成一次令牌**——git 历史删掉文件也照样看得到内容。
 
-没有真机也能试拾取器：`node legacy-web/tests/mock-mcp.mjs` 可起一个假设备（内置 9 个节点，故意放两个同名「立即领取」用于验证「不唯一不允许直接填入」）。
+没有真机也能试拾取器：`python verify/fake_mcp_server.py` 可起一个本机假设备（默认 `127.0.0.1:9637`，内置 10 节点样例树，故意放两个同名「立即领取」用于验证「不唯一不允许直接填入」）。
 ### 为什么以前一次都没连上（四个真实 bug，已修）
 
 1. **SSE 解析漏掉注释帧**：服务端把 `:` 注释帧和 `data:` 放在同一块里返回
@@ -479,8 +479,34 @@ A6_MCP_TOKEN=<令牌> A6_USB_LIVE=1   ./gradlew :shared:jvmTest --tests "com.aut
 
 ## CI
 
-`.github/workflows/ci.yml`：`windows`（单测 → debug APK → MSI → 免安装目录）、`linux`（自检 → 单测 → Android Lint → 桌面可分发目录）、`android-instrumented`（API 30 / 35 模拟器跑 `androidTest`）、`release`（推 tag 时构建并发布）、`live-devices`（手动触发，连局域网真机）。
+`.github/workflows/ci.yml`：`windows`（单测 → debug APK → MSI → 免安装目录）、`linux`（自检 → 单测 → Android Lint → 桌面可分发目录）、`android-instrumented`（API 30 / 35 模拟器跑 `androidTest`）、`macos-release`（推 tag 时构建 `.dmg`）、`linux-release`（推 tag 时构建 `.deb`）、`release`（推 tag 时汇总 Windows / macOS / Linux / Android 正式签名产物发布）、`live-devices`（手动触发，连局域网真机）。
+
+历史多轮审查与合并记录已归档至 `docs/archive/`。
 
 只改文档（`docs/`、`*.md`、`legacy-web/`、`review/`）的提交不会触发任何 job；**推 tag 不受路径过滤影响**，发布流程照常。
 
 旧 Web 版（`legacy-web/`）已归档，它的三个 Node 测试不再在 CI 里跑；需要时手动执行`node legacy-web/tests/picker-unit.mjs` 等。
+
+## 本轮架构 / 性能 / 安全优化验证情况
+
+- **已验证**：
+  - 全量单测 `./gradlew :shared:jvmTest`：103 个测试类、643 项用例全部通过（含新增的 `SecurityHardeningTest`、`ProjectLibraryIndexTest`、`AiPromptAndStreamingTest` 以及 `exitScript` / `runTargetLabel` 回归用例）。
+  - 仓库自检 `python tools/audit.py`：0 error / 0 warn / 0 info；`tools/test_audit.py` 30 项自检单测全部通过。
+  - 构建产物：`:androidApp:assembleDebug`（13.46 MB）、启用 R8 与资源裁剪后的 `:androidApp:assembleRelease`（2.43 MB，含 `:androidApp:lintVitalRelease`）、`:desktop:compileKotlinJvm` 全部构建通过。
+  - 桌面端离屏截图逐张核对：宽屏 `1280×860`（浅色）、窄屏 `760×900`（浅色属性抽屉）、宽屏 `1280×860`（深色分步搭建）均渲染正常无裁切。
+  - **真机实测（魅族 17 Pro，Android 13 / SDK 33，1080×2340，440dpi）**：
+    - `adb install -r` 覆盖安装新版 `androidApp-debug.apk`（保留本机数据），核对手机 `base.apk` 与本地 APK SHA-256 一致；强杀冷启成功（`LaunchState: COLD`，969ms），logcat 无崩溃/异常。
+    - `AndroidKeyStore` AES-256-GCM 静态加密实测生效：旧明文 `a6studio.tokens.v1` 自动迁移为 `A6ENC:v1:` 前缀密文，且重启后正常解密并完成局域网 MCP 握手（121ms）。
+    - 手机画布底栏在未连接前显示已保存设备名「待确认」，连接后更新为已确认设备型号；分步搭建顶部安全区无越界且可切换至阶段②；属性抽屉滚到底部后「查看变量与运行检查」与「密度 · 标准」位于系统导航栏之上；临时添加积木已撤销还原。
+    - 用 `tools/debug.keystore` 临时签名 2.43 MB 的 R8 Release APK 覆盖安装复测：强杀冷启 `TotalTime: 449ms`（较 debug 版 969–1008ms 提速约 54%），正常解密 Keystore 令牌并连上目标设备、0 `ClassNotFoundException`/`SerializationException` 报错；测后已覆盖装回 `androidApp-debug.apk` 并确认冷启与加密令牌完好。
+  - **真机实测（一加 CPH2581，Android 17 / SDK 37，1440×3168，640dpi = 360dp）**：
+    - `adb install -r` 覆盖安装 `androidApp-debug.apk`（保留本机数据与工程），SHA-256 一致；强杀冷启成功（`LaunchState: COLD`，`1640ms`），logcat 0 崩溃/异常。
+    - `AndroidKeyStore`（SDK 37）实测将 `a6studio.tokens.v1` 自动加密迁移为 `A6ENC:v1:`；画布底栏未连上设备前即显示已保存设备名「待确认」。
+    - **分步搭建顶部状态栏边界（状态栏下缘 `y=160`）**：`uiautomator dump` 测得阶段 2–5 可点击触控区均为 `y=212..404`（高 `192px = 48dp`，顶边低于状态栏下缘 `52px`，彻底消除原 `y=153` 向上侵入状态栏 7px 的越界）；实测点按 `y=154 / 158` 不误触，点按 `y=240` 稳定切换至阶段②。
+    - **半展开属性抽屉底部边界（屏高 `3168`）**：半展开初始态 `clipToBounds()` 裁剪屏外按钮，最底端可点击项为 `y=2842..3034`（距屏底 `134px`）；展开滚到底部后「查看变量与运行检查」触控区 `y=2510..2702`、「密度 · 标准」触控区 `y=2742..2934`（距屏底 `234px`）。注：本次测试期间设备隐藏了底部手势指示条（`navigationBars frame=[0,3168][1440,3168]`）。
+  - 离线假设备 `verify/fake_mcp_server.py` 端到端冒烟通过（`initialize` / `ui_dump` 10 节点 / `ui_find` 重复「立即领取」=2、唯一「天天领豆」=1 / `screen_capture`）。
+- **未验证（需其他配置 / 云端 CI）**：
+  - 一加 360dp 开启可见底部手势条（`navigationBars` 非 0）时的半展开抽屉极限底边复测。
+  - R8 Release APK 下的外部 `.js` 文件分享导入与 Rhino `JsAstImporter` 解析实机交互。
+  - `macos-release`（`.dmg`）与 `linux-release`（`.deb`）在 GitHub Actions 对应 runner 上的实际打 tag 发布流程。
+  - 真实外部大模型（Gemini / OpenAI 兼容 / Ollama）在线 SSE 流式响应与 `response_format` 兼容回退（当前由本地 mock HTTP 服务端单测覆盖）。

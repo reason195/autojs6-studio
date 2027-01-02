@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -256,18 +257,21 @@ internal fun InspectorSheet(state: StudioState) {
     }
     val bottomInset = safeAreaInsets().bottom
     val density = LocalDensity.current
-    var hidden by remember(id) { mutableStateOf(0.dp) }
+    val minSafeBottom = with(density) { bottomInset.toDp() }
+    var hidden by remember(id, bottomInset) { mutableStateOf(minSafeBottom) }
     ModalBottomSheet(onDismissRequest = { state.inspectingId = null }, containerColor = Palette.panel) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("编辑属性", color = Palette.text, modifier = Modifier.weight(1f))
             SmallButton("完成", primary = true) { state.inspectingId = null }
         }
-        // 半展开时抽屉整体向下平移。保持外框与锚点不变，只缩短内部滚动区。
+        // 半展开时抽屉整体向下平移。保持外框与锚点不变，裁剪并缩短内部滚动区，防止触控区侵入系统手势区。
         Box(Modifier.fillMaxWidth().height(460.dp).imePadding().onGloballyPositioned { coords ->
             val safeEnd = coords.findRootCoordinates().size.height - bottomInset
             val overflow = coords.positionInRoot().y + coords.size.height - safeEnd
-            hidden = with(density) { overflow.coerceIn(0f, coords.size.height.toFloat()).toDp() }
-        }.padding(bottom = hidden)) {
+            hidden = with(density) {
+                overflow.coerceIn(bottomInset.toFloat(), coords.size.height.toFloat()).toDp()
+            }
+        }.padding(bottom = hidden).clipToBounds()) {
             Inspector(state)
         }
     }

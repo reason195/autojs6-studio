@@ -292,7 +292,11 @@ private suspend fun StudioState.executeAiWorkflowGenerate(
     }
     val plan = try {
         withContext(Dispatchers.Default) {
-            llmClient.generateWorkflow(req.copy(provider = provider), config)
+            llmClient.generateWorkflow(req.copy(provider = provider), config) { p ->
+                val phase = if (p.thinking) "思考中 · " else ""
+                val msg = "正在接收 ${p.provider.label} (${p.model}) 响应（${phase}已收 ${p.receivedChars} 字）…"
+                scope.launch { if (aiWorkflowBusy) aiWorkflowStatus = msg }
+            }
         }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e

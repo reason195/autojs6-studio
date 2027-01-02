@@ -119,7 +119,16 @@ private class DesktopPlatform(
     }
 
     override fun readTextFile(path: String): String? =
-        resolve(path)?.let { runCatching { it.readText() }.getOrNull() }
+        resolve(path)?.let { f ->
+            val raw = runCatching { itReadText(f) }.getOrNull() ?: return@let null
+            if (f.name.startsWith("a6studio.tokens")) {
+                com.autojs6.studio.security.DesktopSecretCipher.decrypt(configDir, raw)
+            } else {
+                raw
+            }
+        }
+
+    private fun itReadText(f: File): String = f.readText()
 
     override fun writeTextFile(path: String, content: String): Boolean = runCatching {
         val f = resolve(path) ?: return false
@@ -127,7 +136,12 @@ private class DesktopPlatform(
         // The remembered tokens are credentials. Writing first and chmod-ing afterwards left a
         // window where the file was world-readable (typical umask 022), so create it owner-only
         // from the start: temp file with 600 → atomic rename onto the target.
-        if (f.name.startsWith("a6studio.tokens")) writeSecret(f, content) else writeAtomic(f, content)
+        if (f.name.startsWith("a6studio.tokens")) {
+            val payload = com.autojs6.studio.security.DesktopSecretCipher.encrypt(configDir, content) ?: content
+            writeSecret(f, payload)
+        } else {
+            writeAtomic(f, content)
+        }
         true
     }.getOrDefault(false)
 

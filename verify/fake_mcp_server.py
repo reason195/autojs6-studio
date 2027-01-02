@@ -1,13 +1,118 @@
 #!/usr/bin/env python3
-"""Fake AutoJs6 MCP server for on-device verification of the grouped tool dropdown.
+"""Fake AutoJs6 MCP server for offline picker / tool / bridge verification.
 
-Implements the minimal JSON-RPC surface the studio client uses:
+Implements the JSON-RPC surface the Studio client uses:
   initialize -> notifications/initialized -> tools/list -> tools/call
-Answers plain JSON (not SSE); no session management. Binds 0.0.0.0.
+Includes a 9-node UI tree fixture (with two duplicate 「立即领取」 buttons to test
+picker uniqueness checks). Binds 127.0.0.1 by default; pass --host 0.0.0.0 when needed.
 """
+import argparse
 import json
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+WINDOW = {
+    "packageName": "com.jingdong.app.mall",
+    "activityName": "com.jd.lib.ttt.page.TTTMultiPageActivity",
+    "bounds": {"left": 0, "top": 0, "right": 1080, "bottom": 2376},
+}
+
+TINY_PNG_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def _node(depth, index, child_count, class_name, bounds, **extra):
+    base = {
+        "depth": depth,
+        "index": index,
+        "childCount": child_count,
+        "className": class_name,
+        "text": "",
+        "desc": "",
+        "id": "",
+        "bounds": bounds,
+        "center": [
+            round((bounds["left"] + bounds["right"]) / 2),
+            round((bounds["top"] + bounds["bottom"]) / 2),
+        ],
+        "visible": True,
+        "enabled": True,
+        "clickable": False,
+        "longClickable": False,
+        "scrollable": False,
+        "checkable": False,
+        "checked": False,
+        "editable": False,
+        "focused": False,
+        "selected": False,
+    }
+    base.update(extra)
+    return base
+
+
+def _b(left, top, right, bottom):
+    return {"left": left, "top": top, "right": right, "bottom": bottom}
+
+
+FIXTURE_NODES = [
+    _node(0, -1, 2, "android.widget.FrameLayout", _b(0, 0, 1080, 2376)),
+    _node(1, 0, 4, "android.widget.LinearLayout", _b(0, 0, 1080, 2328), id="com.jingdong.app.mall:id/layout_main"),
+    _node(2, 0, 0, "android.widget.TextView", _b(60, 120, 420, 200), text="领券中心"),
+    _node(2, 1, 1, "android.view.ViewGroup", _b(580, 280, 1020, 440), id="com.jingdong.app.mall:id/coupon-sign-wrap"),
+    _node(2, 1, 0, "android.widget.Button", _b(600, 300, 1000, 420), text="天天领豆", id="com.jingdong.app.mall:id/coupon-sign", clickable=True),
+    _node(2, 2, 0, "android.widget.Button", _b(80, 520, 500, 620), text="立即领取", clickable=True),
+    _node(2, 3, 0, "android.widget.Button", _b(560, 520, 1000, 620), text="立即领取", clickable=True),
+    _node(1, 1, 2, "android.view.ViewGroup", _b(0, 700, 1080, 2328), id="com.jingdong.app.mall:id/ttt_layout_id_root"),
+    _node(2, 0, 0, "android.view.View", _b(40, 760, 520, 860), desc="更多任务", id="com.jingdong.app.mall:id/coupon-left-entry", clickable=True),
+    _node(2, 1, 0, "android.widget.ImageView", _b(900, 760, 1040, 860), clickable=True),
+]
+
+
+def _match_node(node, sel):
+    for k, v in (sel or {}).items():
+        if k == "text":
+            if node.get("text", "") != v:
+                return False
+        elif k == "textContains":
+            if str(v) not in node.get("text", ""):
+                return False
+        elif k == "textMatches":
+            if not re.search(str(v), node.get("text", "")):
+                return False
+        elif k == "desc":
+            if node.get("desc", "") != v:
+                return False
+        elif k == "descContains":
+            if str(v) not in node.get("desc", ""):
+                return False
+        elif k == "descMatches":
+            if not re.search(str(v), node.get("desc", "")):
+                return False
+        elif k == "id":
+            if node.get("id", "") != v:
+                return False
+        elif k == "idMatches":
+            if not re.search(str(v), node.get("id", "")):
+                return False
+        elif k == "className":
+            if node.get("className", "") != v:
+                return False
+        elif k == "boundsInside":
+            b = node["bounds"]
+            if not (b["left"] >= v["left"] and b["top"] >= v["top"] and b["right"] <= v["right"] and b["bottom"] <= v["bottom"]):
+                return False
+        elif k == "boundsContains":
+            b = node["bounds"]
+            if not (b["left"] <= v["left"] and b["top"] <= v["top"] and b["right"] >= v["right"] and b["bottom"] >= v["bottom"]):
+                return False
+        elif k in ("clickable", "enabled", "scrollable"):
+            if bool(node.get(k)) != bool(v):
+                return False
+        else:
+            return False
+    return True
 
 TOOLS = [
     # ---- script 组（前缀 script_）----
@@ -194,9 +299,61 @@ class Handler(BaseHTTPRequestHandler):
                 {"role": "user", "content": {"type": "text", "text": "Prompt(%s): 使用 smartClick 与 select() 定位控件。" % pname}}
             ]}})
         elif method == "tools/call":
-            name = (req.get("params") or {}).get("name", "")
+            params = req.get("params") or {}
+            name = params.get("name", "")
+            args = params.get("arguments") or {}
+            if name == "screen_capture":
+                meta = {"width": 1080, "height": 2376, "format": "png", "mock": True}
+                self._send(200, {"jsonrpc": "2.0", "id": rid, "result": {
+                    "content": [
+                        {"type": "text", "text": json.dumps(meta, ensure_ascii=False)},
+                        {"type": "image", "data": TINY_PNG_B64, "mimeType": "image/png"},
+                    ],
+                    "structuredContent": meta,
+                    "isError": False,
+                }})
+                return
             payload = {"ok": True, "tool": name}
-            if name == "console_tail":
+            if name == "device_ping":
+                payload = {"pong": True, "mock": True}
+            elif name == "device_info":
+                payload = {
+                    "build": {"manufacturer": "Mock", "brand": "Mock", "model": "FakePhone", "release": "14", "sdkInt": "34"},
+                    "host": {"packageName": "org.autojs.autojs6", "versionName": "6.8.1", "versionCode": "681"},
+                    "accessibility": {"operational": True},
+                    "battery": {"percent": "95"},
+                    "screen": {"width": 1080, "height": 2376},
+                }
+            elif name == "ui_current_window":
+                payload = dict(WINDOW)
+            elif name == "ui_dump":
+                max_nodes = min(int(args.get("maxNodes", 400)), 400)
+                max_depth = min(int(args.get("maxDepth", 32)), 32)
+                visible_only = args.get("visibleOnly", True) is not False
+                nodes = [n for n in FIXTURE_NODES if n["depth"] <= max_depth and (not visible_only or n["visible"])][:max_nodes]
+                payload = {
+                    "format": "json",
+                    "window": dict(WINDOW),
+                    "roots": 1,
+                    "nodeCount": len(nodes),
+                    "truncated": len(nodes) < len(FIXTURE_NODES),
+                    "nodes": nodes,
+                }
+            elif name == "ui_find":
+                sel = args.get("selector") or {}
+                limit = max(1, int(args.get("limit", 20)))
+                matched = [n for n in FIXTURE_NODES if _match_node(n, sel)]
+                payload = {
+                    "count": len(matched),
+                    "returned": min(len(matched), limit),
+                    "truncated": len(matched) > limit,
+                    "nodes": matched[:limit],
+                }
+            elif name == "ui_explain_selector":
+                sel = args.get("selector") or {}
+                matched = [n for n in FIXTURE_NODES if _match_node(n, sel)]
+                payload = {"selector": sel, "count": len(matched), "unique": len(matched) == 1}
+            elif name == "console_tail":
                 payload = {"entries": [], "nextSinceId": 0}
             elif name == "script_catalog":
                 payload = {"scripts": [{"id": "demo-sign", "description": "示例签到脚本", "risk": "normal", "confirm": "never"}]}
@@ -213,7 +370,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 9637
-    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    sys.stderr.write("listening on 0.0.0.0:%d, %d tools\n" % (port, len(TOOLS)))
+    ap = argparse.ArgumentParser(description="Fake AutoJs6 MCP server")
+    ap.add_argument("port", nargs="?", type=int, default=9637)
+    ap.add_argument("--host", default="127.0.0.1", help="bind host (default: 127.0.0.1)")
+    ns = ap.parse_args()
+    srv = ThreadingHTTPServer((ns.host, ns.port), Handler)
+    sys.stderr.write("listening on %s:%d, %d tools\n" % (ns.host, ns.port, len(TOOLS)))
     srv.serve_forever()

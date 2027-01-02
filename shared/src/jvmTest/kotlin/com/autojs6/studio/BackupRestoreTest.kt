@@ -49,7 +49,7 @@ class BackupRestoreTest {
     }
 
     @Test fun oldJsonWithoutNewFieldsStillLoads() {
-        val p = Json { ignoreUnknownKeys = true }.decodeFromString(Project.serializer(), """{"name":"旧","root":{"id":"root","type":"program"}}""")
+        val p = assertNotNull(com.autojs6.studio.model.LenientProject.read("""{"name":"旧","root":{"id":"root","type":"program"}}""")).first
         assertEquals("", p.deviceScriptPath)
         assertFalse(p.root.disabled)
     }

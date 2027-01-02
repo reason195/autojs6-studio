@@ -143,12 +143,103 @@ jobs:
           path: desktop/build/compose/logs/**
           if-no-files-found: ignore
 
-  # 发布 Release：只在推 tag（v*）时运行，依赖 windows job 产出的构建产物。
+  # 正式发版（推 tag）时同步产出 macOS .dmg 与 Linux .deb，PR/push 不跑以节省 CI 分钟数。
+  macos-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Android SDK
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          [ -n "$sdk" ] || { echo "ANDROID_HOME 未设置" >&2; exit 1; }
+          echo "sdk.dir=$sdk" > local.properties
+
+      - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.4
+
+      - name: macOS DMG
+        run: ./gradlew :desktop:packageDmg --console=plain
+
+      - name: Collect macOS artifact
+        shell: bash
+        run: |
+          version=$(grep '^a6studio\.version=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          mkdir -p dist-macos
+          dmg=$(ls desktop/build/compose/binaries/main/dmg/*.dmg | head -1)
+          [ -f "$dmg" ] || { echo "未找到生成的 DMG" >&2; exit 1; }
+          cp "$dmg" "dist-macos/AutoJs6Studio-${version}-macos.dmg"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-dist
+          path: dist-macos/*
+          if-no-files-found: error
+
+  linux-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Android SDK
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          [ -n "$sdk" ] || { echo "ANDROID_HOME 未设置" >&2; exit 1; }
+          echo "sdk.dir=$sdk" > local.properties
+
+      - uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.4
+
+      - name: Linux DEB
+        run: ./gradlew :desktop:packageDeb --console=plain
+
+      - name: Collect Linux artifact
+        shell: bash
+        run: |
+          version=$(grep '^a6studio\.version=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
+          mkdir -p dist-linux
+          deb=$(ls desktop/build/compose/binaries/main/deb/*.deb | head -1)
+          [ -f "$deb" ] || { echo "未找到生成的 DEB" >&2; exit 1; }
+          cp "$deb" "dist-linux/AutoJs6Studio-${version}-linux-x64.deb"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-dist
+          path: dist-linux/*
+          if-no-files-found: error
+
+  # 发布 Release：只在推 tag（v*）时运行，汇总 Windows / macOS / Linux / Android 正式产物。
   # 这是唯一需要 contents: write 的 job；与 PR/push 构建完全隔离，消除 PR 代码
   # 在写权限上下文中执行的风险。
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [windows, macos-release, linux-release]
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -158,10 +249,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download build artifacts
+      - name: Download Windows & Android artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-x64
+          path: dist
+
+      - name: Download macOS artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-dist
+          path: dist
+
+      - name: Download Linux artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-dist
           path: dist
 
       - name: Publish GitHub Release
@@ -181,13 +284,15 @@ jobs:
           $dbg = Get-ChildItem dist -Filter "*-debug.apk" -ErrorAction SilentlyContinue
           if ($dbg) { throw "dist/ 里出现了 debug APK（$($dbg.Name -join ', ')）；debug 包不得进入正式 Release" }
 
-          # 白名单上传：只发正式签名 APK 与 Windows 安装件，dist/ 混进别的东西也不会被带上。
+          # 白名单上传：只发正式签名 APK 与桌面安装件，dist/ 混进别的东西也不会被带上。
           $assets = Get-ChildItem dist | Where-Object {
             $_.Name -like "*-release.apk" -or
             $_.Name -like "*-windows-x64.msi" -or
-            $_.Name -like "*-windows-x64.zip"
+            $_.Name -like "*-windows-x64.zip" -or
+            $_.Name -like "*-macos.dmg" -or
+            $_.Name -like "*-linux-x64.deb"
           }
-          if ($assets.Count -lt 3) { throw "可发布的产物不足（release APK + MSI + ZIP）：$($assets.Name -join ', ')" }
+          if ($assets.Count -lt 5) { throw "可发布的产物不足（release APK + MSI + ZIP + DMG + DEB）：$($assets.Name -join ', ')" }
 
           python tools/release-notes.py $version --dist dist | Out-File -Encoding utf8 notes.md
           if (gh release view $tag --json tagName 2>$null) {

@@ -35,4 +35,10 @@ internal class DebouncedPersist(
         job = null
         write()
     }
+
+    /** 取消在途的防抖任务（用于退出前改走同步落盘）。 */
+    fun cancel() {
+        job?.cancel()
+        job = null
+    }
 }

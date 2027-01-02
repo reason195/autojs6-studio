@@ -84,4 +84,38 @@ class RunLogMarkersTest {
         assertEquals(2, cleared.after(mark).size, "内容相同的新条目不能被当成开跑前的那一条")
         assertEquals(now, now.after(null))
     }
+
+    @Test
+    fun exitScriptEmitsMarkerAndClassifiesIntentionalInterruptedExit() {
+        val code = CodeGen.code(Project(root = Project.rootBlock().copy(children = mapOf("body" to listOf(newBlock("exitScript"))))))
+        assertTrue(RunLogMarkers.SCRIPT_EXIT in code, "exitScript 应输出主动结束标记")
+        assertTrue("exit();" in code)
+        JsSyntaxTestHelper.assertParses(code, "exitScript")
+
+        val logsWithExit = listOf(LogEntry("info", RunLogMarkers.SCRIPT_EXIT, 0, 1))
+        val plainLogs = listOf(LogEntry("info", "普通日志", 0, 1))
+        assertTrue(
+            com.autojs6.studio.ui.isIntentionalScriptExit(
+                "org.autojs.autojs.runtime.exception.ScriptInterruptedException",
+                stopPending = false,
+                runLogs = logsWithExit
+            )
+        )
+        assertFalse(
+            com.autojs6.studio.ui.isIntentionalScriptExit(
+                "ScriptInterruptedException",
+                stopPending = true,
+                runLogs = logsWithExit
+            ),
+            "用户主动点停止时不应算作脚本主动结束"
+        )
+        assertFalse(
+            com.autojs6.studio.ui.isIntentionalScriptExit(
+                "ScriptInterruptedException",
+                stopPending = false,
+                runLogs = plainLogs
+            ),
+            "缺少主动结束标记的中断仍应按失败处理"
+        )
+    }
 }

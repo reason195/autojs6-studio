@@ -176,14 +176,15 @@ try { events.onKeyDown("volume_down", function () { try { toast("录制已停止
 setInterval(function () {}, 1000);
 """.trimIndent()
 
+        private val LENIENT_JSON = Json { ignoreUnknownKeys = true; isLenient = true }
+
         /**
          * Execution id from `script_run`'s reply. AutoJs6 hands out a Long that can exceed Int
          * (the old `intOrNull` then produced null, so the recording script could never be
          * stopped). Pure so it can be tested without a bridge.
          */
         fun parseExecutionId(raw: String): Long? = runCatching {
-            val lenient = Json { ignoreUnknownKeys = true; isLenient = true }
-            lenient.parseToJsonElement(raw).jsonObject.let { o ->
+            LENIENT_JSON.parseToJsonElement(raw).jsonObject.let { o ->
                 o["executionId"]?.jsonPrimitive?.longOrNull
                     ?: o["id"]?.jsonPrimitive?.longOrNull
             }

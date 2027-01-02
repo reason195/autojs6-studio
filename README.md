@@ -18,7 +18,7 @@
 - Windows：到 Release 页下载 `.msi`（双击安装，需要管理员权限，会自动覆盖升级旧版）；
   没有管理员权限就用免安装的 `.zip`，解压后直接运行。
 - Android：Release 页下载 `*-release.apk`。
-- macOS / Linux：目前需要自行构建，见 [构建文档](docs/BUILDING.md)。
+- macOS / Linux：正式 Release 随 tag 自动构建 `.dmg` / `.deb`，也可按 [构建文档](docs/BUILDING.md) 自行构建。
 
 **2. 在手机上打开 MCP 服务**（少一件都连不上）
 
@@ -117,7 +117,7 @@
 | 「请在手机点「允许」配对」 | 第一次连接这台电脑 | 解锁手机，59 秒内点允许 |
 | 连接灯是红的 | 刚才还连着，现在断了 | 底栏状态文字会写明原因；真机页的日志里有完整提示 |
 
-没有真机也能试拾取器：`node legacy-web/tests/mock-mcp.mjs` 会起一个假设备。
+没有真机也能试拾取器：`python verify/fake_mcp_server.py` 会起一个本机假设备（默认 `127.0.0.1:9637`，内置含重复「立即领取」按钮的 9 节点样例树）。
 
 ## 从外面把文件送进来
 

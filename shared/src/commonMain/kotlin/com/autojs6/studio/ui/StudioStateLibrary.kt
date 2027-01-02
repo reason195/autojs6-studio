@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.autojs6.studio.store.LibraryEntry
 import com.autojs6.studio.store.ProjectLibrary
+import kotlinx.coroutines.launch
 
 /** C5：项目库 UI 状态（抽屉开关 + 列表快照）。 */
 object LibraryUi {
@@ -14,8 +15,7 @@ object LibraryUi {
 
 private val StudioState.library get() = ProjectLibrary(repo.storageForLibrary, repo)
 
-internal suspend fun StudioState.recentProjects(): List<LibraryEntry> =
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { library.recent() }
+internal suspend fun StudioState.recentProjects(): List<LibraryEntry> = library.recentAsync()
 
 internal fun StudioState.openRecentProject(slot: String) {
     if (!flushSave()) return
@@ -30,7 +30,16 @@ internal fun StudioState.openRecentProject(slot: String) {
     toast("已打开「${repo.current.name}」")
 }
 
-fun StudioState.openProjectLibrary() { LibraryUi.entries = library.list(); LibraryUi.open = true }
+private fun StudioState.refreshLibraryEntriesAsync() {
+    scope.launch {
+        LibraryUi.entries = library.listAsync()
+    }
+}
+
+fun StudioState.openProjectLibrary() {
+    LibraryUi.open = true
+    refreshLibraryEntriesAsync()
+}
 fun StudioState.closeProjectLibrary() { LibraryUi.open = false }
 
 /** 顶栏「新建空项目」前把当前项目存进库里，避免它被下一个空项目直接覆盖掉。 */
@@ -39,6 +48,7 @@ internal fun StudioState.stashCurrentToLibrary(): Boolean = library.stashCurrent
 /** [projectChanged]：当前项目已被换掉（切换/新建成功）。复制只写库、删除只删库里的其他项目，都不算。 */
 private fun StudioState.afterLibraryOp(err: String?, ok: String, projectChanged: Boolean = false) {
     if (err != null) toast(err) else { if (projectChanged) cancelProjectScopedWork(); refreshAll(); toast(ok) }
+    // 变更后立即用磁盘索引刷新列表（命中索引时零工程反序列化，同时保证调用后立即可见）。
     LibraryUi.entries = library.list()
 }
 

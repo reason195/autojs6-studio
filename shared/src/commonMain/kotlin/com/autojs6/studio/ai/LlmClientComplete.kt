@@ -39,13 +39,15 @@ private suspend fun LlmClient.callProviderJson(
     systemPrompt: String,
     userPrompt: String,
     config: LlmConfig,
-    timeoutMs: Long
+    timeoutMs: Long,
+    onProgress: ((LlmStreamProgress) -> Unit)? = null
 ): Pair<String, String> = when (pid) {
     LlmProviderId.GEMINI -> callGeminiRawJson(
         systemPrompt = systemPrompt,
         userPrompt = userPrompt,
         config = config,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        onProgress = onProgress
     )
     LlmProviderId.OPENAI_COMPATIBLE -> callOpenAiRawJson(
         pid = pid,
@@ -55,7 +57,8 @@ private suspend fun LlmClient.callProviderJson(
         allowLocal = config.allowLocalInference,
         systemPrompt = systemPrompt,
         userPrompt = userPrompt,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        onProgress = onProgress
     )
     LlmProviderId.OLLAMA -> callOpenAiRawJson(
         pid = pid,
@@ -65,7 +68,8 @@ private suspend fun LlmClient.callProviderJson(
         allowLocal = config.allowLocalInference,
         systemPrompt = systemPrompt,
         userPrompt = userPrompt,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        onProgress = onProgress
     )
     LlmProviderId.LMSTUDIO -> callOpenAiRawJson(
         pid = pid,
@@ -75,7 +79,8 @@ private suspend fun LlmClient.callProviderJson(
         allowLocal = config.allowLocalInference,
         systemPrompt = systemPrompt,
         userPrompt = userPrompt,
-        timeoutMs = timeoutMs
+        timeoutMs = timeoutMs,
+        onProgress = onProgress
     )
     LlmProviderId.AUTO -> error("unreachable")
 }
@@ -91,12 +96,13 @@ suspend fun LlmClient.completeJson(
     provider: LlmProviderId = LlmProviderId.AUTO,
     config: LlmConfig = LlmConfig(),
     timeoutMs: Long = 90_000L,
-    purpose: String = "生成结构化结果"
+    purpose: String = "生成结构化结果",
+    onProgress: ((LlmStreamProgress) -> Unit)? = null
 ): LlmJsonReply {
     val errors = mutableListOf<String>()
     for (pid in candidatesFor(provider)) {
         val attempt = try {
-            Result.success(callProviderJson(pid, systemPrompt, userPrompt, config, timeoutMs))
+            Result.success(callProviderJson(pid, systemPrompt, userPrompt, config, timeoutMs, onProgress))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -128,12 +134,13 @@ suspend fun <T> LlmClient.completeJsonValidated(
     config: LlmConfig = LlmConfig(),
     timeoutMs: Long = 90_000L,
     purpose: String = "生成结构化结果",
+    onProgress: ((LlmStreamProgress) -> Unit)? = null,
     parse: (LlmJsonReply) -> T
 ): T {
     val errors = mutableListOf<String>()
     for (pid in candidatesFor(provider)) {
         val attempt = try {
-            val (text, model) = callProviderJson(pid, systemPrompt, userPrompt, config, timeoutMs)
+            val (text, model) = callProviderJson(pid, systemPrompt, userPrompt, config, timeoutMs, onProgress)
             val reply = LlmJsonReply(
                 text = text,
                 provider = pid,

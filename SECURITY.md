@@ -20,8 +20,9 @@ AutoJs6 Studio 用一条 MCP 令牌驱动真机（`script_run` / `shell_exec` / 
 
 | 位置 | 内容 | 说明 |
 | --- | --- | --- |
-| `files/a6studio.tokens.v1`（Android 私有目录）<br>`~/.a6studio/a6studio.tokens.v1`（桌面） | 按设备地址保存的 MCP 令牌 | 关闭「在本机记住令牌」时写成 `{}`；桌面端以 `0600` 创建 |
-| `a6studio.tokens.ai.v1` | ProxyPin 令牌 + 模型 API Key | 同上；桌面端同样按凭据文件处理 |
+| `files/a6studio.tokens.v1`（Android 私有目录）<br>`~/.a6studio/a6studio.tokens.v1`（桌面） | 按设备地址保存的 MCP 令牌 | 关闭「在本机记住令牌」时写成 `{}`；Android 经 `AndroidKeyStore`（AES-256-GCM）加密落盘，桌面端经 AES-256-GCM 加密并以 `0600` / 当前用户独占 ACL 保护（兼容读取旧版明文并自动迁移） |
+| `a6studio.tokens.ai.v1` | ProxyPin 令牌 + 模型 API Key | 同上；Android / 桌面均按静态加密凭据处理 |
+| `~/.a6studio/a6studio.key.v1`（仅桌面端） | 桌面端本地令牌加密密钥 | 仅桌面端生成，POSIX 以 `0600` 创建、Windows 收紧 NTFS ACL 仅当前用户可读；Android 端不生成此文件（密钥由 `AndroidKeyStore` 托管） |
 | `a6studio.ai.v1` | AI / ProxyPin 配置（模型名、地址） | 旧版曾把凭据写在这里，启动时会迁移到上面那个文件并清掉 |
 | 仓库根目录 `mcp.txt` | 真机活体测试用的令牌 | 已在 `.gitignore`；**绝不提交** |
 | `tokens.presets.local.json` | 预置设备的令牌 | 平台私有目录，不随仓库分发 |
@@ -38,8 +39,8 @@ Android 的云备份与换机迁移按文件名排除了以上**全部**凭据�
   出站地址仍会做 SSRF 校验：云元数据地址始终拦截，解析后再逐个地址复核（`security/UrlSecurity.kt`）。
 - **公开的 `tools/debug.keystore`**：只签 debug 包，口令 `a6studio` 是公开的。
   正式发布物只用 release 私钥签名，CI 的发布 job 会主动拒绝任何 `*-debug.apk`。
-- **`verify/fake_mcp_server.py`**：本机联调用的假设备，本身没有任何鉴权。
-  只在你能控制的网络里跑；不要把它的端口暴露到不受信任的网段。
+- **`verify/fake_mcp_server.py`**：本机联调用的假设备，本身没有任何鉴权，默认仅监听 `127.0.0.1`（仅在需要局域网调试时才传 `--host 0.0.0.0`）。
+  不要把它的端口暴露到不受信任的网段。
 - **电脑端不执行导入的脚本**：生产代码里 Rhino 只做语法解析与静态体检（`ScriptLint`），没有任何
   执行入口；脚本一律在连接的 AutoJs6 真机上运行。
 - **启动时检查更新**：装在用户设备上的版本在启动几秒后会请求一次
@@ -49,7 +50,7 @@ Android 的云备份与换机迁移按文件名排除了以上**全部**凭据�
 - **通过 USB 连接**（桌面端）：Studio 会调用本机 Android SDK 里的 `adb` 执行 `adb devices` 和
   `adb forward tcp:<本机端口> tcp:9637`，只把本机回环端口接到手机，不对手机做任何写操作；退出时移除转发。
 - **「复制诊断信息」**：生成的文本先按内存里已知的令牌值逐个抹掉，再过一遍通用脱敏；仍然提醒用户粘贴前看一眼。
-- **桌面单实例**：第一个实例在 `127.0.0.1:47613` 上监听，只接受本机回环连接，用来接收「打开这些文件」的请求。
+- **桌面单实例**：第一个实例在 `127.0.0.1` 上绑定随机空闲端口并生成 256 位随机握手令牌，以 `0600` 权限写入 `~/.a6studio/instance.lock`；后来的实例需携带同一令牌完成常量时间校验后，才能移交「打开这些文件」的请求。
 
 ## 不在范围内
 

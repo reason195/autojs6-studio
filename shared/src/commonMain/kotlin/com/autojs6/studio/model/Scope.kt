@@ -29,6 +29,9 @@ interface ProjectStorage {
     fun libraryRead(slot: String): String? = null
     fun libraryWrite(slot: String, json: String) {}
     fun libraryDelete(slot: String) {}
+    /** 项目库轻量元数据索引（放在 projects 目录外，不计入 librarySlots）。 */
+    fun libraryIndexRead(): String? = null
+    fun libraryIndexWrite(json: String) {}
 }
 
 /** In-memory fallback for tests and first-run scenarios. */

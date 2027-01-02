@@ -111,7 +111,12 @@ private fun StudioState.executeAiTestDraft(
                     provider = provider,
                     config = config,
                     timeoutMs = 120_000L,
-                    purpose = "生成本地测试 DSL 草案"
+                    purpose = "生成本地测试 DSL 草案",
+                    onProgress = { p ->
+                        val phase = if (p.thinking) "思考中 · " else ""
+                        val msg = "正在接收 ${p.provider.label} (${p.model}) 测试草案（${phase}已收 ${p.receivedChars} 字）…"
+                        scope.launch { if (aiTestBusy) aiTestStatus = msg }
+                    }
                 ) { r ->
                     val p = AiTestEngineer.parseSuiteText(
                         rawText = r.text,

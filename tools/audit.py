@@ -115,9 +115,6 @@ COLOR_ALLOWLIST = {
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/Theme.kt",
     # JS 语法高亮自带一套 Light/Dark 色板，和 StudioColors 是两套语义。
     "shared/src/commonMain/kotlin/com/autojs6/studio/ui/code/JsSyntaxHighlighter.kt",
-    # 画布上的节点框：AutoJs6 荧光绿 / YOLO 橙 / OCR 青是"设备侧语义色"，
-    # 不属于应用主题，集中在这里维护（值本身在 ui/Theme.kt 的 OverlayColors）。
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/components/LayoutBoundsView.kt",
     # 悬浮控制条是 WindowManager 里的原生 View（不是 Compose），颜色写在 GradientDrawable 上，
     # 没有 Palette 可用；这几个半透明白只服务于"浮在别人 App 上面"这一种场景。
     "androidApp/src/main/kotlin/com/autojs6/studio/android/FloatingControlService.kt",
@@ -159,27 +156,8 @@ STUDIO_PKG_RE = re.compile(r'"(com\.autojs6\.studio(?:\.debug)?)"')
 # 数字同步到新行数即可——这一步本身就是"我确认过这个文件又变长了"的签字。
 # 目标始终是往下拆（比如把 Overlays 的三种模态外壳合成一个 ModalFrame）。
 FILE_SIZE_WARN = 900
-FILE_SIZE_BUDGETS = {
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ai/AiDeviceAgent.kt": 967,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/bridge/McpClient.kt": 1602,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/catalog/Catalog.kt": 971,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/diagnose/Diagnose.kt": 937,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/AiTrafficPane.kt": 1484,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/Overlays.kt": 974,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioApp.kt": 1268,
-    # 1041 → 1079：代码渲染/体检挪到 Dispatchers.Default 时加了必要的说明与快照变量。
-    # 下一步该把「code / diagnostics」这一段（refreshCode / renderCodeLines / recomputeDiag /
-    # commit）整体拆成 StudioStateCode.kt，届时这里的数字必须跟着降。
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioState.kt": 1045,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateStep.kt": 1674,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/StudioStateWorkbench.kt": 1592,
-    # 1052 → 1046：操作条的位置（宽画布常驻右侧 / 窄画布底部展开）和摘要的计算挪到 canvas/BlockBody.kt
-    # 与 canvas/BlockActionBar.kt（BlockBody / BlockFooterBar / blockSummaryChips），这里只剩调用。
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/canvas/CanvasPanel.kt": 1046,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/components/LayoutBoundsView.kt": 1042,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/panes/DevicePane.kt": 1562,
-    "shared/src/commonMain/kotlin/com/autojs6/studio/ui/panes/StepGuidePane.kt": 1762,
-}
+# 全部历史超限大文件已按职责拆分到 900 行预算以内；新文件若超 900 行将由 FILE_SIZE_WARN 自动拦住。
+FILE_SIZE_BUDGETS: dict[str, int] = {}
 
 # 命令行入口把结果打到 stdout 是它的职责（截图模式给脚本读），不算污染。
 PRINTLN_ALLOWLIST = {

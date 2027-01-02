@@ -1,5 +1,6 @@
 package com.autojs6.studio.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import com.autojs6.studio.platform.nextUniqueSeq
@@ -12,6 +13,7 @@ import kotlin.random.Random
  * A single visual block. Children are keyed by slot name ("body", "else", "catch"…),
  * matching the original web model so existing .a6proj.json files still load.
  */
+@Immutable
 @Serializable
 data class Block(
     val id: String,
@@ -26,6 +28,7 @@ data class Block(
  * Parameter values are dynamically typed in the original model (text / number / bool),
  * so we keep the JSON union rather than coercing eagerly.
  */
+@Immutable
 @Serializable(with = ParamValueSerializer::class)
 sealed interface ParamValue {
     data class Text(val value: String) : ParamValue
@@ -96,6 +99,7 @@ object ParamValueSerializer : kotlinx.serialization.KSerializer<ParamValue> {
     }
 }
 
+@Immutable
 @Serializable
 data class StudioModule(
     val id: String,
@@ -105,12 +109,14 @@ data class StudioModule(
     val children: Map<String, List<Block>> = mapOf("body" to emptyList())
 )
 
+@Immutable
 @Serializable
 data class DeviceEntry(
     val url: String,
     val name: String = ""
 )
 
+@Immutable
 @Serializable
 data class BridgeSettings(
     val url: String = "",
@@ -119,6 +125,7 @@ data class BridgeSettings(
     val proxyPinDevices: List<DeviceEntry> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class AgentParamSpec(
     val name: String,
@@ -128,6 +135,7 @@ data class AgentParamSpec(
     val description: String = ""
 )
 
+@Immutable
 @Serializable
 data class AgentExportMeta(
     val enabled: Boolean = false,
@@ -139,6 +147,7 @@ data class AgentExportMeta(
     val tags: List<String> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class Project(
     val name: String = "未命名项目",

@@ -135,10 +135,9 @@ class AiTestEngineerTest {
         assertNotNull(decoded)
         assertEquals(suite, decoded.first.testSuite)
         // 旧工程无 testSuite 字段仍可读取（默认 null）
-        assertNull(Json { ignoreUnknownKeys = true }.decodeFromString(
-            Project.serializer(),
+        assertNull(com.autojs6.studio.model.LenientProject.read(
             """{"name":"旧","root":{"id":"root","type":"program"}}"""
-        ).testSuite)
+        )?.first?.testSuite)
     }
 
     @Test

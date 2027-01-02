@@ -33,13 +33,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.autojs6.studio.ui.Palette
 import com.autojs6.studio.ui.StudioState
+import com.autojs6.studio.ui.connectThen
+import com.autojs6.studio.ui.normUrl
 import com.autojs6.studio.ui.run
+import com.autojs6.studio.ui.stopPending
 import com.autojs6.studio.ui.stopRun
 
 internal fun StudioState.runTargetLabel(): String = when {
     bridgeUrl.isBlank() -> "尚未配置真机"
     deviceStatusLevel == "run" -> "正在连接真机…"
-    else -> deviceInfo?.label ?: "目标设备待确认"
+    else -> deviceInfo?.label
+        ?: repo.current.bridge.devices.firstOrNull { normUrl(it.url) == normUrl(bridgeUrl) }
+            ?.name?.trim()?.takeIf { it.isNotEmpty() }?.let { "$it（待确认）" }
+        ?: "目标设备待确认"
 }
 
 /** 画布试跑保留编辑位置，点状态条查看日志。 */

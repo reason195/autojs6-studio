@@ -80,7 +80,12 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             // 有正式版密钥就签名，打出可直接上架/分发且能覆盖升级的 release 包
             if (keystorePropsFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")

@@ -124,7 +124,12 @@ private fun StudioState.executeAiInlineCopilot(
                     provider = req.provider,
                     config = config,
                     timeoutMs = req.timeoutMs,
-                    purpose = "生成积木内联补丁"
+                    purpose = "生成积木内联补丁",
+                    onProgress = { p ->
+                        val phase = if (p.thinking) "思考中 · " else ""
+                        val msg = "正在接收 ${p.provider.label} (${p.model}) 副驾补丁（${phase}已收 ${p.receivedChars} 字）…"
+                        scope.launch { if (aiInlineBusy) aiInlineStatus = msg }
+                    }
                 ) { r: LlmJsonReply ->
                     val p: InlinePatchPreview = AiInlineCopilot.parseDraft(
                         rawText = r.text,

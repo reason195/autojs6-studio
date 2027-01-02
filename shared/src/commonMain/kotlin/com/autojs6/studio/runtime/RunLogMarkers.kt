@@ -23,4 +23,7 @@ object RunLogMarkers {
 
     /** Kit guard：连续 back 仍退不出危险页面，安全停止。 */
     const val RISKY_STUCK = "安全阀：连续 4 次 back"
+
+    /** exitScript 积木主动调用 exit() 前写入的标记，用于区分正常提前退出与脚本异常中断。 */
+    const val SCRIPT_EXIT = "[A6_EXIT] 脚本主动结束"
 }

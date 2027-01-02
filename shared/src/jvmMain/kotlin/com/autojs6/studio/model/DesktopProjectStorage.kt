@@ -23,9 +23,12 @@ class DesktopProjectStorage(private val platform: Platform) : ProjectStorage {
     override fun librarySlots(): List<String> =
         libDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }?.map { it.name.removeSuffix(".json") }.orEmpty()
     override fun libraryModifiedAt(slot: String): Long = slotFile(slot).lastModified()
+    private val libIndexFile get() = File(file.absoluteFile.parentFile, "library.index.v1.json")
     override fun libraryRead(slot: String): String? = AtomicFiles.readOrNull(slotFile(slot))
     override fun libraryWrite(slot: String, json: String) { libDir.mkdirs(); AtomicFiles.write(slotFile(slot), json) }
     override fun libraryDelete(slot: String) { slotFile(slot).delete() }
+    override fun libraryIndexRead(): String? = AtomicFiles.readOrNull(libIndexFile)
+    override fun libraryIndexWrite(json: String) { AtomicFiles.write(libIndexFile, json) }
 
     override fun loadBackupRaw(): String? =
         runCatching { File(file.absoluteFile.parentFile, "${file.name}.bak").takeIf { it.isFile }?.readText() }.getOrNull()
