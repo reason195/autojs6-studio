@@ -401,23 +401,40 @@ class WorkspaceContinuityTest {
     @Test fun narrowAiConfirmationWrapsAndKeepsCancelAvailableWhileBusy() = runBlocking(Dispatchers.Main) {
         withState(Files(), Samples.practiceProject()) {
             val state = this
+            val label = "确认发送本次请求"
+            val density = Density(1f, 1.3f)
+            // 先按当前系统字体量出主按钮实宽；把窄容器设为「刚够放主按钮、放不下第二个按钮」，
+            // 这样即使无中文字体的 Linux runner 把汉字排得更窄，FlowRow 也必然触发换行。
+            var confirmWidth = 0
+            ImageComposeScene(width = 400, height = 120, density = density, coroutineContext = Dispatchers.Unconfined) {
+                StudioTheme {
+                    androidx.compose.foundation.layout.Box(Modifier.onSizeChanged { confirmWidth = it.width }) {
+                        com.autojs6.studio.ui.panes.SmallButton(label, primary = true) {}
+                    }
+                }
+            }.use { measureScene ->
+                repeat(3) { measureScene.render().close() }
+            }
+            assertTrue(confirmWidth > 0, "应测出主按钮实际宽度")
+            val narrowWidth = confirmWidth + 8
+
             var sent = 0
             var cancelled = 0
             val scene = ImageComposeScene(
-                width = 176, height = 400, density = Density(1f, 1.3f),
+                width = narrowWidth, height = 400, density = density,
                 coroutineContext = Dispatchers.Unconfined
             ) {
                 StudioTheme {
-                    AiCloudActions(state, "确认发送本次请求", { sent++ }, { cancelled++ })
+                    AiCloudActions(state, label, { sent++ }, { cancelled++ })
                 }
             }
             scene.use {
                 var tick = 0L
                 fun render() = repeat(3) { scene.render(++tick * 16_000_000L).close() }
-                // 按钮的高度和换行取决于系统字体，不能写死坐标：自上而下点，记下每个按钮第一次响应的位置。
+                // 按钮的高度取决于系统字体，不能写死坐标：自上而下扫描左侧内边距内，记下每个按钮首次命中的 y。
                 fun firstHit(count: () -> Int): Float? = (2 until 400 step 4).map { it.toFloat() }.firstOrNull { y ->
                     val before = count()
-                    val point = Offset(24f, y)
+                    val point = Offset(12f, y)
                     scene.sendPointerEvent(PointerEventType.Press, point)
                     scene.sendPointerEvent(PointerEventType.Release, point)
                     render()
@@ -430,7 +447,7 @@ class WorkspaceContinuityTest {
                 aiInlineBusy = false
                 render()
                 val confirmY = assertNotNull(firstHit { sent }, "空闲后应能确认发送")
-                assertTrue(cancelY > confirmY + 20f, "窄屏下两个按钮应当换行，取消在下一行")
+                assertTrue(cancelY > confirmY + 20f, "窄屏下两个按钮应当换行，取消在下一行（confirmY=$confirmY, cancelY=$cancelY）")
             }
         }
     }
